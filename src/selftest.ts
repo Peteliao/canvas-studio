@@ -474,7 +474,15 @@ export function runSelfTest(): void {
         el.text!.sizeMode = 'autoH';
         applyAutoSize(el);
         assert(el.h >= lines.length * el.text!.fontSize * el.text!.lineHeight - 1, '自动高度未随内容增长');
-        return lines.length + ' 行 · 自动高度生效';
+        const fixed = buildElement('text', 0, 0);
+        fixed.w = el.w; fixed.h = 24;
+        fixed.text = makeText({ fontSize: 20, runs: [{ text: '固定尺寸模式输入很多文字时文本框应自动增高而不是遮住文字' }] });
+        const fixedLines = layoutText(fixed, fixed.w, (run, text) => canvasTextWidth(ctx, fixed.text!, run, text));
+        applyAutoSize(fixed);
+        assert(fixedLines.length > 1, '固定尺寸用例未换行');
+        assert(fixed.h >= fixedLines.length * fixed.text!.fontSize * fixed.text!.lineHeight - 1, '固定尺寸下超出内容未自动增高');
+        assert(fixed.w === 120, '自适应高度不应改变固定宽度');
+        return lines.length + ' 行 · 自动高度生效 · 固定宽度内容超出自动增高';
     });
     check('多行段落 / 段落间距 / 首行缩进', () => {
         const el = buildElement('text', 0, 0);

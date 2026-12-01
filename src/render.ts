@@ -156,11 +156,10 @@ export function canvasTextWidth(ctx: CanvasRenderingContext2D, t: TextStyle, run
 /** 自动尺寸：取 DOM 与导出排版两者较大值，保证编辑器和导出都不裁切 */
 export function applyAutoSize(el: CanvasElement): void {
     const t = el.text!;
-    const mode = t.sizeMode;
-    if (!mode || mode === 'fixed') return;
+    const mode: TextSizeMode = t.sizeMode || 'fixed';
     const lh = t.fontSize * t.lineHeight;
-    const maxW = mode === 'autoH' ? el.w : 1e9;
-    const dom = measureTextDom(el, mode === 'autoH' ? el.w : null);
+    const maxW = mode === 'autoWH' ? 1e9 : el.w;
+    const dom = measureTextDom(el, mode === 'autoWH' ? null : el.w);
     const ctx = textMeasureCtx();
     const lines = layoutText(el, maxW, (run, text) => canvasTextWidth(ctx, t, run, text));
     const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
@@ -169,8 +168,14 @@ export function applyAutoSize(el: CanvasElement): void {
         const total = ln.reduce((a, tok) => a + tok.w, 0);
         return Math.max(m, total + (ln.paraStart ? t.indent : 0));
     }, 0);
-    if (mode === 'autoWH') el.w = round2(Math.max(20, dom.w, canvasW) + 2);
-    el.h = round2(Math.max(lh, dom.h, canvasH));
+    const needH = round2(Math.max(lh, dom.h, canvasH));
+    if (mode === 'autoWH') {
+        el.w = round2(Math.max(20, dom.w, canvasW) + 2);
+        el.h = needH;
+        return;
+    }
+    // 固定宽度下内容超出时只增高、不缩回，避免覆盖手动设定的尺寸
+    if (mode === 'autoH' || needH > el.h) el.h = needH;
 }
 export function updateTextStats(el: CanvasElement | null): void {
     const n = $('textStats');
