@@ -4,6 +4,7 @@ import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
 import { canvasTextWidth, repairTextFit } from './render';
+import { textLineBaseline } from './text-baseline';
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
 import { buildPDF, buildSVG } from './vector-export';
@@ -81,7 +82,7 @@ type TextPaintMode = 'fill' | 'stroke' | 'mask';
 function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill'): void {
     const t = el.text!;
     const lh = t.fontSize * t.lineHeight;
-    ctx.textBaseline = 'top';
+    ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.lineJoin = 'round';
     const lines = layoutText(el, el.w, (run, text) => canvasTextWidth(ctx, t, run, text));
@@ -98,17 +99,21 @@ function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: Te
         tokens.forEach(tok => {
             const r = tok.run;
             ctx.font = fontForRun(r, t);
+            const m = ctx.measureText('中文Hg');
+            const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || t.fontSize * 0.85;
+            const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || t.fontSize * 0.15;
+            const baseline = y + textLineBaseline(t.fontSize, t.lineHeight, ascent, descent);
             if (mode === 'fill') ctx.fillStyle = r.color || (el.fill.enabled ? el.fill.color : 'rgba(0,0,0,0)');
             else if (mode === 'mask') ctx.fillStyle = '#000';
             // 逐字符绘制以支持字间距
             let cx = x;
             for (const ch of tok.text) {
-                if (mode === 'stroke') ctx.strokeText(ch, cx, y);
-                else ctx.fillText(ch, cx, y);
+                if (mode === 'stroke') ctx.strokeText(ch, cx, baseline);
+                else ctx.fillText(ch, cx, baseline);
                 cx += ctx.measureText(ch).width + t.letterSpacing;
             }
             if (mode === 'fill' && r.underline) {
-                ctx.fillRect(x, y + t.fontSize * 0.95, tok.w, Math.max(1, t.fontSize / 16));
+                ctx.fillRect(x, baseline + t.fontSize * 0.14, tok.w, Math.max(1, t.fontSize / 16));
             }
             x += tok.w + extra;
         });
