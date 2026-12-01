@@ -33,4 +33,9 @@ describe('锁徽标与右键快捷菜单', () => {
         expect(ctx).toContain("label: '置顶', act: 'layer', arg: 'top'");
         expect(ctx).toContain("label: '置底', act: 'layer', arg: 'bottom'");
     });
+
+    it('界面内统一屏蔽浏览器原生右键菜单', () => {
+        const interaction = read('../src/interaction.ts');
+        expect(interaction).toMatch(/window\.addEventListener\('contextmenu', e => \{[\s\S]{0,180}e\.preventDefault\(\);/);
+    });
 });

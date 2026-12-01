@@ -302,10 +302,12 @@ export function initCanvasInteraction(): void {
 
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('contextmenu', e => {
+        // 应用界面内统一屏蔽浏览器原生菜单（包括未选中物件时）
+        e.preventDefault();
         const t = e.target as HTMLElement;
         if (!state.isTextEditing && t.closest('input, textarea, select, [contenteditable="true"]')) return;
-        if (confirmCurrentCommand()) { e.preventDefault(); return; }
-        if (openCanvasContextMenu(e)) e.preventDefault();
+        if (confirmCurrentCommand()) return;
+        openCanvasContextMenu(e);
     });
     const syncAnchorCursor = (e: KeyboardEvent): void => {
         const on = !!e.ctrlKey || !!e.metaKey;
