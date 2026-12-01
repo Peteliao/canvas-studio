@@ -1,8 +1,9 @@
 /* 交互（Pointer Events + rAF）：拖拽 / 缩放 / 旋转 / 枢轴 / 曲线节点 / 钢笔 */
-import { SVG_NS, LINE_STYLES } from './constants';
+import { SVG_NS, LINE_STYLES, HEX_RE } from './constants';
 import type { CanvasElement, CurveNode, Point, Interaction, LineStyle, StrokeStyle, HandleSide, PenDraft, SnapPoint } from './types';
 import { state, nodeMap } from './state';
 import { $, clamp, round2, round3, toast } from './utils';
+import { copyHexColor } from './copy-color';
 import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox, curveFillOn } from './model';
 import { lineHeightFor } from './style';
 import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform } from './render';
@@ -503,9 +504,11 @@ function onPointerDown(e: PointerEvent): void {
                 const c = elementSlotColor(hit, slot);
                 useColor(c);
                 setBucketColor(slot, c);
-                toast(c === 'none'
+                const label = c === 'none'
                     ? '已吸取' + bucketSlotLabel(slot) + '状态：无' + bucketSlotLabel(slot)
-                    : '已吸取' + bucketSlotLabel(slot) + '色 ' + c.toUpperCase(), 'success');
+                    : '已吸取' + bucketSlotLabel(slot) + '色 ' + c.toUpperCase();
+                if (HEX_RE.test(c)) void copyHexColor(c).then(copied => toast(label + (copied ? '，色值已复制' : ''), 'success'));
+                else toast(label, 'success');
             }
             e.preventDefault(); return;
         }

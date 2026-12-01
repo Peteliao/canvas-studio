@@ -2,6 +2,7 @@ import { HEX_RE, PRESET_COLORS, SHAPE_PRESETS, SHADOW_PRESETS, TEXT_PRESETS, VEC
 import type { ShapePreset, TextPreset } from './constants';
 import { state } from './state';
 import { $, clamp, cloneStops, elementIconEl, finite, round2, toast } from './utils';
+import { copyHexColor } from './copy-color';
 import { buildElement, makeFill, makeLine, makeShadow, makeStroke, makeText, selectedEls } from './model';
 import { applyEffectTint, fillStops, mixHex } from './style';
 import { getStrokeGradientStops, setFillGradientStops, setStrokeGradientStops } from './gradeditor';
@@ -204,14 +205,15 @@ export function renderSwatches(): void {
     syncBucketSwatch();
 }
 
-export function applySwatch(color: string): void {
+export function applySwatch(color: string, copied = false): void {
     if (!HEX_RE.test(color)) return;
     useColor(color);
+    const copyTip = copied ? '，色值已复制' : '';
     // 颜料桶模式下色板只设定当前激活色槽的颜色，不改动选中元素或画布背景
     if (state.tool === 'bucket') {
         const slot = state.bucketSlot || 'fill';
         setBucketColor(slot, color);
-        toast('已设为' + bucketSlotLabel(slot) + '色 ' + color.toUpperCase(), 'success');
+        toast('已设为' + bucketSlotLabel(slot) + '色 ' + color.toUpperCase() + copyTip, 'success');
         return;
     }
     const els = selectedEls().filter(e => !e.locked);
@@ -219,7 +221,7 @@ export function applySwatch(color: string): void {
         $<HTMLInputElement>('bgColorPicker').value = color;
         $<HTMLInputElement>('bgColorHex').value = color.toUpperCase();
         updateCanvasBg();
-        toast('已应用到画布背景', 'success');
+        toast('已应用到画布背景' + copyTip, 'success');
         return;
     }
     els.forEach(e => {
@@ -237,7 +239,7 @@ export function applySwatch(color: string): void {
         setFillGradientStops(fillStops(solo.fill));
     }
     scheduleCommit();
-    toast('已应用到 ' + els.length + ' 个元素', 'success');
+    toast('已应用到 ' + els.length + ' 个元素' + copyTip, 'success');
 }
 
 export function addSwatch(): void {
@@ -254,7 +256,10 @@ export async function eyedropper(): Promise<void> {
     }
     try {
         const result = await new ED().open();
-        if (result && HEX_RE.test(result.sRGBHex)) applySwatch(result.sRGBHex);
+        if (result && HEX_RE.test(result.sRGBHex)) {
+            const copied = await copyHexColor(result.sRGBHex);
+            applySwatch(result.sRGBHex, copied);
+        }
     } catch { /* 用户取消 */ }
 }
 

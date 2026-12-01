@@ -3,6 +3,7 @@ import { SHORTCUTS, MIN_ZOOM, MAX_ZOOM, HEX_RE } from './constants';
 import type { ElementType, TextAlign, ToolName, TabName, BucketSlot } from './types';
 import { state } from './state';
 import { $, $opt, clamp, finite, toast, dialogOk, dialogCancel, downloadBlob } from './utils';
+import { copyHexColor } from './copy-color';
 import { sortedElements } from './model';
 import { getAABB } from './geometry';
 import { undo, redo, commit } from './history';
@@ -53,11 +54,13 @@ async function pickScreenColor(): Promise<void> {
     try {
         const result = await new ED().open();
         if (!result || !HEX_RE.test(result.sRGBHex)) return;
+        const hex = result.sRGBHex.toUpperCase();
         const slot = state.bucketSlot || 'fill';
-        useColor(result.sRGBHex);
-        setBucketColor(slot, result.sRGBHex);
+        useColor(hex);
+        setBucketColor(slot, hex);
         setTool('bucket');
-        toast(`已吸取 ${result.sRGBHex.toUpperCase()}，颜料桶当前涂${bucketSlotLabel(slot)}色`, 'success');
+        const copied = await copyHexColor(hex);
+        toast(`已吸取 ${hex}，颜料桶当前涂${bucketSlotLabel(slot)}色${copied ? '，色值已复制' : ''}`, 'success');
     } catch { /* 用户取消 */ }
 }
 
