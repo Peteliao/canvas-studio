@@ -8,6 +8,7 @@ import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataU
 import { fillDefs } from './vector-export';
 import { fontForRun, layoutText, textStrokeLayers } from './exporter';
 import { finishTextEdit } from './richtext';
+import { scheduleCommit } from './history';
 import { renderPenDraft } from './interaction';
 import { refreshStudioPanels, onViewChanged } from './tools';
 import { shapeClipPath } from './shapes';
@@ -185,6 +186,45 @@ export function applyAutoSize(el: CanvasElement): void {
     // 固定宽度下内容超出时只增高、不缩回，避免覆盖手动设定的尺寸
     if (mode === 'autoH' || needH > el.h) el.h = needH;
 }
+
+/** 手动缩放前记住自动模式，离开选中后再恢复紧贴内容 */
+const autoModeBeforeManual = new WeakMap<CanvasElement, TextSizeMode>();
+let lastSelectionIds = new Set<string>();
+let restoringTextFit = false;
+
+export function rememberTextAutoMode(el: CanvasElement): void {
+    if (el.type !== 'text' || !el.text || !el.text.sizeMode || el.text.sizeMode === 'fixed') return;
+    if (!autoModeBeforeManual.has(el)) autoModeBeforeManual.set(el, el.text.sizeMode);
+}
+export function forgetTextAutoMode(el: CanvasElement): void {
+    autoModeBeforeManual.delete(el);
+}
+function restoreTextAutoMode(el: CanvasElement): boolean {
+    const mode = autoModeBeforeManual.get(el);
+    if (!mode || el.type !== 'text' || !el.text || el.text.sizeMode !== 'fixed') return false;
+    autoModeBeforeManual.delete(el);
+    el.text.sizeMode = mode;
+    applyAutoSize(el);
+    textFitCache.set(el, textFitSignature(el));
+    return true;
+}
+function syncSelectionFitOnce(): boolean {
+    if (restoringTextFit || state.isTextEditing) return false;
+    const current = new Set(state.selection);
+    const leaving = [...lastSelectionIds].filter(id => !current.has(id));
+    lastSelectionIds = current;
+    if (!leaving.length) return false;
+    restoringTextFit = true;
+    let changed = false;
+    try {
+        leaving.forEach(id => {
+            const el = getEl(id);
+            if (el && restoreTextAutoMode(el)) { syncElement(id); changed = true; }
+        });
+    } finally { restoringTextFit = false; }
+    return changed;
+}
+
 const textFitCache = new WeakMap<CanvasElement, string>();
 function textFitSignature(el: CanvasElement): string {
     const t = el.text!;
@@ -192,12 +232,15 @@ function textFitSignature(el: CanvasElement): string {
         t.letterSpacing, t.paraSpacing, t.indent, t.align, t.sizeMode,
         t.runs.map(r => [r.text, r.bold, r.italic, r.underline, r.color])]);
 }
-/** 批量修复外部 / 历史数据中欠高的文本框；只改 w/h，不触发渲染或历史 */
-export function repairTextFit(els: readonly CanvasElement[]): number {
+/** 批量修复外部 / 历史数据中的文本框；tightenFixed 会把旧文件中的固定框改成自动紧贴 */
+export function repairTextFit(els: readonly CanvasElement[], tightenFixed = false): number {
     let repaired = 0;
     els.forEach(el => {
         if (el.type !== 'text' || !el.text) return;
         if (state.isTextEditing && state.editingId === el.id) return;
+        if (tightenFixed && el.text.sizeMode === 'fixed' && !autoModeBeforeManual.has(el)) {
+            el.text.sizeMode = 'autoWH';
+        }
         const before = textFitSignature(el);
         if (textFitCache.get(el) === before) return;
         applyAutoSize(el);
@@ -490,6 +533,7 @@ export function renderAll(): void {
     scheduleAlignHighlight();
 }
 export function applySelectionClasses(): void {
+    const restored = syncSelectionFitOnce();
     const set = new Set(state.selection);
     const solo = state.selection.length === 1 ? state.selection[0] : null;
     if (state.selection.length) state.guideSel = null;
@@ -505,6 +549,7 @@ export function applySelectionClasses(): void {
         const el = getEl(solo);
         if (el && el.type === 'curve') syncElement(solo);
     }
+    if (restored) scheduleCommit(0);
 }
 /** 曲线节点选择跟随当前单选对象；换选时自动选中第一个节点，控制柄随之可见 */
 export function syncNodeSel(): void {

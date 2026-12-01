@@ -96,7 +96,7 @@ export function makeText(raw: unknown): TextStyle {
         paraSpacing: clamp(finite(o.paraSpacing, 0), 0, 300),
         indent: clamp(finite(o.indent, 0), 0, 600),
         align: enumOf(TEXT_ALIGNS, o.align, 'left'),
-        sizeMode: enumOf<TextSizeMode>(['fixed', 'autoH', 'autoWH'], o.sizeMode, 'fixed')
+        sizeMode: enumOf<TextSizeMode>(['fixed', 'autoH', 'autoWH'], o.sizeMode, 'autoWH')
     };
 }
 export function makeLine(raw: unknown): LineSpec {

@@ -4,7 +4,7 @@ import { state } from './state';
 import { $, clamp, deepCopy, finite, round2, toast, uid } from './utils';
 import { buildElement, getEl, nextZIndex, selectedEls, validateElement } from './model';
 import { lineHeightFor } from './style';
-import { renderAll, syncCanvasSize, syncElement, syncElementTransform, syncElementsTransform, updateTextStats } from './render';
+import { renderAll, syncCanvasSize, syncElement, syncElementTransform, syncElementsTransform, updateTextStats, rememberTextAutoMode, repairTextFit } from './render';
 import { commit, scheduleCommit } from './history';
 import { canvasCenterFor } from './view';
 import { selectionAABB, setPivot } from './geometry';
@@ -15,6 +15,7 @@ import { drawMeasure } from './measure';
 
 export function addShape(type: ElementType): void {
     const proto = buildElement(type, 0, 0);
+    if (proto.type === 'text') repairTextFit([proto]);
     const pos = canvasCenterFor(proto.w, proto.type === 'line' ? lineHeightFor(proto) : proto.h);
     proto.x = round2(pos.x); proto.y = round2(pos.y);
     state.model.elements.push(proto);
@@ -121,6 +122,7 @@ export function updateGeo(type: 'x' | 'y' | 'w' | 'h' | 'r'): void {
         if (ratioLocked) { el.w = round2(Math.max(1, el.h * ratio)); $<HTMLInputElement>('geoW').value = String(Math.round(el.w)); }
     } else if (type === 'r') { el.rotation = value; }
     if (el.type === 'text' && (type === 'w' || type === 'h') && el.text!.sizeMode !== 'fixed') {
+        rememberTextAutoMode(el);
         el.text!.sizeMode = 'fixed';
         $<HTMLSelectElement>('textSizeMode').value = 'fixed';
     }

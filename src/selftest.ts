@@ -11,7 +11,7 @@ import { applyEffectTint, fillToCSS, shapeFilter, lineHeightFor, wavyDashSpec, w
 import { buildSVG, buildPDF } from './vector-export';
 import { SHAPE_PARAM_SPECS, shapePoints, shapeClipPath, sanitizeShapeParams } from './shapes';
 import { getAABB, setPivot, elementLocalToWorld, elementWorldToLocal } from './geometry';
-import { textMeasureCtx, canvasTextWidth, applyAutoSize, repairTextFit, renderAll, syncElement, buildNode } from './render';
+import { textMeasureCtx, canvasTextWidth, applyAutoSize, repairTextFit, renderAll, syncElement, buildNode, rememberTextAutoMode } from './render';
 import { layoutText, exportBoundsFor, textStrokeLayers } from './exporter';
 import { bucketColor, elementSlotColor, applyBucketColor } from './bucket';
 import { neighborGapsFor, alignmentMeasures, drawMeasure } from './measure';
@@ -477,7 +477,7 @@ export function runSelfTest(): void {
         assert(el.h >= lines.length * el.text!.fontSize * el.text!.lineHeight - 1, '自动高度未随内容增长');
         const fixed = buildElement('text', 0, 0);
         fixed.w = el.w; fixed.h = 24;
-        fixed.text = makeText({ fontSize: 20, runs: [{ text: '固定尺寸模式输入很多文字时文本框应自动增高而不是遮住文字' }] });
+        fixed.text = makeText({ fontSize: 20, sizeMode: 'fixed', runs: [{ text: '固定尺寸模式输入很多文字时文本框应自动增高而不是遮住文字' }] });
         const fixedLines = layoutText(fixed, fixed.w, (run, text) => canvasTextWidth(ctx, fixed.text!, run, text));
         applyAutoSize(fixed);
         assert(fixedLines.length > 1, '固定尺寸用例未换行');
@@ -488,13 +488,39 @@ export function runSelfTest(): void {
     check('外部文本尺寸自动修复', () => {
         const el = buildElement('text', 0, 0);
         el.w = 120; el.h = 20;
-        el.text = makeText({ fontSize: 20, runs: [{ text: '老文件 / 粘贴进来的长文本没有自适应高度，需要自动识别并补齐' }] });
+        el.text = makeText({ fontSize: 20, sizeMode: 'fixed', runs: [{ text: '老文件 / 粘贴进来的长文本没有自适应高度，需要自动识别并补齐' }] });
         const before = el.h;
         assert(repairTextFit([el]) > 0, '未识别出欠高的文本框');
         assert(el.h > before, '欠高文本框未自动增高');
         assert(el.w === 120, '自动修复不应改变固定宽度');
         assert(repairTextFit([el]) === 0, '已修复的文本框不应重复触发');
-        return '旧文件 / 粘贴内容自动补齐高度';
+        const legacy = buildElement('text', 0, 0);
+        legacy.w = 300; legacy.h = 200;
+        legacy.text = makeText({ fontSize: 20, sizeMode: 'fixed', runs: [{ text: '老文件固定框' }] });
+        repairTextFit([legacy], true);
+        assert(legacy.text!.sizeMode === 'autoWH', '老文件固定框未转为自动紧贴');
+        assert(legacy.w < 300 && legacy.h < 200, '老文件文本框未缩回内容尺寸');
+        return '旧文件 / 粘贴内容自动补齐高度，固定框自动紧贴';
+    });
+    check('文本框离开选中后恢复紧贴', () => {
+        const prevElements = state.model.elements, prevSelection = state.selection.slice();
+        const el = buildElement('text', 0, 0);
+        el.text = makeText({ fontSize: 20, sizeMode: 'autoWH', runs: [{ text: '短文本' }] });
+        try {
+            state.model.elements = [el];
+            renderAll();
+            setSelection([el.id]);
+            rememberTextAutoMode(el);
+            el.text!.sizeMode = 'fixed';
+            el.w = 400; el.h = 200;
+            setSelection([]);
+            assert(String(el.text!.sizeMode) === 'autoWH', '未恢复自动紧贴模式');
+            assert(el.w < 400 && el.h < 200, '文本框未缩回内容尺寸');
+            return '拖动后取消选中自动紧贴内容';
+        } finally {
+            state.model.elements = prevElements;
+            state.selection = prevSelection;
+        }
     });
     check('多行段落 / 段落间距 / 首行缩进', () => {
         const el = buildElement('text', 0, 0);

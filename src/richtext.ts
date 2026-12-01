@@ -2,7 +2,7 @@ import { HEX_RE } from './constants';
 import { state, nodeMap } from './state';
 import { $, clamp, finite, toast } from './utils';
 import { getEl, selectedEls } from './model';
-import { applyAutoSize, renderAll, renderRuns, syncElement, syncNode, updateTextStats } from './render';
+import { applyAutoSize, renderAll, renderRuns, syncElement, syncNode, updateTextStats, forgetTextAutoMode } from './render';
 import { commit, scheduleCommit } from './history';
 import { updatePropPanel, updateUI } from './panel';
 import { syncGeoInputs } from './interaction';
@@ -198,6 +198,7 @@ export function updateTextSizeMode(): void {
     const mode = $<HTMLSelectElement>('textSizeMode').value as TextSizeMode;
     const els = selectedEls().filter(e => !e.locked && e.type === 'text');
     els.forEach(e => {
+        forgetTextAutoMode(e);
         e.text!.sizeMode = mode;
         applyAutoSize(e);
         syncElement(e.id);

@@ -4,7 +4,7 @@ import { $, $opt, clamp, finite, iconEl, round2 } from './utils';
 import { getEl, selectedEls } from './model';
 import { toggleSelectionLock } from './selection';
 import { lineHeightFor } from './style';
-import { syncElement } from './render';
+import { syncElement, rememberTextAutoMode } from './render';
 import { getAABB, pivotWorld, rotatorWorld, selectionAABB } from './geometry';
 import {
     canvasMarginsFor, measurementBounds, measurementOutline, measurementPoints,
@@ -42,7 +42,10 @@ export function measureApplySize(axis: 'w' | 'h', v: number): void {
     els.forEach(el => {
         if (axis === 'w') { el.x = round2(box.left + (el.x - box.left) * s); el.w = round2(Math.max(1, el.w * s)); }
         else { el.y = round2(box.top + (el.y - box.top) * s); el.h = round2(Math.max(1, el.h * s)); }
-        if (el.type === 'text' && el.text!.sizeMode !== 'fixed') el.text!.sizeMode = 'fixed';
+        if (el.type === 'text' && el.text!.sizeMode !== 'fixed') {
+            rememberTextAutoMode(el);
+            el.text!.sizeMode = 'fixed';
+        }
         syncElement(el.id);
     });
     scheduleCommit();

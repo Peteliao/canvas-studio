@@ -19,7 +19,7 @@ let assetFlushWarningShown = false;
 
 /** 外部数据建模后立即修复欠高文本框，避免旧尺寸进入历史快照 */
 function repairLoadedTextFit(): void {
-    repairTextFit([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)]);
+    repairTextFit([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)], true);
 }
 
 export function updateUndoRedoButtons(): void {

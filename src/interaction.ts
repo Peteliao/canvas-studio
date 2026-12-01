@@ -6,7 +6,7 @@ import { $, clamp, round2, round3, toast } from './utils';
 import { copyHexColor } from './copy-color';
 import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox, curveFillOn } from './model';
 import { lineHeightFor } from './style';
-import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform } from './render';
+import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode } from './render';
 import { commit } from './history';
 import { viewportRect, setZoom, showFitFloat } from './view';
 import { getAABB, pivotWorld, selectionAABB, setPivot, elementLocalToWorld, elementWorldToLocal } from './geometry';
@@ -1045,7 +1045,10 @@ export function endInteraction(e?: PointerEvent): void {
         // 手动缩放后文本退出自动尺寸，避免下一帧又被内容撑回去
         if (it.kind === 'resize') {
             selectedEls().forEach(x => {
-                if (x.type === 'text' && x.text!.sizeMode !== 'fixed') { x.text!.sizeMode = 'fixed'; syncElement(x.id); }
+                if (x.type === 'text' && x.text!.sizeMode !== 'fixed') {
+                    rememberTextAutoMode(x);
+                    x.text!.sizeMode = 'fixed'; syncElement(x.id);
+                }
             });
             if (state.selection.length === 1) updatePropPanel(getEl(state.selection[0]));
         }
@@ -1444,6 +1447,7 @@ function createTextFromRect(a: Point, b: Point): void {
     if (dragged) {
         el.w = round2(Math.max(40, Math.abs(b.x - a.x)));
         el.h = round2(Math.max(el.text!.fontSize * el.text!.lineHeight, Math.abs(b.y - a.y)));
+        rememberTextAutoMode(el);
         el.text!.sizeMode = 'fixed';
     } else {
         el.w = 20;
