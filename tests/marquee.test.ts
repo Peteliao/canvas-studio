@@ -17,4 +17,11 @@ describe('框选方向视觉区分', () => {
         expect(css).toContain('#selectionBox.dashed');
         expect(src).toContain("box.classList.toggle('dashed', !containOnly)");
     });
+
+    it('锁定物件区域可以发起框选', () => {
+        const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+        const src = readFileSync(new URL('../src/interaction.ts', import.meta.url), 'utf8');
+        expect(src).toMatch(/hit\.locked\)\s*\{\s*startBoxSelection\(e\)/);
+        expect(css).toMatch(/\.canvas-element\[data-locked="true"\]\s*\{\s*cursor:\s*crosshair/);
+    });
 });

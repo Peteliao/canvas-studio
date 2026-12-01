@@ -376,7 +376,7 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .canvas-element.editing .text-stroke-canvas { display: none !important; }
 .canvas-element.editing .text-content { pointer-events: auto; }
 .canvas-element.group-member:not(.active) { outline: 1px dashed var(--primary); outline-offset: 2px; }
-.canvas-element[data-locked="true"] { cursor: not-allowed; }
+.canvas-element[data-locked="true"] { cursor: crosshair; }
 .canvas-element[data-locked="true"] .resizer,
 .canvas-element[data-locked="true"] .rotator,
 .canvas-element[data-locked="true"] .rotator-line { display: none !important; }

@@ -76,7 +76,7 @@ function clearAnchorHover(): void {
 }
 
 /** 仅在实际拖拽/缩放/旋转时切换光标，悬停不改变手势 */
-function setInteractionCursor(cursor: string | null): void {
+export function setInteractionCursor(cursor: string | null): void {
     const vp = $('viewport');
     if (cursor) {
         vp.style.setProperty('--interaction-cursor', cursor);
@@ -439,6 +439,24 @@ function elementBelowAt(d: HTMLElement, clientX: number, clientY: number): HTMLE
     }
     return null;
 }
+function startBoxSelection(e: PointerEvent): void {
+    if (state.isTextEditing) finishTextEdit();
+    const world = clientToWorld(e.clientX, e.clientY);
+    state.boxCache = sortedElements().map(el => ({ id: el.id, a: getAABB(el) }));
+    state.interaction = {
+        kind: 'box', start: world, additive: e.ctrlKey || e.metaKey, subtractive: e.altKey,
+        initial: state.selection.slice(), current: world
+    };
+    if (!state.interaction.additive && !state.interaction.subtractive) deselectAll();
+    const box = $('selectionBox');
+    box.classList.remove('dashed');
+    box.style.display = 'block';
+    box.style.left = world.x + 'px'; box.style.top = world.y + 'px';
+    box.style.width = '0px'; box.style.height = '0px';
+    setInteractionCursor('crosshair');
+    e.preventDefault();
+}
+
 function onPointerDown(e: PointerEvent): void {
     if (state.preview) return;
     if (e.pointerType === 'touch' && (state.pinch || state.touchPoints.size >= 2)) {
@@ -659,6 +677,14 @@ function onPointerDown(e: PointerEvent): void {
             if (anchor && startAnchorDrag(e, anchor)) return;
         }
     }
+    // 锁定物件视为空白画布：允许从它上面发起框选，但不选中/拖动它本身
+    if (state.tool === 'select' && d && !resizer && !rotator && !pivotH && !ctrlH && !nodeH) {
+        const hit = getEl(d.getAttribute('data-id') || '');
+        if (hit && hit.locked) {
+            startBoxSelection(e);
+            return;
+        }
+    }
     if (d) {
         const id = d.getAttribute('data-id') || '';
         if (state.isTextEditing && state.editingId === id) return;
@@ -686,19 +712,7 @@ function onPointerDown(e: PointerEvent): void {
 
     // 空白处：框选
     if (target === $('canvas') || target === $('viewport') || target === $('transformLayer') || target.id === 'selectionBox') {
-        const world = clientToWorld(e.clientX, e.clientY);
-        state.boxCache = sortedElements().map(el => ({ id: el.id, a: getAABB(el) }));
-        state.interaction = {
-            kind: 'box', start: world, additive: e.ctrlKey || e.metaKey, subtractive: e.altKey,
-            initial: state.selection.slice(), current: world
-        };
-        if (!state.interaction.additive && !state.interaction.subtractive) deselectAll();
-        const box = $('selectionBox');
-        box.classList.remove('dashed');
-        box.style.display = 'block';
-        box.style.left = world.x + 'px'; box.style.top = world.y + 'px';
-        box.style.width = '0px'; box.style.height = '0px';
-        e.preventDefault();
+        startBoxSelection(e);
     }
 }
 function onPointerMove(e: PointerEvent | null): void {

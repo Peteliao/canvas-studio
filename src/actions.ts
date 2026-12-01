@@ -29,7 +29,7 @@ import { copyToClipboardSystem, pasteFromClipboardSystem } from './clipboard';
 import { newProject, createVersion } from './projects';
 import { runSelfTest } from './selftest';
 import { eyedropper, addSwatch, applyHexInput, useColor, applyStyleChange, applyFillAlpha, applyShadowPolar, applyShadowXY, applyShadowPreset, applyStrokePaintMode, applyStrokeGradientGeometry, setStrokeAlign } from './swatches';
-import { setLineStyle, setWavyDash, curveOp, clientToWorld, endInteraction } from './interaction';
+import { setLineStyle, setWavyDash, curveOp, clientToWorld, endInteraction, setInteractionCursor } from './interaction';
 import { pinchViewport } from './touch';
 import { updateElementColor, updateCanvasBg, toggleElBgMode, updateElementBackground, updateElementOpacity, updateElementRadius, updateLineStyle, toggleBgMode } from './styles';
 import { updateCurveFill, updateCurveStroke, updateUI } from './panel';
@@ -384,6 +384,7 @@ export function bindTouch(): void {
                 $('selectionBox').style.display = 'none';
                 state.boxCache = null;
                 state.interaction = null;
+                setInteractionCursor(null);
             } else if (it && it.kind !== 'crop') endInteraction();
             vp.classList.remove('panning');
             e.preventDefault();
