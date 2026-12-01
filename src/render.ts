@@ -254,9 +254,10 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         if (tc && !(state.isTextEditing && state.editingId === el.id)) renderRuns(tc, el);
         syncTextStrokeCanvas(el, d);
     } else {
-        ss.background = fillToCSS(el.fill);
-        if (el.image && state.assets[el.image.assetId]) {
-            ss.backgroundImage = `url("${state.assets[el.image.assetId]}")`;
+        const imageURL = el.image ? state.assets[el.image.assetId] : null;
+        ss.background = imageURL ? 'transparent' : fillToCSS(el.fill);
+        if (imageURL) {
+            ss.backgroundImage = `url("${imageURL}")`;
             ss.backgroundSize = '100% 100%';
             ss.backgroundRepeat = 'no-repeat';
         }

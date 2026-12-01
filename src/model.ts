@@ -466,7 +466,10 @@ export function buildElement(type: ElementType, x: number, y: number): CanvasEle
         base.text = makeText({ fontSize: 30 });
         base.fill = makeFill({ mode: 'solid', color: '#000000' });
     }
-    if (type === 'image') { base.w = 300; base.h = 200; }
+    if (type === 'image') {
+        base.w = 300; base.h = 200;
+        base.fill = makeFill({ mode: 'solid', color: '#cccccc', enabled: false });
+    }
     base.name = TYPE_LABELS[type] + ' ' + (state.model.elements.length + 1);
     return validateElement(base);
 }

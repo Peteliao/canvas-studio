@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeModal, cropConfirm, handleCropFile, openCropModal } from '../src/cropper';
 import { state } from '../src/state';
+import { buildElement } from '../src/model';
 import { toast } from '../src/utils';
 import type { CanvasElement } from '../src/types';
 
@@ -39,6 +40,13 @@ function domNode(extra: Record<string, unknown> = {}): Record<string, unknown> {
         naturalWidth: 200, naturalHeight: 200, complete: true, onload: null, ...extra
     };
 }
+
+describe('image element defaults', () => {
+    it('does not add a default background fill to image elements', () => {
+        expect(buildElement('image', 0, 0).fill.enabled).toBe(false);
+        expect(buildElement('rect', 0, 0).fill.enabled).toBe(true);
+    });
+});
 
 describe('shape image cropping', () => {
     beforeEach(() => {
