@@ -13,7 +13,7 @@ export type TextSizeMode = 'fixed' | 'autoH' | 'autoWH';
 export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'difference';
 export type CurveNodeType = 'smooth' | 'cusp';
 export type FontWeight = 100 | 300 | 400 | 500 | 700 | 900;
-export type ToolName = 'select' | 'pan' | 'text' | 'pen' | 'bucket';
+export type ToolName = 'select' | 'pan' | 'text' | 'paragraphText' | 'pen' | 'bucket';
 export type TabName = 'design' | 'layers' | 'assets' | 'projects';
 export type BucketSlot = 'fill' | 'stroke';
 export type HandleSide = 'in' | 'out';
@@ -179,7 +179,7 @@ export type Interaction =
     | { kind: 'skew'; dir: 'n' | 's' | 'e' | 'w'; startX: number; startY: number; box: AABB; items: SkewItem[] }
     | { kind: 'pivot'; id: string; w: number; h: number; x: number; y: number; fx: number; fy: number; rotation: number }
     | { kind: 'box'; start: Point; current: Point; additive: boolean; subtractive: boolean; initial: string[] }
-    | { kind: 'textcreate'; start: Point; current: Point }
+    | { kind: 'textcreate'; start: Point; current: Point; paragraph?: boolean }
     | { kind: 'guidemove'; id: string; start: Point; ox: number; oy: number; deleteHint: boolean }
     | { kind: 'bucketpaint'; painted: Set<string> }
     | { kind: 'pendrag'; i: number; sx: number; sy: number }

@@ -554,7 +554,7 @@ function onPointerDown(e: PointerEvent): void {
         penPointerDown(e);
         e.preventDefault(); return;
     }
-    if (state.tool === 'text') {
+    if (state.tool === 'text' || state.tool === 'paragraphText') {
         const td = target.closest('.canvas-element');
         if (td) {
             const tel = getEl(td.getAttribute('data-id') || '');
@@ -564,7 +564,7 @@ function onPointerDown(e: PointerEvent): void {
             }
         } else if (target === $('canvas') || target === $('viewport') || target === $('transformLayer')) {
             const world = clientToWorld(e.clientX, e.clientY);
-            state.interaction = { kind: 'textcreate', start: world, current: world };
+            state.interaction = { kind: 'textcreate', start: world, current: world, paragraph: state.tool === 'paragraphText' };
             const box = $('selectionBox');
             box.style.display = 'block';
             box.style.left = world.x + 'px'; box.style.top = world.y + 'px';
@@ -1046,7 +1046,7 @@ export function endInteraction(e?: PointerEvent): void {
     if (it.kind === 'textcreate') {
         $('selectionBox').style.display = 'none';
         state.interaction = null;
-        createTextFromRect(it.start, it.current || it.start);
+        createTextFromRect(it.start, it.current || it.start, !!it.paragraph);
     } else if (it.kind === 'box') {
         $('selectionBox').style.display = 'none';
         state.boxCache = null;
@@ -1464,19 +1464,26 @@ export function renderPenDraft(): void {
     layer.appendChild(svg);
 }
 
-function createTextFromRect(a: Point, b: Point): void {
+function createTextFromRect(a: Point, b: Point, paragraph = false): void {
     const dragged = Math.abs(b.x - a.x) > 8 || Math.abs(b.y - a.y) > 8;
     const el = buildElement('text', 0, 0);
     el.x = round2(Math.min(a.x, b.x));
     el.y = round2(Math.min(a.y, b.y));
-    if (dragged) {
+    const lh = el.text!.fontSize * el.text!.lineHeight;
+    if (paragraph) {
+        // 段落文字：固定宽度按拖出的框换行，高度随内容增长；取消选中后仍保留框宽
+        el.w = round2(dragged ? Math.max(80, Math.abs(b.x - a.x)) : 240);
+        el.h = round2(dragged ? Math.max(lh * 3, Math.abs(b.y - a.y)) : lh * 3);
+        el.text!.sizeMode = 'fixed';
+        el.text!.paraSpacing = 6;
+    } else if (dragged) {
         el.w = round2(Math.max(40, Math.abs(b.x - a.x)));
-        el.h = round2(Math.max(el.text!.fontSize * el.text!.lineHeight, Math.abs(b.y - a.y)));
+        el.h = round2(Math.max(lh, Math.abs(b.y - a.y)));
         rememberTextAutoMode(el);
         el.text!.sizeMode = 'fixed';
     } else {
         el.w = 20;
-        el.h = round2(el.text!.fontSize * el.text!.lineHeight);
+        el.h = round2(lh);
         el.text!.sizeMode = 'autoWH';
     }
     state.model.elements.push(el);

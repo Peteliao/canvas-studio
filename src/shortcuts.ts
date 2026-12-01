@@ -121,7 +121,9 @@ export function bindHotkeys(): void {
         if (!ctrl && !e.altKey && e.key === '?') { e.preventDefault(); showShortcuts(); return; }
         if (!ctrl && !e.altKey && (e.key === 'v' || e.key === 'V')) { setTool('select'); return; }
         if (!ctrl && !e.altKey && (e.key === 'h' || e.key === 'H')) { setTool('pan'); return; }
-        if (!ctrl && !e.altKey && (e.key === 't' || e.key === 'T')) { setTool('text'); return; }
+        if (!ctrl && !e.altKey && (e.key === 't' || e.key === 'T')) {
+            setTool(e.shiftKey ? 'paragraphText' : 'text'); return;
+        }
         if (!ctrl && !e.altKey && (e.key === 'p' || e.key === 'P')) { setTool(state.tool === 'pen' ? 'select' : 'pen'); return; }
         if (!ctrl && !e.altKey && (e.key === 'b' || e.key === 'B')) { setTool('bucket'); return; }
         if (!ctrl && !e.altKey && (e.key === 'r' || e.key === 'R')) { addShape('rect'); return; }

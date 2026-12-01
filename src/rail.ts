@@ -7,12 +7,16 @@ import { EFFECT_PRESETS, effectThumbEl, insertEffectPreset } from './effects';
 let shapeBtn: HTMLButtonElement | null = null;
 let lineBtn: HTMLButtonElement | null = null;
 let effectBtn: HTMLButtonElement | null = null;
+let textBtn: HTMLButtonElement | null = null;
 let shapeIcon: HTMLElement | null = null;
 let lineIcon: HTMLElement | null = null;
 let lineLabel: HTMLElement | null = null;
+let textIcon: HTMLElement | null = null;
+let textLabel: HTMLElement | null = null;
 let shapeMenu: HTMLElement | null = null;
 let lineMenu: HTMLElement | null = null;
 let effectMenu: HTMLElement | null = null;
+let textMenu: HTMLElement | null = null;
 
 function setGlyph(slot: HTMLElement | null, node: SVGElement): void {
     if (!slot) return;
@@ -31,9 +35,14 @@ function setLineGlyph(name: 'arrow' | 'line' | 'pen'): void {
     if (lineLabel) lineLabel.textContent = name === 'arrow' ? '箭头' : name === 'pen' ? '钢笔' : '线条';
 }
 
+function setTextGlyph(name: 'font' | 'paragraph'): void {
+    setGlyph(textIcon, iconEl(name));
+    if (textLabel) textLabel.textContent = name === 'paragraph' ? '段落文字' : '文字';
+}
+
 function closeMenus(): void {
-    [shapeMenu, lineMenu, effectMenu].forEach(m => { if (m) m.hidden = true; });
-    [shapeBtn, lineBtn, effectBtn].forEach(b => {
+    [shapeMenu, lineMenu, effectMenu, textMenu].forEach(m => { if (m) m.hidden = true; });
+    [shapeBtn, lineBtn, effectBtn, textBtn].forEach(b => {
         if (!b) return;
         b.classList.remove('menu-open');
         b.setAttribute('aria-expanded', 'false');
@@ -128,9 +137,24 @@ function buildLineMenu(host: HTMLElement): void {
     host.style.gridTemplateColumns = 'repeat(3, 64px)';
 }
 
-/** 工具切换时同步线条组图标（钢笔在组内） */
+function buildTextMenu(host: HTMLElement): void {
+    const items: { act: string; arg: 'text' | 'paragraphText'; label: string; hint: string; icon: 'font' | 'paragraph' }[] = [
+        { act: 'setTool', arg: 'text', label: '单行文字', hint: 'T', icon: 'font' },
+        { act: 'setTool', arg: 'paragraphText', label: '段落文字', hint: 'Shift+T', icon: 'paragraph' }
+    ];
+    items.forEach(it => {
+        const item = makeItem(it.act, it.arg, iconEl(it.icon), it.label, it.hint);
+        item.addEventListener('click', () => { setTextGlyph(it.icon); closeMenus(); });
+        host.appendChild(item);
+    });
+    host.style.gridTemplateColumns = 'repeat(2, 76px)';
+}
+
+/** 工具切换时同步线条组与文字组图标 */
 export function syncRailGroupForTool(name: ToolName): void {
     if (name === 'pen') setLineGlyph('pen');
+    if (name === 'text') setTextGlyph('font');
+    if (name === 'paragraphText') setTextGlyph('paragraph');
 }
 
 export function closeRailMenus(): void { closeMenus(); }
@@ -139,32 +163,39 @@ export function initRail(): void {
     shapeBtn = $opt<HTMLButtonElement>('railShapeBtn');
     lineBtn = $opt<HTMLButtonElement>('railLineBtn');
     effectBtn = $opt<HTMLButtonElement>('railEffectBtn');
+    textBtn = $opt<HTMLButtonElement>('railText');
     shapeIcon = $opt('railShapeIcon');
     lineIcon = $opt('railLineIcon');
     lineLabel = $opt('railLineLabel');
+    textIcon = $opt('railTextIcon');
+    textLabel = $opt('railTextLabel');
     shapeMenu = $opt('railShapeMenu');
     lineMenu = $opt('railLineMenu');
     effectMenu = $opt('railEffectMenu');
-    if (!shapeBtn || !lineBtn || !effectBtn || !shapeMenu || !lineMenu || !effectMenu) return;
+    textMenu = $opt('railTextMenu');
+    if (!shapeBtn || !lineBtn || !effectBtn || !textBtn || !shapeMenu || !lineMenu || !effectMenu || !textMenu) return;
     buildShapeMenu(shapeMenu);
     buildLineMenu(lineMenu);
     buildEffectMenu(effectMenu);
+    buildTextMenu(textMenu);
     setGlyph(shapeIcon, iconEl('square'));
     setGlyph(lineIcon, iconEl('line'));
+    setGlyph(textIcon, iconEl('font'));
 
     shapeBtn.addEventListener('click', e => { e.stopPropagation(); openMenu(shapeMenu, shapeBtn); });
     lineBtn.addEventListener('click', e => { e.stopPropagation(); openMenu(lineMenu, lineBtn); });
     effectBtn.addEventListener('click', e => { e.stopPropagation(); openMenu(effectMenu, effectBtn); });
+    textBtn.addEventListener('click', e => { e.stopPropagation(); openMenu(textMenu, textBtn); });
 
     document.addEventListener('click', e => {
         const t = e.target as Node;
-        if (shapeMenu!.contains(t) || lineMenu!.contains(t) || effectMenu!.contains(t) ||
-            shapeBtn!.contains(t) || lineBtn!.contains(t) || effectBtn!.contains(t)) return;
+        if (shapeMenu!.contains(t) || lineMenu!.contains(t) || effectMenu!.contains(t) || textMenu!.contains(t) ||
+            shapeBtn!.contains(t) || lineBtn!.contains(t) || effectBtn!.contains(t) || textBtn!.contains(t)) return;
         closeMenus();
     });
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape') return;
-        if (!shapeMenu!.hidden || !lineMenu!.hidden || !effectMenu!.hidden) { closeMenus(); e.stopPropagation(); }
+        if (!shapeMenu!.hidden || !lineMenu!.hidden || !effectMenu!.hidden || !textMenu!.hidden) { closeMenus(); e.stopPropagation(); }
     }, true);
     document.addEventListener('scroll', closeMenus, true);
     window.addEventListener('resize', closeMenus);

@@ -26,19 +26,21 @@ export function setTool(name: ToolName): void {
         document.querySelectorAll('.canvas-element.transform-mode').forEach(n => n.classList.remove('transform-mode'));
     }
     ['railSelect', 'railPan', 'railText', 'railLineGroup', 'railBucket'].forEach(id => { const n = $opt(id); if (n) n.classList.remove('active'); });
-    const railId = name === 'pan' ? 'railPan' : name === 'text' ? 'railText' : name === 'pen' ? 'railLineGroup'
-        : name === 'bucket' ? 'railBucket' : 'railSelect';
+    const railId = name === 'pan' ? 'railPan' : (name === 'text' || name === 'paragraphText') ? 'railText'
+        : name === 'pen' ? 'railLineGroup' : name === 'bucket' ? 'railBucket' : 'railSelect';
     const btn = $opt(railId);
     if (btn) btn.classList.add('active');
     syncRailGroupForTool(name);
     $('viewport').classList.toggle('tool-pan', name === 'pan');
-    $('viewport').classList.toggle('tool-text', name === 'text');
+    $('viewport').classList.toggle('tool-text', name === 'text' || name === 'paragraphText');
     $('viewport').classList.toggle('tool-pen', name === 'pen');
     $('viewport').classList.toggle('tool-bucket', name === 'bucket');
     syncBucketSwatch();
     if (name !== 'bucket') hideBucketHover();
     if (name === 'pen') {
         toast('钢笔：单击加角点，拖拽出曲线；Alt+点击锚点或 Alt+落新点可让下一段变直线；Enter 完成', 'success');
+    } else if (name === 'paragraphText') {
+        toast('段落文本：按住左键拖出文本框，输入或粘贴内容后按框宽自动换行', 'success');
     } else if (name === 'bucket') {
         toast('颜料桶：填充 ' + bucketColorLabel('fill') + ' · 描边 ' + bucketColorLabel('stroke')
             + '；点内部改填充、点边缘改描边，Shift 强制描边，Alt+点击吸色', 'success');

@@ -332,6 +332,7 @@
         </div>
         <div class="rail-menu rail-menu-shapes" id="railShapeMenu" role="menu" aria-label="形状库" hidden></div>
         <div class="rail-menu rail-menu-lines" id="railLineMenu" role="menu" aria-label="线条工具" hidden></div>
+        <div class="rail-menu rail-menu-lines" id="railTextMenu" role="menu" aria-label="文字工具" hidden></div>
         <div class="rail-menu rail-menu-effects" id="railEffectMenu" role="menu" aria-label="透明特效图案" hidden></div>
         <button class="rail-btn" id="railBucket" data-act="setTool" data-arg="bucket" title="颜料桶 (B)：点内部改填充、点边缘改描边；按住拖动连续上色，Shift 强制描边，Alt+点击吸色"><svg class="ic"><use href="#i-bucket"/></svg><span>填色</span></button>
         <button class="rail-btn" id="railEyedropper" data-act="pickScreenColor" title="屏幕吸管：吸取屏幕任意位置的颜色，并自动切换到颜料桶"><svg class="ic"><use href="#i-eyedropper"/></svg><span>吸管</span></button>
@@ -344,7 +345,11 @@
           </button>
           <input type="color" class="bucket-color-hidden" id="bucketColorInput" value="#4f6bff" tabindex="-1" aria-hidden="true">
         </div>
-        <button class="rail-btn" id="railText" data-act="setTool" data-arg="text" title="文本工具 (T)：在画布点击或拖拽框创建文本"><svg class="ic"><use href="#i-font"/></svg><span>文本</span></button>
+        <div class="rail-menu-wrap" id="railTextGroup">
+          <button class="rail-btn has-menu" id="railText" type="button" aria-haspopup="menu" aria-expanded="false" title="文字工具：单行文本与段落文本（点击展开）">
+            <span class="rail-icon-slot" id="railTextIcon" aria-hidden="true"></span><span id="railTextLabel">文字</span>
+          </button>
+        </div>
         <button class="rail-btn" data-act="addImage" title="插入图片（PNG / JPEG / WebP / GIF / SVG / PSD / PSB）"><svg class="ic"><use href="#i-image"/></svg><span>图片</span></button>
       </div>
     </aside>
