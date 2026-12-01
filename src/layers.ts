@@ -4,35 +4,69 @@ import { getEl, selectedEls, sortedElements } from './model';
 import { renderAll, applySelectionClasses, syncElementsTransform } from './render';
 import { commit } from './history';
 import { getAABB, normalizeZFromOrder } from './geometry';
-import type { AABB } from './types';
+import type { AABB, CanvasElement } from './types';
+
+interface AlignUnit { members: CanvasElement[]; box: AABB }
+
+function unionAABB(members: readonly CanvasElement[]): AABB {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    members.forEach(el => {
+        const b = getAABB(el);
+        left = Math.min(left, b.left); top = Math.min(top, b.top);
+        right = Math.max(right, b.right); bottom = Math.max(bottom, b.bottom);
+    });
+    return { left, top, right, bottom, w: right - left, h: bottom - top,
+        cx: (left + right) / 2, cy: (top + bottom) / 2 };
+}
+
+/** 把选中元素按组合拆成对齐单位：同组成员合并，其余元素各自一个单位 */
+function alignUnits(els: readonly CanvasElement[]): AlignUnit[] {
+    const groups = new Map<string, CanvasElement[]>();
+    els.forEach(el => {
+        const key = el.groupId ? 'g:' + el.groupId : 'el:' + el.id;
+        const members = groups.get(key);
+        if (members) members.push(el);
+        else groups.set(key, [el]);
+    });
+    return Array.from(groups.values(), members => ({ members, box: unionAABB(members) }));
+}
 
 export function alignElements(type: string): void {
     const els = selectedEls().filter(e => !e.locked);
     if (!els.length) return;
     // N7：相对画布基准时允许单选，并以整个画布作为对齐框
     const canvasBase = state.alignBase === 'canvas';
-    if (!canvasBase && els.length < 2) return;
-    let a: AABB, anchor: ReturnType<typeof getEl> = null;
+    const units = alignUnits(els);
+    if (!canvasBase && units.length < 2) return;
+    let a: AABB, anchor: AlignUnit | null = null;
     if (canvasBase) {
         a = { left: 0, top: 0, right: state.model.canvas.w, bottom: state.model.canvas.h,
               cx: state.model.canvas.w / 2, cy: state.model.canvas.h / 2,
               w: state.model.canvas.w, h: state.model.canvas.h };
     } else {
-        anchor = getEl(state.selection[state.selection.length - 1]);
-        if (!anchor) return;
-        a = getAABB(anchor);
+        const lastId = [...state.selection].reverse().find(id => units.some(u => u.members.some(m => m.id === id)));
+        anchor = units.find(u => u.members.some(m => m.id === lastId)) || units[units.length - 1];
+        a = anchor.box;
     }
-    els.forEach(el => {
-        if (el === anchor) return;
-        const b = getAABB(el);
-        if (type === 'left') el.x = round2(el.x + (a.left - b.left));
-        else if (type === 'right') el.x = round2(el.x + (a.right - b.right));
-        else if (type === 'center') el.x = round2(el.x + (a.cx - b.cx));
-        else if (type === 'top') el.y = round2(el.y + (a.top - b.top));
-        else if (type === 'bottom') el.y = round2(el.y + (a.bottom - b.bottom));
-        else if (type === 'middle') el.y = round2(el.y + (a.cy - b.cy));
+    const moved: CanvasElement[] = [];
+    units.forEach(unit => {
+        if (unit === anchor) return;
+        const b = unit.box;
+        let dx = 0, dy = 0;
+        if (type === 'left') dx = a.left - b.left;
+        else if (type === 'right') dx = a.right - b.right;
+        else if (type === 'center') dx = a.cx - b.cx;
+        else if (type === 'top') dy = a.top - b.top;
+        else if (type === 'bottom') dy = a.bottom - b.bottom;
+        else if (type === 'middle') dy = a.cy - b.cy;
+        if (!dx && !dy) return;
+        unit.members.forEach(el => {
+            el.x = round2(el.x + dx);
+            el.y = round2(el.y + dy);
+            moved.push(el);
+        });
     });
-    syncElementsTransform(els.filter(el => el !== anchor).map(el => el.id));
+    syncElementsTransform(moved.map(el => el.id));
     commit();
 }
 
