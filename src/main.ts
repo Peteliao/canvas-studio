@@ -7,7 +7,7 @@ import { $, toast } from './utils';
 import { openDB, loadSettings } from './db';
 import { defaultModel } from './model';
 import { loadAuto, resetHistory, resetHistoryWithSave, updateUndoRedoButtons } from './history';
-import { renderAll, syncCanvasSize, syncTransform } from './render';
+import { renderAll, syncCanvasSize, syncTransform, repairTextFit } from './render';
 import { syncBackgroundControls, updateUI, updateCurveGradientStops } from './panel';
 import { applyTheme, applyViewSettings } from './theme';
 import { fitToScreen } from './view';
@@ -57,6 +57,10 @@ async function boot(): Promise<void> {
     applyTheme();
     applyViewSettings();
     renderAll();
+    if (typeof document.fonts !== 'undefined' && document.fonts.ready) {
+        // 内置字体异步加载后重测文本框，保证画布显示与导出排版一致
+        void document.fonts.ready.then(() => { if (repairTextFit(state.model.elements)) renderAll(); });
+    }
     fitToScreen();   // 首次打开自动适应屏幕，避免大画布被裁切
     initGradientEditors({ fill: updateElementGradientStops, curve: updateCurveGradientStops, stroke: applyStrokeGradientStops, curveStroke: updateCurveStrokeGradientStops });
     updateUI();

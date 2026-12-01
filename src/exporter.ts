@@ -3,7 +3,7 @@ import { state } from './state';
 import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
-import { canvasTextWidth } from './render';
+import { canvasTextWidth, repairTextFit } from './render';
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
 import { buildPDF, buildSVG } from './vector-export';
@@ -326,6 +326,9 @@ export async function renderModelToCanvas(scale: number, opts?: ExportOpts): Pro
     // 等待内置字体加载完成，避免首次使用思源字体导出时回退到系统字体
     if (typeof document.fonts !== 'undefined' && document.fonts.ready) await document.fonts.ready;
     const o = opts || {};
+    const list = o.elements || sortedElements();
+    // 字体加载后重新按最终字体测量文本，避免导出换行/尺寸与画布显示不一致
+    repairTextFit(list);
     const bounds = o.bounds || { x: 0, y: 0, w: state.model.canvas.w, h: state.model.canvas.h };
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(bounds.w * scale));
@@ -339,7 +342,6 @@ export async function renderModelToCanvas(scale: number, opts?: ExportOpts): Pro
         paintFill(ctx, state.model.canvas.background, bounds.w, bounds.h);
         ctx.fillRect(0, 0, bounds.w, bounds.h);
     }
-    const list = o.elements || sortedElements();
     for (const el of list) {
         if (!el.exportVisible || !el.visible) continue;
         await drawExportElement(ctx, el, bounds.x, bounds.y);
@@ -387,6 +389,7 @@ export async function doExport(): Promise<void> {
         const bounds = exportBoundsFor(scope);
         if (!bounds || bounds.w <= 0 || bounds.h <= 0) { toast('请先选中要导出的元素', 'error'); return; }
         const elements = exportElementsFor(scope);
+        repairTextFit(elements);
         if (format === 'svg') {
             const svg = buildSVG({ bounds, elements, transparent });
             downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), name + '.svg');

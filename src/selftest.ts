@@ -490,9 +490,11 @@ export function runSelfTest(): void {
         el.w = 120; el.h = 20;
         el.text = makeText({ fontSize: 20, sizeMode: 'fixed', runs: [{ text: '老文件 / 粘贴进来的长文本没有自适应高度，需要自动识别并补齐' }] });
         const before = el.h;
+        const px = el.x, py = el.y;
         assert(repairTextFit([el]) > 0, '未识别出欠高的文本框');
         assert(el.h > before, '欠高文本框未自动增高');
         assert(el.w === 120, '自动修复不应改变固定宽度');
+        assert(el.x === px && el.y === py, '文本尺寸修复不应改变物件坐标');
         assert(repairTextFit([el]) === 0, '已修复的文本框不应重复触发');
         const legacy = buildElement('text', 0, 0);
         legacy.w = 300; legacy.h = 200;
