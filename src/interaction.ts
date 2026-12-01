@@ -621,8 +621,9 @@ function onPointerDown(e: PointerEvent): void {
         if (!el || el.locked) return;
         if (!state.selection.includes(el.id)) setSelection([el.id]);
         const dir = resizer.getAttribute('data-dir') || '';
-        // 变换模式：四角拖拽旋转，四边中点拖拽倾斜
-        if (state.transformMode && !(e.ctrlKey || e.metaKey)) {
+        const edgeStrip = resizer.classList.contains('resizer-edge');
+        // 变换模式下手柄四角旋转、四边中点倾斜；边框命中条始终用于缩放
+        if (state.transformMode && !edgeStrip && !(e.ctrlKey || e.metaKey)) {
             if (dir.length === 2) { startRotateInteraction(e, el); return; }
             if (dir === 'n' || dir === 's' || dir === 'e' || dir === 'w') {
                 startSkewInteraction(e, dir, el);

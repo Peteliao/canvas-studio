@@ -11,7 +11,7 @@ import { applyEffectTint, fillToCSS, shapeFilter, lineHeightFor, wavyDashSpec, w
 import { buildSVG, buildPDF } from './vector-export';
 import { SHAPE_PARAM_SPECS, shapePoints, shapeClipPath, sanitizeShapeParams } from './shapes';
 import { getAABB, setPivot, elementLocalToWorld, elementWorldToLocal } from './geometry';
-import { textMeasureCtx, canvasTextWidth, applyAutoSize, renderAll, syncElement } from './render';
+import { textMeasureCtx, canvasTextWidth, applyAutoSize, renderAll, syncElement, buildNode } from './render';
 import { layoutText, exportBoundsFor, textStrokeLayers } from './exporter';
 import { bucketColor, elementSlotColor, applyBucketColor } from './bucket';
 import { neighborGapsFor, alignmentMeasures, drawMeasure } from './measure';
@@ -640,6 +640,15 @@ export function runSelfTest(): void {
         hideFitFloat(true);
         assert(btn!.hidden, '浮钮未隐藏');
         return '指针附近浮现 · 可点击 · 自动消失已绑定';
+    });
+    check('选中框边线可拖动缩放', () => {
+        const node = buildNode(buildElement('rect', 0, 0));
+        const dirs = ['n', 's', 'e', 'w'];
+        const edges = dirs.map(dir => node.querySelector(`.resizer-edge-${dir}`));
+        assert(edges.every(Boolean), '缺少四边缩放命中区');
+        edges.forEach((edge, i) => assert(edge!.getAttribute('data-dir') === dirs[i], '边框命中区方向标记异常'));
+        assert(node.querySelectorAll('.resizer').length === 12, '手柄数量异常');
+        return '四边命中条 · 复用 resize 交互';
     });
     check('富文本无 HTML 注入', () => {
         const nodes = document.querySelectorAll('.text-content *');

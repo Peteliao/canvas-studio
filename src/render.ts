@@ -64,6 +64,14 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
         r.title = '拖动缩放；按住 Ctrl / ⌘ 拖动：以该点锚定移动并吸附特征点';
         d.appendChild(r);
     });
+    // 四边命中条：沿选中框边线拖动即可缩放，复用与手柄相同的 data-dir 交互链
+    ['n', 's', 'e', 'w'].forEach(dir => {
+        const r = document.createElement('div');
+        r.className = 'resizer resizer-edge resizer-edge-' + dir;
+        r.dataset.dir = dir;
+        r.title = '拖动边框缩放；按住 Ctrl / ⌘ 拖动：以该边中点锚定移动并吸附特征点';
+        d.appendChild(r);
+    });
     const rotLine = document.createElement('div'); rotLine.className = 'rotator-line'; d.appendChild(rotLine);
     const rot = document.createElement('div'); rot.className = 'rotator'; rot.title = '拖拽旋转（Shift 吸附 15°）；悬停显示旋转中心'; rot.setAttribute('role', 'button'); rot.setAttribute('aria-label', '拖拽旋转；悬停显示旋转中心'); d.appendChild(rot);
     const pivot = document.createElement('div'); pivot.className = 'pivot-handle'; pivot.title = '旋转中心：拖拽移动，双击复位'; pivot.setAttribute('role', 'button'); pivot.setAttribute('aria-label', '旋转中心：拖拽移动，双击复位'); d.appendChild(pivot);
