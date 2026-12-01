@@ -153,7 +153,7 @@ export function applyInlineStyle(prop: string, value: string | number): void {
     scheduleCommit(60);
 }
 
-export function updateTextStyle(prop: string): void {
+export function updateTextStyle(prop: string, explicitValue?: string): void {
     if (state.isTextEditing) {
         if (prop === 'bold') applyInlineStyle('b', 1);
         else if (prop === 'italic') applyInlineStyle('i', 1);
@@ -165,17 +165,17 @@ export function updateTextStyle(prop: string): void {
     els.forEach(e => {
         const t = e.text!;
         if (prop === 'font') {
-            const raw = $<HTMLSelectElement>('fontFamilyInput').value;
+            const raw = explicitValue !== undefined ? explicitValue : $<HTMLSelectElement>('fontFamilyInput').value;
             const parts = raw.split('|');
             t.fontFamily = parts[0] || 'sans-serif';
             const w = Number(parts[1]);
             t.fontWeight = WEIGHTS.includes(w) ? w as FontWeight : 400;
-        } else if (prop === 'size') t.fontSize = clamp(finite($<HTMLInputElement>('fontSizeInput').value, t.fontSize), 1, 500);
+        } else if (prop === 'size') t.fontSize = clamp(finite(explicitValue !== undefined ? explicitValue : $<HTMLInputElement>('fontSizeInput').value, t.fontSize), 1, 500);
         else if (prop === 'lineHeight') t.lineHeight = clamp(finite($<HTMLInputElement>('lineHeightInput').value, t.lineHeight), 0.3, 5);
         else if (prop === 'spacing') t.letterSpacing = clamp(finite($<HTMLInputElement>('letterSpacingInput').value, 0), -20, 100);
         else if (prop === 'paraSpacing') t.paraSpacing = clamp(finite($<HTMLInputElement>('paraSpacingInput').value, t.paraSpacing), 0, 300);
         else if (prop === 'indent') t.indent = clamp(finite($<HTMLInputElement>('textIndentInput').value, t.indent), 0, 600);
-        else if (prop === 'weight') { const w = Number($<HTMLSelectElement>('fontWeightInput').value); if (WEIGHTS.includes(w)) t.fontWeight = w as FontWeight; }
+        else if (prop === 'weight') { const w = Number(explicitValue !== undefined ? explicitValue : $<HTMLSelectElement>('fontWeightInput').value); if (WEIGHTS.includes(w)) t.fontWeight = w as FontWeight; }
         else if (prop === 'bold') t.fontWeight = t.fontWeight >= 700 ? 400 : 700;
         else if (prop === 'italic') { const on = !t.runs.every(r => r.italic); t.runs.forEach(r => { r.italic = on; }); }
         else if (prop === 'underline') { const on = !t.runs.every(r => r.underline); t.runs.forEach(r => { r.underline = on; }); }

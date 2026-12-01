@@ -380,8 +380,9 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .canvas-element[data-locked="true"] .resizer,
 .canvas-element[data-locked="true"] .rotator,
 .canvas-element[data-locked="true"] .rotator-line { display: none !important; }
-.lock-badge { position: absolute; top: -9px; right: -9px; width: 18px; height: 18px; display: none; align-items: center; justify-content: center; background: var(--bg-surface); color: var(--danger); border-radius: 50%; box-shadow: var(--shadow-md); z-index: 10001; }
-.lock-badge .ic { width: 11px; height: 11px; stroke-width: 2.4; }
+.lock-badge { position: absolute; top: 0; right: 0; width: 26px; height: 26px; display: none; align-items: center; justify-content: center; background: var(--bg-surface); color: var(--danger); border: 1px solid var(--danger); border-radius: 50%; box-shadow: var(--shadow-md); z-index: 10001; cursor: pointer; pointer-events: auto; transform: translate(var(--lock-offset, 13px), calc(-1 * var(--lock-offset, 13px))) scale(var(--lock-scale, 1)); transform-origin: center; }
+.lock-badge .ic { width: 14px; height: 14px; stroke-width: 2.4; }
+.lock-badge:hover { background: var(--danger); color: #fff; }
 .canvas-element[data-locked="true"] .lock-badge { display: flex; }
 /* 关联副本徽标：同组样式 / 尺寸联动的可见反馈 */
 .link-badge { position: absolute; right: -9px; bottom: -9px; width: 18px; height: 18px; display: none; align-items: center; justify-content: center; background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary); border-radius: 50%; box-shadow: var(--shadow-sm); z-index: 10001; pointer-events: none; }
@@ -808,6 +809,16 @@ select:focus { border-color: var(--primary); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.error { background: #b3262e; }
 .toast.success { background: #137a4c; }
+
+/* ==================== 画布右键快捷菜单 ==================== */
+.context-menu { position: fixed; z-index: 30001; min-width: 188px; max-height: 72vh; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 5px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-modal); box-shadow: var(--shadow-lg); animation: popIn .12s ease; }
+.context-menu[hidden] { display: none; }
+.context-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; white-space: nowrap; }
+.context-menu button:hover { background: var(--bg-hover); }
+.context-menu button.danger { color: var(--danger); }
+.context-menu button .ic { width: 14px; height: 14px; flex-shrink: 0; color: var(--primary); }
+.context-menu button.danger .ic { color: var(--danger); }
+.context-menu-sep { height: 1px; margin: 4px 2px; background: var(--border); }
 
 /* ==================== 预览模式：只显示导出内容 ==================== */
 .preview-mode .ruler,

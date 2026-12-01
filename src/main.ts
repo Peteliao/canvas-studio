@@ -13,6 +13,7 @@ import { applyTheme, applyViewSettings } from './theme';
 import { fitToScreen } from './view';
 import { updateGeoLockButton } from './selection';
 import { initCanvasInteraction } from './interaction';
+import { initContextMenu } from './contextmenu';
 import { initCropInteraction } from './cropper';
 import { bindDelegates, bindTouch, bindAccessibility, renderShortcuts } from './actions';
 import { bindHotkeys } from './shortcuts';
@@ -62,6 +63,7 @@ async function boot(): Promise<void> {
     updateUndoRedoButtons();
     updateGeoLockButton();
     initCanvasInteraction();
+    initContextMenu();
     initCropInteraction();
     bindSelectionTools();
     bindDelegates();

@@ -92,7 +92,18 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
     pivot.addEventListener('pointerenter', showPeek);
     d.addEventListener('pointerenter', () => clearTimeout(d._peekTimer));
     d.addEventListener('pointerleave', d._hidePeekLater);
-    const badge = document.createElement('span'); badge.className = 'lock-badge'; badge.appendChild(iconEl('lock')); d.appendChild(badge);
+    const badge = document.createElement('span');
+    badge.className = 'lock-badge';
+    badge.appendChild(iconEl('lock'));
+    badge.title = '点击解除锁定';
+    badge.setAttribute('role', 'button');
+    badge.setAttribute('aria-label', '点击解除锁定');
+    badge.tabIndex = 0;
+    badge.dataset.act = 'unlockOne';
+    badge.dataset.arg = el.id;
+    badge.addEventListener('pointerdown', e => e.stopPropagation());
+    badge.addEventListener('dblclick', e => e.stopPropagation());
+    d.appendChild(badge);
 
     syncNode(el, d);
     return d;
@@ -572,7 +583,11 @@ export function syncCanvasSize(): void {
     $<HTMLInputElement>('canvasH').value = String(Math.round(c.h));
 }
 export function syncTransform(): void {
-    $('transformLayer').style.transform = `translate(${state.pan.x}px, ${state.pan.y}px) scale(${state.zoom})`;
+    const layer = $('transformLayer');
+    layer.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px) scale(${state.zoom})`;
+    const lockScale = 1 / state.zoom;
+    layer.style.setProperty('--lock-scale', String(lockScale));
+    layer.style.setProperty('--lock-offset', (13 * lockScale) + 'px');
     $('zoomDisplay').textContent = Math.round(state.zoom * 100) + '%';
     $('viewport').style.backgroundPosition = `${state.pan.x}px ${state.pan.y}px`;
     onViewChanged();

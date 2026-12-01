@@ -5,6 +5,7 @@ import { state, nodeMap } from './state';
 import { $, clamp, round2, round3, toast } from './utils';
 import { copyHexColor } from './copy-color';
 import { marqueeContainsOnly } from './marquee';
+import { openCanvasContextMenu } from './contextmenu';
 import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox, curveFillOn } from './model';
 import { lineHeightFor } from './style';
 import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode } from './render';
@@ -303,7 +304,8 @@ export function initCanvasInteraction(): void {
     window.addEventListener('contextmenu', e => {
         const t = e.target as HTMLElement;
         if (!state.isTextEditing && t.closest('input, textarea, select, [contenteditable="true"]')) return;
-        if (confirmCurrentCommand()) e.preventDefault();
+        if (confirmCurrentCommand()) { e.preventDefault(); return; }
+        if (openCanvasContextMenu(e)) e.preventDefault();
     });
     const syncAnchorCursor = (e: KeyboardEvent): void => {
         const on = !!e.ctrlKey || !!e.metaKey;

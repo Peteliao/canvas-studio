@@ -4,7 +4,7 @@ import type { ElementType, TextAlign, ToolName, TabName, BucketSlot } from './ty
 import { state } from './state';
 import { $, $opt, clamp, finite, toast, dialogOk, dialogCancel, downloadBlob } from './utils';
 import { copyHexColor } from './copy-color';
-import { sortedElements } from './model';
+import { getEl, sortedElements } from './model';
 import { getAABB } from './geometry';
 import { undo, redo, commit } from './history';
 import { linkSelected, unlinkSelected } from './linked';
@@ -38,7 +38,7 @@ import { bindStrokeAlignPreview } from './railstroke';
 import { toggleBoundaryGuide } from './alignguide';
 import { addImage, handleImageUpload } from './image';
 import { saveSettings } from './db';
-import { syncTransform } from './render';
+import { syncTransform, syncElement } from './render';
 import { bindShapeParamControls } from './shapepanel';
 import { isInputActive } from './shortcuts';
 import { createComponentFromSelection, detachSelectedComponents } from './components';
@@ -77,11 +77,24 @@ export const ACTIONS: Record<string, ActionFn> = {
     addShape: arg => addShape(arg as ElementType),
     addImage: () => addImage(),
     toggleLock: () => toggleLock(),
+    unlockOne: arg => {
+        const el = getEl(arg || '');
+        if (!el || !el.locked) return;
+        el.locked = false;
+        syncElement(el.id);
+        updateUI(); commit();
+        toast('已解除锁定', 'success');
+    },
     toggleSelectionLock: () => toggleSelectionLock(),
     duplicateSelected: () => duplicateSelected(),
     centerOnCanvas: () => centerOnCanvas(),
     deleteSelected: () => deleteSelected(),
     textStyle: arg => updateTextStyle(arg!),
+    setTextStyle: arg => {
+        const raw = arg || '';
+        const i = raw.indexOf('|');
+        if (i > 0) updateTextStyle(raw.slice(0, i), raw.slice(i + 1));
+    },
     textAlign: arg => updateTextAlign(arg as TextAlign),
     shadowPreset: arg => applyShadowPreset(arg || ''),
     strokeAlign: arg => setStrokeAlign(arg || 'center'),
