@@ -5,7 +5,7 @@ import { $, toast, uid } from './utils';
 import { syncModelComponents } from './component-core';
 import { validateProject, snapshotJSON, normalizeZ } from './model';
 import { dbAvailable, idbPut, idbAll } from './db';
-import { renderAll, syncCanvasSize, syncElement } from './render';
+import { renderAll, syncCanvasSize, syncElement, repairTextFit } from './render';
 import { syncBackgroundControls, updateUI } from './panel';
 import { queueProjectSave } from './projects';
 import { resetLinkSnapshots, syncLinkedOnCommit } from './linked';
@@ -16,6 +16,11 @@ let historyIndex = -1;
 let isApplyingHistory = false;
 let commitTimer: number | undefined;
 let assetFlushWarningShown = false;
+
+/** 外部数据建模后立即修复欠高文本框，避免旧尺寸进入历史快照 */
+function repairLoadedTextFit(): void {
+    repairTextFit([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)]);
+}
 
 export function updateUndoRedoButtons(): void {
     $('btnUndo').style.opacity = historyIndex > 0 ? '1' : '0.35';
@@ -83,6 +88,7 @@ export function applySnapshot(json: string): boolean {
     state.editingId = null;
     state.interaction = null;
     state.model = { version: VERSION, name: parsed.name || state.projectName, canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
+    repairLoadedTextFit();
     state.guideSel = null;
     if (parsed.assets) Object.assign(state.assets, parsed.assets);
     state.selection = [];
@@ -120,6 +126,7 @@ export async function loadAuto(): Promise<boolean> {
         const stored = await idbAll();
         state.assets = Object.assign({}, stored, parsed.assets || {});
         state.model = { version: VERSION, name: parsed.name || state.projectName || '未命名设计', canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
+        repairLoadedTextFit();
         undoStack = [snapshotJSON()];
         historyIndex = 0;
         resetLinkSnapshots();

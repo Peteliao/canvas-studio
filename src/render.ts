@@ -185,6 +185,28 @@ export function applyAutoSize(el: CanvasElement): void {
     // 固定宽度下内容超出时只增高、不缩回，避免覆盖手动设定的尺寸
     if (mode === 'autoH' || needH > el.h) el.h = needH;
 }
+const textFitCache = new WeakMap<CanvasElement, string>();
+function textFitSignature(el: CanvasElement): string {
+    const t = el.text!;
+    return JSON.stringify([el.w, el.h, t.fontSize, t.fontFamily, t.fontWeight, t.lineHeight,
+        t.letterSpacing, t.paraSpacing, t.indent, t.align, t.sizeMode,
+        t.runs.map(r => [r.text, r.bold, r.italic, r.underline, r.color])]);
+}
+/** 批量修复外部 / 历史数据中欠高的文本框；只改 w/h，不触发渲染或历史 */
+export function repairTextFit(els: readonly CanvasElement[]): number {
+    let repaired = 0;
+    els.forEach(el => {
+        if (el.type !== 'text' || !el.text) return;
+        if (state.isTextEditing && state.editingId === el.id) return;
+        const before = textFitSignature(el);
+        if (textFitCache.get(el) === before) return;
+        applyAutoSize(el);
+        const after = textFitSignature(el);
+        textFitCache.set(el, after);
+        if (after !== before) repaired++;
+    });
+    return repaired;
+}
 export function updateTextStats(el: CanvasElement | null): void {
     const n = $('textStats');
     if (!n || !el || el.type !== 'text') return;
@@ -446,6 +468,7 @@ export function syncElementsTransform(ids: readonly string[]): void {
 }
 export function renderAll(): void {
     if (state.isTextEditing) finishTextEdit();   // 重建前先回写编辑内容，避免丢字
+    repairTextFit(state.model.elements);          // 粘贴 / 导入 / 老文件中的欠高文本框自动补齐
     // 模型被整体替换（撤销 / 载入 / 新建）时丢弃钢笔草稿，避免画在旧坐标上
     if (state.pen) { state.pen = null; renderPenDraft(); }
     const c = $('canvas');

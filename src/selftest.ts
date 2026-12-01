@@ -11,7 +11,7 @@ import { applyEffectTint, fillToCSS, shapeFilter, lineHeightFor, wavyDashSpec, w
 import { buildSVG, buildPDF } from './vector-export';
 import { SHAPE_PARAM_SPECS, shapePoints, shapeClipPath, sanitizeShapeParams } from './shapes';
 import { getAABB, setPivot, elementLocalToWorld, elementWorldToLocal } from './geometry';
-import { textMeasureCtx, canvasTextWidth, applyAutoSize, renderAll, syncElement, buildNode } from './render';
+import { textMeasureCtx, canvasTextWidth, applyAutoSize, repairTextFit, renderAll, syncElement, buildNode } from './render';
 import { layoutText, exportBoundsFor, textStrokeLayers } from './exporter';
 import { bucketColor, elementSlotColor, applyBucketColor } from './bucket';
 import { neighborGapsFor, alignmentMeasures, drawMeasure } from './measure';
@@ -483,6 +483,17 @@ export function runSelfTest(): void {
         assert(fixed.h >= fixedLines.length * fixed.text!.fontSize * fixed.text!.lineHeight - 1, '固定尺寸下超出内容未自动增高');
         assert(fixed.w === 120, '自适应高度不应改变固定宽度');
         return lines.length + ' 行 · 自动高度生效 · 固定宽度内容超出自动增高';
+    });
+    check('外部文本尺寸自动修复', () => {
+        const el = buildElement('text', 0, 0);
+        el.w = 120; el.h = 20;
+        el.text = makeText({ fontSize: 20, runs: [{ text: '老文件 / 粘贴进来的长文本没有自适应高度，需要自动识别并补齐' }] });
+        const before = el.h;
+        assert(repairTextFit([el]) > 0, '未识别出欠高的文本框');
+        assert(el.h > before, '欠高文本框未自动增高');
+        assert(el.w === 120, '自动修复不应改变固定宽度');
+        assert(repairTextFit([el]) === 0, '已修复的文本框不应重复触发');
+        return '旧文件 / 粘贴内容自动补齐高度';
     });
     check('多行段落 / 段落间距 / 首行缩进', () => {
         const el = buildElement('text', 0, 0);
