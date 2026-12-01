@@ -1,6 +1,6 @@
 import { TYPE_LABELS } from './constants';
 import { state } from './state';
-import { $, $opt, toast } from './utils';
+import { $, $opt, setIcon, toast } from './utils';
 import { getEl, selectedEls } from './model';
 import { saveSettings } from './db';
 import { finishPen, renderPenDraft } from './interaction';
@@ -12,8 +12,9 @@ import { renderLayerList } from './layerlist';
 import { renderProjectPanels } from './projects';
 import { renderComponentLibrary } from './components';
 import { syncRailGroupForTool } from './rail';
-import { syncSelectionTools } from './selectiontools';
+import { syncSelectionTools, exitIsolation } from './selectiontools';
 import { scheduleAlignHighlight } from './alignguide';
+import { finishTextEdit } from './richtext';
 import type { TabName, ToolName } from './types';
 
 export function setTool(name: ToolName): void {
@@ -51,6 +52,27 @@ export function toggleInspector(): void {
     $('inspector').classList.toggle('collapsed', !state.settings.inspectorVisible);
     saveSettings();
     requestAnimationFrame(() => onViewChanged());
+}
+
+export function applyPreviewMode(): void {
+    const on = state.preview;
+    document.body.classList.toggle('preview-mode', on);
+    const btn = $opt('btnPreview');
+    if (btn) {
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', String(on));
+        setIcon(btn, on ? 'eye-off' : 'eye');
+    }
+}
+
+export function togglePreview(): void {
+    state.preview = !state.preview;
+    if (state.preview) {
+        if (state.isTextEditing) finishTextEdit();
+        exitIsolation(true);
+    }
+    applyPreviewMode();
+    toast(state.preview ? '预览模式：已隐藏编辑辅助，按 Esc 或再次点击退出' : '已退出预览模式', 'success');
 }
 
 export function switchTab(name: TabName): void {

@@ -807,6 +807,40 @@ select:focus { border-color: var(--primary); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.error { background: #b3262e; }
 .toast.success { background: #137a4c; }
+
+/* ==================== 预览模式：只显示导出内容 ==================== */
+.preview-mode .ruler,
+.preview-mode .ruler-corner,
+.preview-mode .grid-overlay,
+.preview-mode .guide-layer,
+.preview-mode .guides-layer,
+.preview-mode .anchors-layer,
+.preview-mode .measure-layer,
+.preview-mode .pen-layer,
+.preview-mode .rotate-marks-layer,
+.preview-mode .selection-tools,
+.preview-mode #selectionBox,
+.preview-mode .resizer,
+.preview-mode .rotator,
+.preview-mode .rotator-line,
+.preview-mode .pivot-handle,
+.preview-mode .lock-badge,
+.preview-mode .link-badge,
+.preview-mode .curve-guides,
+.preview-mode .curve-nodes,
+.preview-mode .snap-guide,
+.preview-mode .snap-point,
+.preview-mode .snap-anchor,
+.preview-mode .anchor-dot { display: none !important; }
+.preview-mode .canvas-element.active,
+.preview-mode .canvas-element.group-member:not(.active),
+.preview-mode .canvas-element[data-export-visible="false"] { outline: none !important; }
+.preview-mode .canvas-element.active,
+.preview-mode .canvas-element.interacting { z-index: auto !important; }
+.preview-mode .canvas-element.editing { outline: none !important; background: transparent !important; }
+.preview-mode .canvas-element[data-export-visible="false"] { display: none !important; }
+.preview-mode .canvas-element { visibility: visible !important; }
+.preview-mode .canvas { box-shadow: none !important; }
 #sizeTooltip { position: fixed; display: none; background: var(--bg-tooltip); color: #fff; padding: 5px 9px; border-radius: 7px; font-size: 11px; font-weight: 600; letter-spacing: .3px; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 20000; box-shadow: var(--shadow-md); }
 
 /* ==================== 曲线节点操作面板 ==================== */

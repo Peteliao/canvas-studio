@@ -11,7 +11,7 @@ import { groupSelected, ungroupSelected, expandGroupIds } from './layerlist';
 import { toggleSetting, toggleMeasureType } from './theme';
 import { newProject } from './projects';
 import { showShortcuts } from './actions';
-import { setTool } from './tools';
+import { setTool, togglePreview } from './tools';
 import { finishPen, cancelPen, renderPenDraft } from './interaction';
 import { finishTextEdit, startTextEdit } from './richtext';
 import { currentGuide, guideGeom, drawGuides, deleteGuide } from './guides';
@@ -68,6 +68,10 @@ export function bindHotkeys(): void {
             return;
         }
         if (e.isComposing) return;
+        if (state.preview) {
+            if (e.key === 'Escape') { e.preventDefault(); togglePreview(); }
+            return;
+        }
         const keyTarget = e.target instanceof HTMLElement ? e.target : null;
         if (keyTarget?.closest('button, a, [role="button"]') && (e.key === 'Enter' || e.code === 'Space')) return;
         const ctrl = e.ctrlKey || e.metaKey;

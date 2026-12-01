@@ -240,6 +240,8 @@ export interface AppState {
     activeTab: TabName;
     alignBase: 'selection' | 'canvas';
     isolating: boolean;
+    /** 预览模式：只显示导出内容，隐藏所有编辑辅助视觉 */
+    preview: boolean;
     stylePickSource: string | null;
     snapLines: SnapLine[];
     touchPoints: Map<number, Point>;

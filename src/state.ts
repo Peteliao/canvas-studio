@@ -34,6 +34,7 @@ export const state: AppState = {
     activeTab: 'design',
     alignBase: 'selection',
     isolating: false,
+    preview: false,
     stylePickSource: null,
     snapLines: [],
     touchPoints: new Map(),

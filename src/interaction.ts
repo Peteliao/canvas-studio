@@ -338,6 +338,7 @@ export function initCanvasInteraction(): void {
         });
     });
     window.addEventListener('dblclick', e => {
+        if (state.preview) return;
         const t = e.target as HTMLElement;
         if (state.tool === 'bucket') { e.preventDefault(); return; }
         if (state.tool === 'pen' && state.pen) { finishPen(false); e.preventDefault(); return; }
@@ -438,6 +439,7 @@ function elementBelowAt(d: HTMLElement, clientX: number, clientY: number): HTMLE
     return null;
 }
 function onPointerDown(e: PointerEvent): void {
+    if (state.preview) return;
     if (e.pointerType === 'touch' && (state.pinch || state.touchPoints.size >= 2)) {
         e.preventDefault();
         e.stopImmediatePropagation();

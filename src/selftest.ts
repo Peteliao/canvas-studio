@@ -26,6 +26,7 @@ import { applyStyleToElement, styleOptionEnabled, canConvertShape, convertElemen
 import { showFitFloat, hideFitFloat } from './view';
 import { beginStrokeAlignPreview, endStrokeAlignPreview } from './railstroke';
 import { showAlignPreview, resetAlignHighlight } from './alignguide';
+import { togglePreview } from './tools';
 
 export function runSelfTest(): void {
     const results: { name: string; ok: boolean; detail: string }[] = [];
@@ -660,6 +661,22 @@ export function runSelfTest(): void {
         edges.forEach((edge, i) => assert(edge!.getAttribute('data-dir') === dirs[i], '边框命中区方向标记异常'));
         assert(node.querySelectorAll('.resizer').length === 12, '手柄数量异常');
         return '四边命中条 · 复用 resize 交互';
+    });
+    check('画布预览模式', () => {
+        const prev = state.preview;
+        try {
+            togglePreview();
+            assert(state.preview && document.body.classList.contains('preview-mode'), '预览模式未启用');
+            const btn = document.getElementById('btnPreview');
+            assert(btn && btn.getAttribute('aria-pressed') === 'true', '预览按钮状态未同步');
+            togglePreview();
+            assert(!state.preview && !document.body.classList.contains('preview-mode'), '未退出预览模式');
+            assert(btn && btn.getAttribute('aria-pressed') === 'false', '退出后按钮状态未同步');
+            return '一键隐藏编辑辅助 · Esc 退出';
+        } finally {
+            state.preview = prev;
+            document.body.classList.toggle('preview-mode', prev);
+        }
     });
     check('富文本无 HTML 注入', () => {
         const nodes = document.querySelectorAll('.text-content *');

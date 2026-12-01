@@ -23,7 +23,7 @@ import { toggleTheme, toggleSetting, toggleMeasureType } from './theme';
 import type { MeasureKind } from './theme';
 import { drawGuides } from './guides';
 import { drawMeasure } from './measure';
-import { setTool, toggleInspector, toggleCard, switchTab, setInspectorFolded, bindMenus } from './tools';
+import { setTool, toggleInspector, toggleCard, switchTab, setInspectorFolded, bindMenus, togglePreview } from './tools';
 import { groupSelected, ungroupSelected, collapseAllGroups, renameSelected, renderLayerList, expandGroupIds } from './layerlist';
 import { copyToClipboardSystem, pasteFromClipboardSystem } from './clipboard';
 import { newProject, createVersion } from './projects';
@@ -100,6 +100,7 @@ export const ACTIONS: Record<string, ActionFn> = {
     dialogCancel: () => dialogCancel(),
     // ---- V12 新增动作 ----
     toggleTheme: () => toggleTheme(),
+    togglePreview: () => togglePreview(),
     toggleGrid: () => toggleSetting('grid', '网格'),
     toggleRulers: () => toggleSetting('rulers', '标尺'),
     toggleGuideLines: () => { toggleSetting('guideLines', '辅助线'); drawGuides(); drawMeasure(); },
