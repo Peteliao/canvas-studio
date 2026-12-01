@@ -458,7 +458,6 @@ function startBoxSelection(e: PointerEvent): void {
 }
 
 function onPointerDown(e: PointerEvent): void {
-    if (state.preview) return;
     if (e.pointerType === 'touch' && (state.pinch || state.touchPoints.size >= 2)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -475,6 +474,13 @@ function onPointerDown(e: PointerEvent): void {
     }
     if (e.button !== 0) return;
     clearAnchorHover();
+    // 预览模式只保留平移：左键拖动画布即可移动视口，不选中也不编辑物件
+    if (state.preview && !isChromeUI(target)) {
+        state.interaction = { kind: 'pan', lastX: e.clientX, lastY: e.clientY };
+        $('viewport').classList.add('panning');
+        e.preventDefault();
+        return;
+    }
     // 变换模式四角 ↻ 标识位于 HUD 顶层、不属于任何 .canvas-element，需优先接管旋转
     const rotateMark = target.closest<HTMLElement>('.rotate-mark');
     if (rotateMark) {
