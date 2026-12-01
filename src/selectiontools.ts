@@ -6,19 +6,26 @@ import { $, $opt, clamp, deepCopy, elementIconEl, iconEl, toast } from './utils'
 import { getEl, selectedEls, curveFillOn, curveStrokeOn, makeStroke } from './model';
 import { selectionAABB } from './geometry';
 import { rotateHandleSeedRects } from './rotatemarks';
-import { renderAll, syncElement, syncNode } from './render';
+import { renderAll, syncElement, syncNode, applyAutoSize } from './render';
 import { updateUI } from './panel';
 import { commit } from './history';
 
-export type StyleMode = 'all' | 'fill' | 'strokeWidth' | 'stroke' | 'width';
+export type StyleMode = 'all' | 'fill' | 'strokeWidth' | 'stroke' | 'width'
+    | 'textAll' | 'textFont' | 'textSize' | 'textWeight' | 'textSpacing' | 'textAlign';
 interface SourceStroke { color: string; width: number; gradient: StrokeGradient | null; align: StrokeAlign; }
 
-const STYLE_OPTIONS: { mode: StyleMode; icon: string; label: string; short: string; cls?: string }[] = [
-    { mode: 'all', icon: 'style-all', label: '全部样式：填充 + 描边 + 粗细', short: '全部样式', cls: 'style-all' },
-    { mode: 'fill', icon: 'style-fill', label: '应用填充', short: '填充' },
+const STYLE_OPTIONS: { mode: StyleMode; icon: string; label: string; short: string; cls?: string; sepBefore?: boolean }[] = [
+    { mode: 'all', icon: 'style-all', label: '全部样式：填充 + 描边 + 粗细（文字含排版）', short: '全部样式', cls: 'style-all' },
+    { mode: 'fill', icon: 'style-fill', label: '应用填充', short: '填充', sepBefore: true },
     { mode: 'strokeWidth', icon: 'style-stroke-width', label: '应用描边和粗细', short: '描边和粗细' },
     { mode: 'stroke', icon: 'style-stroke', label: '应用描边', short: '描边' },
-    { mode: 'width', icon: 'style-width', label: '应用描边粗细', short: '粗细' }
+    { mode: 'width', icon: 'style-width', label: '应用描边粗细', short: '粗细' },
+    { mode: 'textAll', icon: 'style-all', label: '全部文字排版：字体 + 字号 + 字重 + 间距 + 对齐', short: '全部文字样式', cls: 'style-all', sepBefore: true },
+    { mode: 'textFont', icon: 'font', label: '应用字体', short: '字体' },
+    { mode: 'textSize', icon: 'text-height', label: '应用字号和行高', short: '字号和行高' },
+    { mode: 'textWeight', icon: 'bold', label: '应用字体粗细', short: '字体粗细' },
+    { mode: 'textSpacing', icon: 'text-width', label: '应用字间距 / 段距 / 缩进', short: '文字间距' },
+    { mode: 'textAlign', icon: 'align-justify', label: '应用对齐方式', short: '对齐方式' }
 ];
 
 /** 可互相转换的轮廓类形状（线条 / 曲线 / 文本 / 图片 / 布尔不参与） */
@@ -152,7 +159,13 @@ function targetSupports(target: CanvasElement, mode: StyleMode): boolean {
     return true;
 }
 
+function isTextMode(mode: StyleMode): boolean {
+    return mode === 'textAll' || mode === 'textFont' || mode === 'textSize'
+        || mode === 'textWeight' || mode === 'textSpacing' || mode === 'textAlign';
+}
+
 export function styleOptionEnabled(source: CanvasElement, target: CanvasElement, mode: StyleMode): boolean {
+    if (isTextMode(mode)) return source.type === 'text' && target.type === 'text';
     const fill = sourceHasFill(source);
     const stroke = sourceStroke(source);
     if (mode === 'fill') return fill && targetSupports(target, 'fill');
@@ -192,6 +205,26 @@ function applyWidth(target: CanvasElement, width: number): void {
     }
 }
 
+function applyTextStyleFrom(source: CanvasElement, target: CanvasElement, mode: StyleMode): void {
+    const s = source.text!, t = target.text!;
+    if (mode === 'textFont' || mode === 'textAll') {
+        t.fontFamily = s.fontFamily;
+        t.fontWeight = s.fontWeight;
+    }
+    if (mode === 'textSize' || mode === 'textAll') {
+        t.fontSize = s.fontSize;
+        t.lineHeight = s.lineHeight;
+    }
+    if (mode === 'textWeight' || mode === 'textAll') t.fontWeight = s.fontWeight;
+    if (mode === 'textSpacing' || mode === 'textAll') {
+        t.letterSpacing = s.letterSpacing;
+        t.paraSpacing = s.paraSpacing;
+        t.indent = s.indent;
+    }
+    if (mode === 'textAlign' || mode === 'textAll') t.align = s.align;
+    applyAutoSize(target);
+}
+
 /** 纯模型操作：供交互与自检复用 */
 export function applyStyleToElement(source: CanvasElement, target: CanvasElement, mode: StyleMode): boolean {
     if (!styleOptionEnabled(source, target, mode)) return false;
@@ -203,6 +236,9 @@ export function applyStyleToElement(source: CanvasElement, target: CanvasElement
     const stroke = sourceStroke(source);
     if ((mode === 'stroke' || mode === 'strokeWidth' || mode === 'all') && stroke) applyStroke(target, stroke);
     if ((mode === 'width' || mode === 'strokeWidth' || mode === 'all') && stroke) applyWidth(target, stroke.width);
+    if (isTextMode(mode) || (mode === 'all' && source.type === 'text' && target.type === 'text')) {
+        applyTextStyleFrom(source, target, mode);
+    }
     return true;
 }
 
@@ -244,8 +280,8 @@ function openStyleMenu(target: CanvasElement, clientX: number, clientY: number):
     if (!source || !menu) return;
     clearStylePreview();
     menu.textContent = '';
-    STYLE_OPTIONS.forEach((opt, i) => {
-        if (i === 1) {
+    STYLE_OPTIONS.forEach(opt => {
+        if (opt.sepBefore) {
             const sep = document.createElement('span');
             sep.className = 'style-sep';
             sep.setAttribute('aria-hidden', 'true');

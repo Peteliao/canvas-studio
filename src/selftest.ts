@@ -111,6 +111,18 @@ export function runSelfTest(): void {
         assert(applyStyleToElement(src, text, 'stroke') && text.stroke.align === 'outside', '文本未复制描边对齐');
         return '填充/描边/粗细 · 目标能力过滤 · 文本描边对齐';
     });
+    check('样式刷复制文字排版', () => {
+        const src = buildElement('text', 0, 0);
+        src.text = makeText({ fontSize: 42, fontFamily: 'serif', fontWeight: 700, lineHeight: 1.6,
+            letterSpacing: 3, paraSpacing: 9, indent: 12, align: 'center', runs: [{ text: '样式来源' }] });
+        const dst = buildElement('text', 0, 0);
+        assert(styleOptionEnabled(src, dst, 'textAll'), '文字排版选项不可用');
+        assert(applyStyleToElement(src, dst, 'textAll'), '文字排版应用失败');
+        assert(dst.text!.fontSize === 42 && dst.text!.fontWeight === 700 && dst.text!.fontFamily === 'serif', '字体/字号/字重未复制');
+        assert(dst.text!.align === 'center' && dst.text!.paraSpacing === 9 && dst.text!.indent === 12, '对齐/段距/缩进未复制');
+        assert(!styleOptionEnabled(src, buildElement('rect', 0, 0), 'textAll'), '非文字目标不应支持文字排版');
+        return '字体 / 字号 / 字重 / 间距 / 对齐';
+    });
     check('线条四样式', () => {
         ['solid', 'dashed', 'dotted', 'wavy'].forEach(s => assert(lineHeightFor(makeSelfLine(s)) > 0, s + ' 高度异常'));
         ['dashed', 'dotted'].forEach(d => {
