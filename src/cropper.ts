@@ -6,6 +6,7 @@ import { syncElement } from './render';
 import { commit } from './history';
 import { putAsset } from './db';
 import type { CanvasElement, CropState, ImageRef } from './types';
+import { isSvgDataURL, svgUniformFill } from './svg-edit';
 
 let cropState: CropState | null = null;
 let cropTargetId: string | null = null;
@@ -43,6 +44,9 @@ export async function handleCropFile(input: HTMLInputElement): Promise<void> {
         if (!await putAsset(assetId, dataURL)) { toast('图片资源保存失败，请检查浏览器存储权限后重试', 'error'); return; }
         if (session !== cropSession || projectId !== state.projectId) return;
         const pendingImage: ImageRef = { assetId, originalAssetId: assetId, crop: null };
+        el.svgEditable = isSvgDataURL(dataURL);
+        const svgFill = el.svgEditable ? svgUniformFill(dataURL) : null;
+        if (svgFill) { el.fill.enabled = true; el.fill.color = svgFill; }
         showCrop(dataURL, el, pendingImage);
     } catch (e) { toast('图片载入失败：' + (e as Error).message, 'error'); }
 }
@@ -157,6 +161,12 @@ export async function cropConfirm(): Promise<void> {
         if (!el) { toast('图片元素已不存在', 'error'); return; }
         const originalAssetId = c.pendingImage?.assetId || c.assetId || assetId;
         el.image = { assetId, originalAssetId, crop: { x: sx, y: sy, w: sw, h: sh } };
+        const original = state.assets[originalAssetId];
+        el.svgEditable = isSvgDataURL(original);
+        if (el.svgEditable) {
+            const svgFill = svgUniformFill(original);
+            if (svgFill) { el.fill.enabled = true; el.fill.color = svgFill; }
+        }
         syncElement(el.id);
         closeModal('cropModal');
         commit();

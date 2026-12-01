@@ -13,6 +13,7 @@ import { refreshStudioPanels, onViewChanged } from './tools';
 import { shapeClipPath } from './shapes';
 import { scheduleAlignHighlight } from './alignguide';
 import { refreshRotateMarks } from './rotatemarks';
+import { svgAssetURL } from './svg-edit';
 
 export function buildNode(el: CanvasElement): HTMLDivElement {
     const d = document.createElement('div');
@@ -254,7 +255,9 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         if (tc && !(state.isTextEditing && state.editingId === el.id)) renderRuns(tc, el);
         syncTextStrokeCanvas(el, d);
     } else {
-        const imageURL = el.image ? state.assets[el.image.assetId] : null;
+        const imageURL = el.image
+            ? (el.svgEditable ? svgAssetURL(el, state.assets[el.image.originalAssetId]) : state.assets[el.image.assetId]) || null
+            : null;
         ss.background = imageURL ? 'transparent' : fillToCSS(el.fill);
         if (imageURL) {
             ss.backgroundImage = `url("${imageURL}")`;

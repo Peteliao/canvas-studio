@@ -111,7 +111,7 @@ export function shapeFilter(el: CanvasElement): string {
 /** 生成描边 SVG 叠加层的内部标记（像素坐标，支持居外 / 居中 / 居内对齐） */
 export function strokeOverlayMarkup(el: CanvasElement, w: number, h: number): string {
     const st = el.stroke;
-    if (!st || st.width <= 0 || !STROKE_SVG_TYPES.includes(el.type)) return '';
+    if (!st || st.width <= 0 || !STROKE_SVG_TYPES.includes(el.type) || el.svgEditable) return '';
     const align = st.align || 'center';
     const dash = st.style === 'dashed' ? ` stroke-dasharray="${st.width * 3} ${st.width * 2}"`
         : st.style === 'dotted' ? ` stroke-dasharray="0.1 ${st.width * 1.8}" stroke-linecap="round"` : '';

@@ -100,6 +100,8 @@ export interface CanvasElement {
     line: LineSpec | null;
     curve: Curve | null;
     image: ImageRef | null;
+    /** SVG 保留矢量源，填充与描边应用到实际路径 */
+    svgEditable?: boolean;
     maskAssetId: string | null;
     name: string;
     visible: boolean;

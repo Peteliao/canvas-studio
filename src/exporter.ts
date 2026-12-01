@@ -9,6 +9,7 @@ import { shapePath } from './boolean';
 import { buildPDF, buildSVG } from './vector-export';
 import { batchExport, updateExportSummary } from './actions';
 import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds } from './export-bounds';
+import { svgAssetURL } from './svg-edit';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill, TextLine, TextRun, TextStyle } from './types';
 export interface ExportOpts {
@@ -238,7 +239,8 @@ async function drawElementContent(c: CanvasRenderingContext2D, el: CanvasElement
     c.clip();
     if (el.image && state.assets[el.image.assetId]) {
         try {
-            const img = await loadImage(state.assets[el.image.assetId]);
+            const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
+            const img = await loadImage(svgAssetURL(el, source));
             c.drawImage(img, 0, 0, el.w, el.h);
         } catch (err) { console.warn('图片渲染失败', (err as Error).message); }
     } else {
@@ -292,7 +294,7 @@ export async function drawExportElement(ctx: CanvasRenderingContext2D, el: Canva
         await drawElementContent(ctx, el);
     }
     // N5：描边（支持居外 / 居中 / 居内三种对齐）
-    if (el.stroke && el.stroke.width > 0 && el.type !== 'text' && el.type !== 'line') {
+    if (el.stroke && el.stroke.width > 0 && el.type !== 'text' && el.type !== 'line' && !el.svgEditable) {
         ctx.save();
         ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
         const st = el.stroke, align = st.align || 'center';

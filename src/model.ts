@@ -299,6 +299,7 @@ export function validateElement(raw: unknown): CanvasElement {
         componentInstanceId: typeof r.componentInstanceId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(r.componentInstanceId) ? r.componentInstanceId : null,
         componentSourceId: typeof r.componentSourceId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(r.componentSourceId) ? r.componentSourceId : null
     };
+    if (r.svgEditable === true) el.svgEditable = true;
     return el;
 }
 export function validateGuide(raw: unknown): Guide {

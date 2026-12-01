@@ -9,6 +9,7 @@ import { canvasCenterFor } from './view';
 import { setSelection } from './selection';
 import { putAsset } from './db';
 import { clientToWorld } from './interaction';
+import { isSvgDataURL, svgUniformFill } from './svg-edit';
 
 export function addImage(): void { $<HTMLInputElement>('imageInput').click(); }
 
@@ -75,6 +76,12 @@ export async function insertDecodedImage(fileName: string, decoded: DecodedImage
         el.w = width; el.h = height;
         const assetId = assetIds.get('composite')!;
         el.image = { assetId, originalAssetId: assetId, crop: null };
+        el.svgEditable = isSvgDataURL(decoded.dataURL!);
+        const svgFill = el.svgEditable ? svgUniformFill(decoded.dataURL!) : null;
+        if (svgFill) {
+            el.fill.enabled = true;
+            el.fill.color = svgFill;
+        }
         el.name = fileName.slice(0, 60);
         elements.push(el);
     }

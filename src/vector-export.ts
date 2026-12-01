@@ -7,6 +7,7 @@ import { canvasTextWidth, textMeasureCtx } from './render';
 import { layoutText } from './exporter';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill } from './types';
+import { svgAssetURL } from './svg-edit';
 
 function xmlEscape(s: string): string {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -165,7 +166,8 @@ export function buildSVG(opts: SVGExportOpts): string {
             }
             inner = `<path d="${curvePathD(el.curve, el.w, el.h)}" fill="${fd ? fd.ref : 'none'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="round"${dash}/>`;
         } else if (el.image && state.assets[el.image.assetId]) {
-            inner = `<image x="0" y="0" width="${el.w}" height="${el.h}" preserveAspectRatio="none" href="${state.assets[el.image.assetId]}"/>`;
+            const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
+            inner = `<image x="0" y="0" width="${el.w}" height="${el.h}" preserveAspectRatio="none" href="${xmlEscape(svgAssetURL(el, source))}"/>`;
         } else {
             const f = fillDefs('g' + i, el.fill);
             defs.push(f.def);

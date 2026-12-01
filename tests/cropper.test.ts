@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeModal, cropConfirm, handleCropFile, openCropModal } from '../src/cropper';
 import { state } from '../src/state';
-import { buildElement } from '../src/model';
+import { buildElement, validateElement } from '../src/model';
+import { strokeOverlayMarkup } from '../src/style';
+import { isSvgDataURL, upgradeEditableSvgs } from '../src/svg-edit';
 import { toast } from '../src/utils';
 import type { CanvasElement } from '../src/types';
 
@@ -45,6 +47,32 @@ describe('image element defaults', () => {
     it('does not add a default background fill to image elements', () => {
         expect(buildElement('image', 0, 0).fill.enabled).toBe(false);
         expect(buildElement('rect', 0, 0).fill.enabled).toBe(true);
+    });
+
+    it('keeps editable SVG metadata and avoids rectangular stroke overlays', () => {
+        const svg = buildElement('image', 0, 0);
+        svg.svgEditable = true;
+        svg.stroke.width = 8;
+        expect(validateElement(svg).svgEditable).toBe(true);
+        expect(strokeOverlayMarkup(svg, svg.w, svg.h)).toBe('');
+        const bitmap = buildElement('image', 0, 0);
+        bitmap.stroke.width = 8;
+        expect(strokeOverlayMarkup(bitmap, 200, 150)).toContain('<rect');
+    });
+
+    it('recognizes only SVG image data URLs as editable vector sources', () => {
+        expect(isSvgDataURL('data:image/svg+xml;base64,PHN2Zy8+')).toBe(true);
+        expect(isSvgDataURL('data:image/png;base64,AA==')).toBe(false);
+    });
+
+    it('upgrades SVG images saved before vector editing was available', () => {
+        const old = buildElement('image', 0, 0);
+        old.image = { assetId: 'svg', originalAssetId: 'svg', crop: null };
+        const bitmap = buildElement('image', 0, 0);
+        bitmap.image = { assetId: 'png', originalAssetId: 'png', crop: null };
+        upgradeEditableSvgs([old, bitmap], { svg: 'data:image/svg+xml;base64,PHN2Zy8+', png: 'data:image/png;base64,AA==' });
+        expect(old.svgEditable).toBe(true);
+        expect(bitmap.svgEditable).toBeUndefined();
     });
 });
 

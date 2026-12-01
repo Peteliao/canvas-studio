@@ -27,6 +27,7 @@ import { initRail } from './rail';
 import { initGradientEditors } from './gradeditor';
 import { updateElementGradientStops } from './styles';
 import { updateCurveStrokeGradientStops } from './panel';
+import { upgradeEditableSvgs } from './svg-edit';
 
 async function boot(): Promise<void> {
     state.settings = loadSettings();
@@ -44,6 +45,8 @@ async function boot(): Promise<void> {
             toast('已启用全新数据格式，旧版本存档不兼容并已清理', 'error');
         }
     }
+    upgradeEditableSvgs(state.model.elements, state.assets);
+    state.model.components?.forEach(component => upgradeEditableSvgs(component.elements, state.assets));
     state.projectId = state.settings.projectId;
     state.projectName = state.settings.projectName || state.model.name || '未命名设计';
     state.model.name = state.projectName;
