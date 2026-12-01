@@ -4,6 +4,7 @@ import type { CanvasElement, CurveNode, Point, Interaction, LineStyle, StrokeSty
 import { state, nodeMap } from './state';
 import { $, clamp, round2, round3, toast } from './utils';
 import { copyHexColor } from './copy-color';
+import { marqueeContainsOnly } from './marquee';
 import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox, curveFillOn } from './model';
 import { lineHeightFor } from './style';
 import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode } from './render';
@@ -693,6 +694,7 @@ function onPointerDown(e: PointerEvent): void {
         };
         if (!state.interaction.additive && !state.interaction.subtractive) deselectAll();
         const box = $('selectionBox');
+        box.classList.remove('dashed');
         box.style.display = 'block';
         box.style.left = world.x + 'px'; box.style.top = world.y + 'px';
         box.style.width = '0px'; box.style.height = '0px';
@@ -750,8 +752,9 @@ function onPointerMove(e: PointerEvent | null): void {
         box.style.left = left + 'px'; box.style.top = top + 'px';
         box.style.width = w + 'px'; box.style.height = h + 'px';
         const rect = { left, top, right: left + w, bottom: top + h };
-        // 左→右：完全落在框内才选中；右→左：接触即选中
-        const containOnly = cur.x >= it.start.x;
+        // 左→右：实线 + 完全包裹；右→左：虚线 + 接触即选中
+        const containOnly = marqueeContainsOnly(it.start.x, cur.x);
+        box.classList.toggle('dashed', !containOnly);
         let ids = it.initial.slice();
         (state.boxCache || []).forEach(o => {
             const a = o.a;

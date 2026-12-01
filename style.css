@@ -438,6 +438,7 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .rotate-mark:hover { background: var(--primary-soft); transform: scale(1.16); }
 .rotate-mark.dragging { background: var(--primary); color: #fff; cursor: grabbing; transform: scale(1.1); }
 #selectionBox { position: absolute; border: 1px solid var(--primary); background: var(--primary-ring); pointer-events: none; z-index: 99999; display: none; border-radius: 2px; }
+#selectionBox.dashed { border-style: dashed; }
 
 /* 选中物件浮动工具条：隔离 / 样式刷 */
 .selection-tools { position: absolute; z-index: 20001; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-surface); box-shadow: var(--shadow-md); pointer-events: none; }
