@@ -819,6 +819,8 @@ select:focus { border-color: var(--primary); }
 .context-menu button .ic { width: 14px; height: 14px; flex-shrink: 0; color: var(--primary); }
 .context-menu button.danger .ic { color: var(--danger); }
 .context-menu-sep { height: 1px; margin: 4px 2px; background: var(--border); }
+.context-menu-sub { min-width: 168px; max-height: 60vh; }
+.context-menu-arrow { margin-left: auto; color: var(--text-3); font-size: 15px; line-height: 1; }
 
 /* ==================== 预览模式：只显示导出内容 ==================== */
 .preview-mode .ruler,

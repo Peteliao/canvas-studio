@@ -11,12 +11,24 @@ interface MenuItem {
     icon?: string;
     danger?: boolean;
     sep?: boolean;
+    subId?: string;
+    sub?: MenuItem[];
 }
 
 let menu: HTMLDivElement | null = null;
+let submenu: HTMLDivElement | null = null;
+let submenuAnchor: HTMLElement | null = null;
+const submenuData = new Map<string, MenuItem[]>();
 
 export function closeContextMenu(): void {
+    if (submenu) submenu.hidden = true;
+    submenuAnchor = null;
     if (menu) menu.hidden = true;
+}
+
+function closeSubmenu(): void {
+    if (submenu) submenu.hidden = true;
+    submenuAnchor = null;
 }
 
 function ensureMenu(): HTMLDivElement {
@@ -27,7 +39,8 @@ function ensureMenu(): HTMLDivElement {
     menu.hidden = true;
     document.body.appendChild(menu);
     document.addEventListener('pointerdown', e => {
-        if (menu && !menu.hidden && !menu.contains(e.target as Node)) closeContextMenu();
+        const t = e.target as Node;
+        if (menu && !menu.hidden && !menu.contains(t) && !(submenu && submenu.contains(t))) closeContextMenu();
     }, true);
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape' && menu && !menu.hidden) {
@@ -35,7 +48,15 @@ function ensureMenu(): HTMLDivElement {
         }
     }, true);
     menu.addEventListener('click', e => {
-        if ((e.target as HTMLElement).closest('button[data-act]')) window.setTimeout(closeContextMenu, 0);
+        const t = e.target as HTMLElement;
+        const subBtn = t.closest<HTMLElement>('button[data-submenu]');
+        if (subBtn) { openSubmenu(subBtn, subBtn.dataset.submenu || ''); return; }
+        if (t.closest('button[data-act]')) window.setTimeout(closeContextMenu, 0);
+    });
+    menu.addEventListener('pointerover', e => {
+        const btn = (e.target as HTMLElement).closest<HTMLElement>('button[data-submenu]');
+        if (btn && btn !== submenuAnchor) openSubmenu(btn, btn.dataset.submenu || '');
+        else if (!btn && submenu && !submenu.hidden) closeSubmenu();
     });
     return menu;
 }
@@ -65,8 +86,10 @@ function menuItems(): MenuItem[] {
         { label: '解组', act: 'ungroupSelected', icon: 'ungroup' },
         { label: '', sep: true },
         { label: '创建副本', act: 'duplicateSelected', icon: 'copy' },
+        { label: '置顶', act: 'layer', arg: 'top', icon: 'layer-top' },
         { label: '上移一层', act: 'layer', arg: 'up', icon: 'layer-up' },
         { label: '下移一层', act: 'layer', arg: 'down', icon: 'layer-down' },
+        { label: '置底', act: 'layer', arg: 'bottom', icon: 'layer-bottom' },
         { label: '', sep: true },
         { label: '复制', act: 'copyClipboard', icon: 'copy' },
         { label: '粘贴', act: 'pasteClipboard', icon: 'download' },
@@ -76,20 +99,45 @@ function menuItems(): MenuItem[] {
     if (hasText) {
         items.push(
             { label: '', sep: true },
-            { label: '字体 · 默认', act: 'setTextStyle', arg: 'font|sans-serif|400', icon: 'font' },
-            { label: '字体 · 微软雅黑', act: 'setTextStyle', arg: "font|'Microsoft YaHei', sans-serif|400" },
-            { label: '字体 · 宋体', act: 'setTextStyle', arg: "font|'SimSun', serif|400" },
-            { label: '字重 · 常规', act: 'setTextStyle', arg: 'weight|400', icon: 'text-height' },
-            { label: '字重 · 加粗', act: 'setTextStyle', arg: 'weight|700' },
-            { label: '字号 · 16', act: 'setTextStyle', arg: 'size|16', icon: 'text-height' },
-            { label: '字号 · 24', act: 'setTextStyle', arg: 'size|24' },
-            { label: '字号 · 32', act: 'setTextStyle', arg: 'size|32' },
-            { label: '左对齐', act: 'textAlign', arg: 'left', icon: 'align-left' },
-            { label: '居中对齐', act: 'textAlign', arg: 'center', icon: 'align-center' },
-            { label: '右对齐', act: 'textAlign', arg: 'right', icon: 'align-right' }
+            { label: '字体', subId: 'font', icon: 'font', sub: fontItems() },
+            { label: '字体粗细', subId: 'weight', icon: 'text-height', sub: weightItems() },
+            { label: '字号', subId: 'size', icon: 'text-height', sub: sizeItems() },
+            { label: '对齐', subId: 'align', icon: 'align-left', sub: alignItems() }
         );
     }
     return items;
+}
+
+function fontItems(): MenuItem[] {
+    const select = document.getElementById('fontFamilyInput') as HTMLSelectElement | null;
+    if (!select) return [];
+    return Array.from(select.querySelectorAll('option')).map(o => ({
+        label: (o.textContent || o.value).trim(),
+        act: 'setTextStyle',
+        arg: 'font|' + o.value
+    }));
+}
+
+function weightItems(): MenuItem[] {
+    const labels: [number, string][] = [
+        [100, '细体 100'], [300, '轻体 300'], [400, '常规 400'],
+        [500, '中等 500'], [700, '加粗 700'], [900, '特粗 900']
+    ];
+    return labels.map(([w, label]) => ({ label, act: 'setTextStyle', arg: 'weight|' + w }));
+}
+
+function sizeItems(): MenuItem[] {
+    return [12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64].map(n => ({
+        label: String(n), act: 'setTextStyle', arg: 'size|' + n
+    }));
+}
+
+function alignItems(): MenuItem[] {
+    return [
+        { label: '左对齐', act: 'textAlign', arg: 'left', icon: 'align-left' },
+        { label: '居中对齐', act: 'textAlign', arg: 'center', icon: 'align-center' },
+        { label: '右对齐', act: 'textAlign', arg: 'right', icon: 'align-right' }
+    ];
 }
 
 function renderMenu(host: HTMLDivElement, items: MenuItem[]): void {
@@ -103,15 +151,52 @@ function renderMenu(host: HTMLDivElement, items: MenuItem[]): void {
         }
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.dataset.act = item.act || '';
-        if (item.arg !== undefined) btn.dataset.arg = item.arg;
+        if (item.sub && item.subId) {
+            btn.dataset.submenu = item.subId;
+            submenuData.set(item.subId, item.sub);
+        } else if (item.act) {
+            btn.dataset.act = item.act;
+            if (item.arg !== undefined) btn.dataset.arg = item.arg;
+        }
         if (item.danger) btn.className = 'danger';
         if (item.icon) btn.appendChild(iconEl(item.icon));
         const label = document.createElement('span');
         label.textContent = item.label;
         btn.appendChild(label);
+        if (item.sub) {
+            const arrow = document.createElement('span');
+            arrow.className = 'context-menu-arrow';
+            arrow.textContent = '›';
+            btn.appendChild(arrow);
+        }
         host.appendChild(btn);
     });
+}
+
+function openSubmenu(anchor: HTMLElement, id: string): void {
+    const items = submenuData.get(id);
+    if (!items || !items.length) return;
+    if (!submenu) {
+        submenu = document.createElement('div');
+        submenu.className = 'context-menu context-menu-sub';
+        submenu.hidden = true;
+        document.body.appendChild(submenu);
+        submenu.addEventListener('click', e => {
+            if ((e.target as HTMLElement).closest('button[data-act]')) window.setTimeout(closeContextMenu, 0);
+        });
+    }
+    renderMenu(submenu, items);
+    submenu.hidden = false;
+    submenu.style.left = '0px'; submenu.style.top = '0px';
+    const ar = anchor.getBoundingClientRect();
+    const sr = submenu.getBoundingClientRect();
+    let left = ar.right + 4;
+    if (left + sr.width > window.innerWidth - 8) left = ar.left - sr.width - 4;
+    let top = ar.top;
+    if (top + sr.height > window.innerHeight - 8) top = window.innerHeight - sr.height - 8;
+    submenu.style.left = Math.max(8, left) + 'px';
+    submenu.style.top = Math.max(8, top) + 'px';
+    submenuAnchor = anchor;
 }
 
 /** 在画布物件上右键时打开快捷菜单；返回是否已接管本次右键 */
@@ -127,6 +212,8 @@ export function openCanvasContextMenu(e: MouseEvent): boolean {
     const items = menuItems();
     if (!items.length) return false;
     const host = ensureMenu();
+    closeSubmenu();
+    submenuData.clear();
     renderMenu(host, items);
     host.hidden = false;
     host.style.left = '0px'; host.style.top = '0px';

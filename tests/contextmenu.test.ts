@@ -23,7 +23,14 @@ describe('锁徽标与右键快捷菜单', () => {
         const actions = read('../src/actions.ts');
         expect(ctx).toContain("act: 'toggleLock'");
         expect(ctx).toContain("act: 'groupSelected'");
-        expect(ctx).toContain("act: 'setTextStyle'");
+        expect(ctx).toContain("subId: 'font'");
+        expect(ctx).toContain("subId: 'weight'");
         expect(actions).toMatch(/setTextStyle:\s*arg\s*=>/);
+    });
+
+    it('右键菜单提供置顶与置底', () => {
+        const ctx = read('../src/contextmenu.ts');
+        expect(ctx).toContain("label: '置顶', act: 'layer', arg: 'top'");
+        expect(ctx).toContain("label: '置底', act: 'layer', arg: 'bottom'");
     });
 });
