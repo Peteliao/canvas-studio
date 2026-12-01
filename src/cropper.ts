@@ -8,6 +8,7 @@ import { putAsset } from './db';
 import type { CanvasElement, CropState, ImageRef } from './types';
 
 let cropState: CropState | null = null;
+let cropTargetId: string | null = null;
 let cropConfirming = false;
 let cropSession = 0;
 
@@ -15,11 +16,13 @@ export function openCropModal(elId: string): void {
     const el = getEl(elId);
     if (!el) return;
     const src = el.image ? state.assets[el.image.originalAssetId] : null;
-    if (!src) { replaceImage(); return; }
+    if (!src) { replaceImage(el.id); return; }
     showCrop(src, el);
 }
 
-export function replaceImage(): void {
+export function replaceImage(elId: string | null = cropState?.elId || state.selection[0] || null): void {
+    cropTargetId = elId;
+    if (!elId) { toast('请先选中一个元素', 'error'); return; }
     $<HTMLInputElement>('cropFileInput').click();
 }
 
@@ -28,13 +31,14 @@ export async function handleCropFile(input: HTMLInputElement): Promise<void> {
     input.value = '';
     if (!file) return;
     const session = cropSession, projectId = state.projectId;
-    const targetId = cropState ? cropState.elId : (state.selection[0] || null);
+    const targetId = cropState ? cropState.elId : cropTargetId;
+    cropTargetId = null;
     if (!targetId) { toast('请先选中一个元素', 'error'); return; }
     try {
         const dataURL = await readFileAsDataURL(file);
         await loadImage(dataURL);
         const el = getEl(targetId);
-        if (!el || el.type !== 'image') { toast('请先选中一张图片', 'error'); return; }
+        if (!el) { toast('目标元素已不存在', 'error'); return; }
         const assetId = uid('img');
         if (!await putAsset(assetId, dataURL)) { toast('图片资源保存失败，请检查浏览器存储权限后重试', 'error'); return; }
         if (session !== cropSession || projectId !== state.projectId) return;
