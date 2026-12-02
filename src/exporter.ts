@@ -3,7 +3,7 @@ import { state } from './state';
 import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
-import { canvasTextWidth, repairTextFit } from './render';
+import { canvasTextWidth, repairTextFit, measureTextDom } from './render';
 import { textLineBaseline } from './text-baseline';
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
@@ -79,13 +79,13 @@ export function layoutText(el: CanvasElement, maxW: number, measure: (run: TextR
 
 type TextPaintMode = 'fill' | 'stroke' | 'mask';
 
-function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill'): void {
+function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill', maxW = el.w): void {
     const t = el.text!;
     const lh = t.fontSize * t.lineHeight;
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.lineJoin = 'round';
-    const lines = layoutText(el, el.w, (run, text) => canvasTextWidth(ctx, t, run, text));
+    const lines = layoutText(el, maxW, (run, text) => canvasTextWidth(ctx, t, run, text));
     let y = 0;
     lines.forEach((tokens, lineIndex) => {
         if (lineIndex > 0 && tokens.paraStart) y += t.paraSpacing;
@@ -121,7 +121,7 @@ function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: Te
     });
 }
 
-export interface TextStrokeLayers { pad: number; scale: number; fill: HTMLCanvasElement; stroke: HTMLCanvasElement; }
+export interface TextStrokeLayers { pad: number; scale: number; w: number; h: number; fill: HTMLCanvasElement; stroke: HTMLCanvasElement; }
 
 /** 文本描边分层渲染：填充层 + 描边层（外/内对齐用字形遮罩裁掉半边线宽） */
 export function textStrokeLayers(el: CanvasElement, scale: number): TextStrokeLayers | null {
@@ -129,8 +129,11 @@ export function textStrokeLayers(el: CanvasElement, scale: number): TextStrokeLa
     if (!st || st.width <= 0 || el.type !== 'text') return null;
     const s = clamp(finite(scale, 1), 0.25, 4);
     const padPx = Math.max(1, Math.ceil((Math.min(st.width, 60) + 8) * s));
-    const cw = Math.max(1, Math.round(el.w * s)) + padPx * 2;
-    const ch = Math.max(1, Math.round(el.h * s)) + padPx * 2;
+    const dom = measureTextDom(el, el.text!.sizeMode === 'autoWH' ? null : el.w);
+    const textW = Math.max(el.w, el.text!.sizeMode === 'autoWH' ? dom.w + 2 : el.w);
+    const textH = Math.max(el.h, dom.h);
+    const cw = Math.max(1, Math.round(textW * s)) + padPx * 2;
+    const ch = Math.max(1, Math.round(textH * s)) + padPx * 2;
     const make = (): [HTMLCanvasElement, CanvasRenderingContext2D] => {
         const c = document.createElement('canvas');
         c.width = cw; c.height = ch;
@@ -142,33 +145,33 @@ export function textStrokeLayers(el: CanvasElement, scale: number): TextStrokeLa
         return [c, c2];
     };
     const [fill, fc] = make();
-    drawTextRuns(fc, el, 'fill');
+    drawTextRuns(fc, el, 'fill', textW);
     const [stroke, sc2] = make();
     const stW = Math.min(st.width, 60);
     const eff = st.align === 'center' ? stW : stW * 2;
     sc2.strokeStyle = (st.gradient && canvasGradient(sc2, st.gradient.mode, st.gradient.angle, st.gradient.posX, st.gradient.posY, st.gradient.stops, 1, el.w, el.h)) || st.color;
     sc2.lineWidth = eff;
-    drawTextRuns(sc2, el, 'stroke');
+    drawTextRuns(sc2, el, 'stroke', textW);
     if (st.align !== 'center') {
         // 字形遮罩必须整段一次性合成：逐字 destination-in 会让相邻字形取交集而清空描边层
         const [mask, mc] = make();
-        drawTextRuns(mc, el, 'mask');
+        drawTextRuns(mc, el, 'mask', textW);
         sc2.save();
         sc2.setTransform(1, 0, 0, 1, 0, 0);
         sc2.globalCompositeOperation = st.align === 'outside' ? 'destination-out' : 'destination-in';
         sc2.drawImage(mask, 0, 0);
         sc2.restore();
     }
-    return { pad: padPx / s, scale: s, fill, stroke };
+    return { pad: padPx / s, scale: s, w: textW, h: textH, fill, stroke };
 }
 
 function drawTextElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void {
     const layers = textStrokeLayers(el, ctx.__exportScale || 1);
     if (!layers) { drawTextRuns(ctx, el); return; }
-    ctx.drawImage(layers.fill, -layers.pad, -layers.pad, el.w + layers.pad * 2, el.h + layers.pad * 2);
+    ctx.drawImage(layers.fill, -layers.pad, -layers.pad, layers.w + layers.pad * 2, layers.h + layers.pad * 2);
     ctx.save();
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-    ctx.drawImage(layers.stroke, -layers.pad, -layers.pad, el.w + layers.pad * 2, el.h + layers.pad * 2);
+    ctx.drawImage(layers.stroke, -layers.pad, -layers.pad, layers.w + layers.pad * 2, layers.h + layers.pad * 2);
     ctx.restore();
 }
 
@@ -391,10 +394,12 @@ export async function doExport(): Promise<void> {
     if (btn) btn.disabled = true;
     try {
         if (scope === 'batch') { await batchExport(name, format, transparent, quality); return; }
+        if (typeof document.fonts !== 'undefined' && document.fonts.ready) await document.fonts.ready;
+        const elements = exportElementsFor(scope);
+        // 先按最终字体修复文本框，再计算边界，避免倾斜文本的 AABB 与绘制尺寸不一致
+        repairTextFit(elements);
         const bounds = exportBoundsFor(scope);
         if (!bounds || bounds.w <= 0 || bounds.h <= 0) { toast('请先选中要导出的元素', 'error'); return; }
-        const elements = exportElementsFor(scope);
-        repairTextFit(elements);
         if (format === 'svg') {
             const svg = buildSVG({ bounds, elements, transparent });
             downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), name + '.svg');

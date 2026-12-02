@@ -38,7 +38,7 @@ import { bindStrokeAlignPreview } from './railstroke';
 import { toggleBoundaryGuide } from './alignguide';
 import { addImage, handleImageUpload } from './image';
 import { saveSettings } from './db';
-import { syncTransform, syncElement } from './render';
+import { syncTransform, syncElement, repairTextFit } from './render';
 import { bindShapeParamControls } from './shapepanel';
 import { isInputActive } from './shortcuts';
 import { createComponentFromSelection, detachSelectedComponents } from './components';
@@ -149,8 +149,10 @@ export const ACTIONS: Record<string, ActionFn> = {
 };
 
 export async function batchExport(name: string, format: string, transparent: boolean, quality: number): Promise<void> {
+    if (typeof document.fonts !== 'undefined' && document.fonts.ready) await document.fonts.ready;
     const list = sortedElements().filter(e => e.exportVisible && e.visible);
     if (!list.length) { toast('画布上没有可导出的元素', 'error'); return; }
+    repairTextFit(list);
     toast(`开始批量导出 ${list.length} 个图层…`, 'success');
     let failed = 0;
     for (let i = 0; i < list.length; i++) {

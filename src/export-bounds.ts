@@ -13,7 +13,8 @@ export function exportInkPadding(el: CanvasElement): number {
     const shadow = el.shadow.enabled
         ? Math.hypot(el.shadow.x, el.shadow.y) + Math.max(0, el.shadow.blur) * 2
         : 0;
-    return Math.max(8, strokeExtent + 4, shadow + 4);
+    const textInk = el.type === 'text' ? el.text!.fontSize * 0.35 : 0;
+    return Math.max(8, textInk, strokeExtent + 4, shadow + 4);
 }
 
 export function padExportBounds(box: Box, padding: number): ExportBounds {
