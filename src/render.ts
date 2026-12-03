@@ -111,6 +111,7 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
 }
 export function renderRuns(container: HTMLElement, el: CanvasElement): void {
     container.textContent = '';
+    container.classList.toggle('has-italic', el.text!.runs.some(r => r.italic && r.text));
     const t = el.text!;
     container.style.fontSize = t.fontSize + 'px';
     container.style.fontFamily = t.fontFamily;
@@ -174,6 +175,19 @@ export function canvasTextWidth(ctx: CanvasRenderingContext2D, t: TextStyle, run
     for (const ch of text) w += ctx.measureText(ch).width + t.letterSpacing;
     return w;
 }
+/** 斜体字形右伸超出 advance width 的部分，按最大字号限制上限 */
+function italicRightOverhang(t: TextStyle): number {
+    const ctx = textMeasureCtx();
+    let over = 0;
+    t.runs.forEach(run => {
+        if (!run.italic || !run.text) return;
+        ctx.font = fontForRun(run, t);
+        const m = ctx.measureText(run.text);
+        const right = typeof m.actualBoundingBoxRight === 'number' ? m.actualBoundingBoxRight : m.width;
+        over = Math.max(over, Math.max(0, right - m.width));
+    });
+    return Math.min(t.fontSize * 0.25, over);
+}
 /** 自动尺寸：取 DOM 与导出排版两者较大值，保证编辑器和导出都不裁切 */
 export function applyAutoSize(el: CanvasElement): void {
     const t = el.text!;
@@ -191,7 +205,7 @@ export function applyAutoSize(el: CanvasElement): void {
     }, 0);
     const needH = round2(Math.max(lh, dom.h, canvasH));
     if (mode === 'autoWH') {
-        const nw = round2(Math.max(20, dom.w, canvasW) + 2);
+        const nw = round2(Math.max(20, dom.w, canvasW) + 2 + italicRightOverhang(t));
         // 居中/右对齐时以对侧为锚补偿 x，自动紧贴不移动文字视觉位置
         if (nw !== el.w && (t.align === 'center' || t.align === 'right')) {
             el.x = round2(el.x + (t.align === 'center' ? (el.w - nw) / 2 : el.w - nw));

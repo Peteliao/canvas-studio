@@ -125,6 +125,13 @@ export function dialogCancel(): void {
     s.resolve(null);
 }
 export function isDialogOpen(): boolean { return !!dialogState; }
+/** 让画布点击 / 回车立即提交正在编辑的数值控件 */
+export function commitActiveInput(): void {
+    const a = document.activeElement as HTMLElement | null;
+    if (!a || a === document.body || !a.matches('input, select, textarea')) return;
+    if (a.closest('.modal')) return;
+    a.blur();
+}
 export function visibleModalId(): string | null {
     if (dialogState) return 'appDialog';
     const open = Array.from(document.querySelectorAll<HTMLElement>('.modal')).find(el => el.style.display === 'flex');

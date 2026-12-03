@@ -2,7 +2,7 @@
 import { SHORTCUTS, MIN_ZOOM, MAX_ZOOM, HEX_RE } from './constants';
 import type { ElementType, TextAlign, ToolName, TabName, BucketSlot } from './types';
 import { state } from './state';
-import { $, $opt, clamp, finite, toast, dialogOk, dialogCancel, downloadBlob } from './utils';
+import { $, $opt, clamp, finite, toast, dialogOk, dialogCancel, downloadBlob, commitActiveInput } from './utils';
 import { copyHexColor } from './copy-color';
 import { getEl, sortedElements } from './model';
 import { getAABB } from './geometry';
@@ -230,6 +230,14 @@ export function bindDelegates(): void {
     // 防失焦：颜色输入与 B/I/U/对齐按钮在按下时不抢焦点
     document.addEventListener('mousedown', e => {
         if ((e.target as Element).closest('[data-keepfocus]')) e.preventDefault();
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        const t = e.target as HTMLInputElement | null;
+        if (t && t.tagName === 'INPUT' && t.type === 'number' && !t.closest('.modal')) {
+            e.preventDefault();
+            commitActiveInput();
+        }
     });
 
     const handlers: Record<string, () => void> = {

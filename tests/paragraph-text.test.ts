@@ -13,15 +13,16 @@ describe('段落文字工具', () => {
         expect(rail).toContain("arg: 'paragraphText'");
     });
 
-    it('文字工具按钮使用卡片式布局与当前工具高亮', () => {
+    it('文字工具按钮使用与线条菜单一致的简洁样式', () => {
         const html = read('../index.html');
         const rail = read('../src/rail.ts');
         const css = read('../style.css');
-        expect(html).toContain('class="rail-menu rail-menu-text" id="railTextMenu"');
-        expect(rail).toContain("text-tool-item");
+        expect(html).toContain('class="rail-menu rail-menu-lines" id="railTextMenu"');
+        expect(rail).toContain("makeItem(it.act, it.arg, iconEl(it.icon), it.label, it.hint)");
         expect(rail).toContain("syncTextMenuActive");
-        expect(css).toContain('.rail-menu-text .text-tool-icon');
-        expect(css).toContain('.rail-menu-text .rail-menu-item.active');
+        expect(rail).toContain("host.style.gridTemplateColumns = '168px'");
+        expect(css).toContain('#railTextMenu .rail-menu-item kbd');
+        expect(css).not.toContain('.rail-menu-text');
     });
 
     it('段落文字使用固定宽度框并保留按框换行', () => {

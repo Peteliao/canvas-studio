@@ -95,31 +95,6 @@ function makeItem(act: string, arg: string, icon: SVGElement, label: string, hin
     return b;
 }
 
-function makeTextItem(act: string, arg: string, icon: 'font' | 'paragraph', label: string, desc: string, hint: string): HTMLButtonElement {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'rail-menu-item text-tool-item';
-    b.dataset.act = act;
-    b.dataset.arg = arg;
-    b.dataset.tool = arg;
-    b.setAttribute('role', 'menuitem');
-    b.title = `${label}（${hint}）`;
-    const badge = document.createElement('span');
-    badge.className = 'text-tool-icon';
-    badge.appendChild(iconEl(icon));
-    const copy = document.createElement('span');
-    copy.className = 'text-tool-copy';
-    const title = document.createElement('strong');
-    title.textContent = label;
-    const sub = document.createElement('small');
-    sub.textContent = desc;
-    copy.append(title, sub);
-    const key = document.createElement('kbd');
-    key.textContent = hint;
-    b.append(badge, copy, key);
-    return b;
-}
-
 function buildShapeMenu(host: HTMLElement): void {
     const order: ElementType[] = [...SHAPE_MENU_BASIC, ...VECTOR_SHAPE_TYPES];
     order.forEach(type => {
@@ -163,15 +138,17 @@ function buildLineMenu(host: HTMLElement): void {
 }
 
 function buildTextMenu(host: HTMLElement): void {
-    const items: { act: string; arg: 'text' | 'paragraphText'; label: string; desc: string; hint: string; icon: 'font' | 'paragraph' }[] = [
-        { act: 'setTool', arg: 'text', label: '单行文字', desc: '标题与短句 · 宽度随内容增长', hint: 'T', icon: 'font' },
-        { act: 'setTool', arg: 'paragraphText', label: '段落文字', desc: '拖出文本框 · 按框宽自动换行', hint: 'Shift+T', icon: 'paragraph' }
+    const items: { act: string; arg: 'text' | 'paragraphText'; label: string; hint: string; icon: 'font' | 'paragraph' }[] = [
+        { act: 'setTool', arg: 'text', label: '单行文字', hint: 'T', icon: 'font' },
+        { act: 'setTool', arg: 'paragraphText', label: '段落文字', hint: 'Shift+T', icon: 'paragraph' }
     ];
     items.forEach(it => {
-        const item = makeTextItem(it.act, it.arg, it.icon, it.label, it.desc, it.hint);
+        const item = makeItem(it.act, it.arg, iconEl(it.icon), it.label, it.hint);
+        item.dataset.tool = it.arg;
         item.addEventListener('click', () => { setTextGlyph(it.icon); syncTextMenuActive(it.arg); closeMenus(); });
         host.appendChild(item);
     });
+    host.style.gridTemplateColumns = '168px';
 }
 
 function syncTextMenuActive(name: ToolName): void {

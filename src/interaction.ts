@@ -2,7 +2,7 @@
 import { SVG_NS, LINE_STYLES, HEX_RE } from './constants';
 import type { CanvasElement, CurveNode, Point, Interaction, LineStyle, StrokeStyle, HandleSide, PenDraft, SnapPoint } from './types';
 import { state, nodeMap } from './state';
-import { $, clamp, round2, round3, toast } from './utils';
+import { $, clamp, commitActiveInput, round2, round3, toast } from './utils';
 import { copyHexColor } from './copy-color';
 import { marqueeContainsOnly } from './marquee';
 import { openCanvasContextMenu } from './contextmenu';
@@ -505,6 +505,7 @@ function onPointerDown(e: PointerEvent): void {
         return;
     }
     if (e.button !== 0) return;
+    if (target.closest('#viewport') && !target.matches('input, select, textarea')) commitActiveInput();
     clearAnchorHover();
     // 预览模式只保留平移：左键拖动画布即可移动视口，不选中也不编辑物件
     if (state.preview && !isChromeUI(target)) {
