@@ -74,7 +74,10 @@ export function distributeElements(axis: 'h' | 'v'): void {
     const els = selectedEls();
     if (els.length < 3) return;
     if (els.some(e => e.locked)) { toast('选中了锁定元素，无法分布', 'error'); return; }
-    const items = els.map(el => ({ el, a: getAABB(el) }));
+    // 组合作为整体参与分布：边界取组内成员并集，位移同步应用到全部成员
+    const units = alignUnits(els);
+    if (units.length < 3) { toast('参与分布的独立对象不足 3 个', 'error'); return; }
+    const items = units.map(unit => ({ unit, a: unit.box }));
     const key: 'left' | 'top' = axis === 'h' ? 'left' : 'top';
     const sizeKey: 'w' | 'h' = axis === 'h' ? 'w' : 'h';
     items.sort((p, q) => p.a[key] - q.a[key]);
@@ -83,13 +86,17 @@ export function distributeElements(axis: 'h' | 'v'): void {
     const span = (axis === 'h' ? last.a.right - first.a.left : last.a.bottom - first.a.top);
     const gap = (span - totalSize) / (items.length - 1);
     let cursor = first.a[key];
+    const moved: CanvasElement[] = [];
     items.forEach(i => {
         const delta = cursor - i.a[key];
-        if (axis === 'h') i.el.x = round2(i.el.x + delta);
-        else i.el.y = round2(i.el.y + delta);
+        i.unit.members.forEach(el => {
+            if (axis === 'h') el.x = round2(el.x + delta);
+            else el.y = round2(el.y + delta);
+            moved.push(el);
+        });
         cursor += i.a[sizeKey] + gap;
     });
-    syncElementsTransform(items.map(i => i.el.id));
+    syncElementsTransform(moved.map(el => el.id));
     commit();
 }
 

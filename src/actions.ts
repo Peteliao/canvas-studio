@@ -43,6 +43,7 @@ import { syncTransform, syncElement, repairTextFit } from './render';
 import { bindShapeParamControls } from './shapepanel';
 import { isInputActive } from './shortcuts';
 import { createComponentFromSelection, detachSelectedComponents } from './components';
+import { showTextInventory, copyTextItem, copyAllProjectText, copySelectedProjectText } from './text-inventory';
 
 type ActionFn = (arg?: string, node?: HTMLElement, e?: Event) => void;
 
@@ -141,6 +142,10 @@ export const ACTIONS: Record<string, ActionFn> = {
     newProject: () => { void newProject(); },
     createVersion: () => { void createVersion(); },
     showShortcuts: () => showShortcuts(),
+    showTextInventory: () => showTextInventory(),
+    copyTextItem: arg => { void copyTextItem(Number(arg)); },
+    copyAllProjectText: () => { void copyAllProjectText(); },
+    copySelectedProjectText: () => { void copySelectedProjectText(); },
     showAbout: () => showAbout(),
     runSelfTest: () => runSelfTest(),
     eyedropper: () => { void eyedropper(); },
@@ -342,7 +347,7 @@ export function bindDelegates(): void {
     $('appDialogInput').addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); dialogOk(); }
     });
-    ['cropModal', 'exportModal', 'appDialog', 'shortcutsModal', 'selftestModal', 'aboutModal'].forEach(id => {
+    ['cropModal', 'exportModal', 'appDialog', 'shortcutsModal', 'selftestModal', 'aboutModal', 'textInventoryModal'].forEach(id => {
         $(id).addEventListener('pointerdown', e => {
             if ((e.target as Element).id === id) {
                 if (id === 'appDialog') dialogCancel();

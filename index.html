@@ -221,6 +221,7 @@
       <span id="projectName">未命名设计</span>
       <span class="save-dot" id="saveDot" title="已自动保存"></span>
     </div>
+    <button class="icon-btn" data-act="showTextInventory" title="提取当前项目所有文字内容" aria-label="提取文字"><svg class="ic"><use href="#i-list"/></svg></button>
     <button class="icon-btn" data-act="toggleTheme" id="btnTheme" title="切换明暗主题" aria-label="切换主题"><svg class="ic"><use href="#i-moon"/></svg></button>
     <button class="icon-btn" data-act="showShortcuts" title="快捷键说明 (?)" aria-label="快捷键说明"><svg class="ic"><use href="#i-help"/></svg></button>
     <button class="icon-btn" data-act="toggleInspector" id="btnInspector" title="显示/隐藏检查器" aria-label="切换检查器"><svg class="ic"><use href="#i-more"/></svg></button>
@@ -1076,6 +1077,25 @@
     <div class="modal-head"><h3><svg class="ic"><use href="#i-keyboard"/></svg> 快捷键</h3><button class="icon-btn" data-act="closeModal" data-arg="shortcutsModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
     <div class="shortcut-grid" id="shortcutGrid"></div>
     <div class="modal-btns"><button class="btn-primary pill" data-act="closeModal" data-arg="shortcutsModal">知道了</button></div>
+  </div>
+</div>
+
+<!-- 项目文字汇总 -->
+<div id="textInventoryModal" class="modal">
+  <div class="modal-content wide-content">
+    <div class="modal-head"><h3><svg class="ic"><use href="#i-list"/></svg> 项目文字内容</h3><button class="icon-btn" data-act="closeModal" data-arg="textInventoryModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="text-inventory-bar">
+      <span class="text-inventory-summary" id="textInventoryCount"></span>
+      <div class="btn-cluster">
+        <button class="mini-btn" data-act="copySelectedProjectText">复制选中</button>
+        <button class="mini-btn" data-act="copyAllProjectText">一键复制全部</button>
+      </div>
+    </div>
+    <div class="text-inventory-list" id="textInventoryList"></div>
+    <div class="modal-btns">
+      <span class="hint-text">勾选后可批量复制；文本框里的文字也可直接选中复制。</span>
+      <button class="btn-primary pill" data-act="closeModal" data-arg="textInventoryModal">关闭</button>
+    </div>
   </div>
 </div>
 
