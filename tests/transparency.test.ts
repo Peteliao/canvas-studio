@@ -42,10 +42,13 @@ describe('透明渐变工具', () => {
         expect(JSON.parse(JSON.stringify(stops))[1].alpha).toBe(0.25);
     });
 
-    it('按导线步长生成可见的分级透明色标', () => {
-        const stops = transparencyStops({ mode: 'linear', start: 0, end: 100, step: 25, angle: 90, posX: 50, posY: 50 });
-        expect(stops.map(s => s.pos)).toEqual([0, 25, 25, 50, 50, 75, 75, 100]);
-        expect(stops.map(s => s.alpha)).toEqual([1, 1, 0.75, 0.75, 0.5, 0.5, 0.25, 0]);
+    it('透明色标保持平滑，步长只影响刻度/色标密度', () => {
+        const fine = transparencyStops({ mode: 'linear', start: 0, end: 100, step: 25, angle: 90, posX: 50, posY: 50 });
+        const coarse = transparencyStops({ mode: 'linear', start: 0, end: 100, step: 50, angle: 90, posX: 50, posY: 50 });
+        expect(fine.map(s => s.pos)).toEqual([0, 25, 50, 75, 100]);
+        expect(fine.map(s => s.alpha)).toEqual([1, 0.75, 0.5, 0.25, 0]);
+        expect(coarse.map(s => s.pos)).toEqual([0, 50, 100]);
+        expect(coarse.map(s => s.alpha)).toEqual([1, 0.5, 0]);
     });
 
     it('拖拽从按下点开始实色、在释放点结束透明', () => {
@@ -148,5 +151,7 @@ describe('透明渐变工具', () => {
         expect(actions).toContain("clearTransparency:");
         expect(transparency).toContain("'data-handle': 'step'");
         expect(transparency).toContain("'data-act': 'clearTransparency'");
+        expect(transparency).toContain('const angleGap = 18 / state.zoom');
+        expect(transparency).toContain('const stepGap = 13 / state.zoom');
     });
 });

@@ -16,7 +16,7 @@ export function defaultTransparency(): TransparencyGradient {
     return { mode: 'linear', start: 0, end: 100, step: 10, angle: 90, posX: 50, posY: 50 };
 }
 
-/** 按步长在起止导线间生成分级透明色标，alpha=1 为实色、alpha=0 为全透明 */
+/** 起止导线之间生成平滑透明色标；step 只用于导线刻度密度，不改变透明度曲线 */
 export function transparencyStops(t: TransparencyGradient): GradientStop[] {
     let start = clamp(finite(t.start, 0), -200, 300);
     let end = clamp(finite(t.end, 100), -200, 300);
@@ -25,18 +25,14 @@ export function transparencyStops(t: TransparencyGradient): GradientStop[] {
         else end = start + 1;
     }
     const step = clamp(finite(t.step, 10), 1, 50);
-    const span = end - start;
-    const bands = clamp(Math.ceil(span / step), 1, 200);
-    const band = span / bands;
-    const stops: GradientStop[] = [];
-    for (let i = 0; i < bands; i++) {
-        const alpha = round2(1 - i / bands);
-        const p0 = round2(start + i * band);
-        stops.push({ color: '#000000', pos: p0, alpha });
-        if (i < bands - 1) stops.push({ color: '#000000', pos: round2(start + (i + 1) * band - 0.001), alpha });
-    }
-    stops.push({ color: '#000000', pos: round2(end), alpha: 0 });
-    return stops;
+    const positions: number[] = [start];
+    for (let p = start + step; p < end - 0.001; p += step) positions.push(round2(p));
+    positions.push(end);
+    return positions.map(pos => ({
+        color: '#000000',
+        pos: round2(pos),
+        alpha: round2(clamp(1 - (pos - start) / (end - start), 0, 1))
+    }));
 }
 
 function colorAt(stops: GradientStop[], pos: number): string {
@@ -192,15 +188,19 @@ export function drawTransparencyGuides(): void {
         });
         layer.appendChild(n);
     });
+    const angleGap = 18 / state.zoom;
+    const anglePoint = { x: a.to.x + nx * angleGap, y: a.to.y + ny * angleGap };
     layer.appendChild(svg('rect', {
-        x: X(a.to.x) - 6, y: Y(a.to.y) - 6, width: 12, height: 12, rx: 2,
+        x: X(anglePoint.x) - 6, y: Y(anglePoint.y) - 6, width: 12, height: 12, rx: 2,
         class: 'transparency-handle angle', 'data-id': el.id, 'data-handle': 'angle'
     }));
     const stepAt = transparencyPointAt(el, Math.min(t.end, t.start + t.step));
+    const stepGap = 13 / state.zoom;
+    const stepPoint = { x: stepAt.x + nx * stepGap, y: stepAt.y + ny * stepGap };
     layer.appendChild(svg('rect', {
-        x: X(stepAt.x) - 4, y: Y(stepAt.y) - 4, width: 8, height: 8, rx: 1,
+        x: X(stepPoint.x) - 4, y: Y(stepPoint.y) - 4, width: 8, height: 8, rx: 1,
         class: 'transparency-handle step', 'data-id': el.id, 'data-handle': 'step',
-        title: '拖动调整渐变步长'
+        title: '拖动调整导线刻度步长'
     }));
     const clear = svg('g', {
         class: 'transparency-handle transparency-clear', 'data-id': el.id, 'data-act': 'clearTransparency',
