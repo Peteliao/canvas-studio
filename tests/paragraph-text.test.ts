@@ -13,6 +13,17 @@ describe('段落文字工具', () => {
         expect(rail).toContain("arg: 'paragraphText'");
     });
 
+    it('文字工具按钮使用卡片式布局与当前工具高亮', () => {
+        const html = read('../index.html');
+        const rail = read('../src/rail.ts');
+        const css = read('../style.css');
+        expect(html).toContain('class="rail-menu rail-menu-text" id="railTextMenu"');
+        expect(rail).toContain("text-tool-item");
+        expect(rail).toContain("syncTextMenuActive");
+        expect(css).toContain('.rail-menu-text .text-tool-icon');
+        expect(css).toContain('.rail-menu-text .rail-menu-item.active');
+    });
+
     it('段落文字使用固定宽度框并保留按框换行', () => {
         const interaction = read('../src/interaction.ts');
         expect(interaction).toContain('if (paragraph) {');
