@@ -107,10 +107,14 @@ export function angleForDrag(from: Point, to: Point, snap = false): number {
     return round2(((deg % 360) + 360) % 360);
 }
 
-export function applyDragToTransparency(t: TransparencyGradient, from: Point, to: Point, snap = false): void {
+export function applyDragToTransparency(el: CanvasElement, from: Point, to: Point, snap = false): void {
+    const t = el.transparency || defaultTransparency();
     t.angle = angleForDrag(from, to, snap);
-    t.start = 0;
-    t.end = 100;
+    const a = transparencyPercentAt(el, t, from);
+    const b = transparencyPercentAt(el, t, to);
+    t.start = Math.min(a, b);
+    t.end = Math.max(a, b);
+    if (t.end - t.start < 1) t.end = Math.min(100, t.start + 1);
 }
 
 export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'end' | 'angle' | 'step', world: Point): void {

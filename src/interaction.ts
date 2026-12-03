@@ -822,7 +822,7 @@ function onPointerMove(e: PointerEvent | null): void {
         const el = getEl(it.id);
         if (!el || !el.transparency) return;
         it.current = clientToWorld(e.clientX, e.clientY);
-        applyDragToTransparency(el.transparency, it.start, it.current, e.shiftKey);
+        applyDragToTransparency(el, it.start, it.current, e.shiftKey);
         syncElement(it.id);
         updatePropPanel(el);
         drawTransparencyGuides();

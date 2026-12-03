@@ -7,7 +7,7 @@ import { state } from '../src/state';
 import { buildElement, makeFill, validateElement } from '../src/model';
 import { normalizeStops } from '../src/utils';
 import { fillToCSS, gradientDefMarkup } from '../src/style';
-import { angleForDrag, applyGuideToTransparency, supportsTransparency, transparencyPointAt, transparencyStops, visualFill } from '../src/transparency';
+import { angleForDrag, applyDragToTransparency, applyGuideToTransparency, supportsTransparency, transparencyPointAt, transparencyStops, visualFill } from '../src/transparency';
 import type { CanvasElement } from '../src/types';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -46,6 +46,27 @@ describe('透明渐变工具', () => {
         const stops = transparencyStops({ mode: 'linear', start: 0, end: 100, step: 25, angle: 90, posX: 50, posY: 50 });
         expect(stops.map(s => s.pos)).toEqual([0, 25, 50, 75, 100]);
         expect(stops.map(s => s.alpha)).toEqual([1, 0.75, 0.5, 0.25, 0]);
+    });
+
+    it('拖拽从按下点开始实色、在释放点结束透明', () => {
+        const el = blackRect();
+        const from = transparencyPointAt(el, 30);
+        const to = transparencyPointAt(el, 80);
+        applyDragToTransparency(el, from, to);
+        expect(el.transparency!.start).toBeCloseTo(30, 1);
+        expect(el.transparency!.end).toBeCloseTo(80, 1);
+        expect(el.transparency!.start).toBeGreaterThan(0);
+        expect(el.transparency!.end).toBeLessThan(100);
+    });
+
+    it('反向拖拽时起止点交换但方向保持一致', () => {
+        const el = blackRect();
+        const from = transparencyPointAt(el, 80);
+        const to = transparencyPointAt(el, 30);
+        applyDragToTransparency(el, from, to);
+        expect(el.transparency!.start).toBeCloseTo(20, 1);
+        expect(el.transparency!.end).toBeCloseTo(70, 1);
+        expect(el.transparency!.angle).toBe(270);
     });
 
     it('拖动导线端点只改变自身，步长手柄只改变步长', () => {
