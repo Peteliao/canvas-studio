@@ -11,6 +11,7 @@ import { applyEffectTint, fillToCSS, shapeFilter, lineHeightFor, wavyDashSpec, w
 import { buildSVG, buildPDF } from './vector-export';
 import { SHAPE_PARAM_SPECS, shapePoints, shapeClipPath, sanitizeShapeParams } from './shapes';
 import { getAABB, setPivot, elementLocalToWorld, elementWorldToLocal } from './geometry';
+import { mirrorElementThroughAxis } from './mirror-geometry';
 import { textMeasureCtx, canvasTextWidth, applyAutoSize, repairTextFit, renderAll, syncElement, buildNode, rememberTextAutoMode } from './render';
 import { layoutText, exportBoundsFor, textStrokeLayers } from './exporter';
 import { bucketColor, elementSlotColor, applyBucketColor } from './bucket';
@@ -313,7 +314,44 @@ export function runSelfTest(): void {
         assert(Math.abs(before.cx - after.cx) < 0.6 && Math.abs(before.cy - after.cy) < 0.6, '倾斜后切换枢轴图形漂移');
         const v = validateElement(Object.assign(buildElement('rect', 0, 0), { skewX: 200, skewY: -200 }));
         assert(v.skewX === 85 && v.skewY === -85, '倾斜角未限幅');
-        return '坐标往返 · AABB 扩张 · 枢轴保形 · ±85° 限幅';
+        // 翻转只镜像内容：局部/世界坐标往返仍然一致，选框 AABB 保持不变
+        const plainBox = getAABB(el);
+        el.flipX = true; el.flipY = true;
+        [[0, 0], [160, 0], [160, 90], [0, 90], [73, 41]].forEach(([lx, ly]) => {
+            const w = elementLocalToWorld(el, lx, ly);
+            const back = elementWorldToLocal(el, w);
+            assert(Math.abs(back.x - lx) < 1e-6 && Math.abs(back.y - ly) < 1e-6, '翻转后坐标往返偏差');
+        });
+        const flipBox = getAABB(el);
+        assert(Math.abs(plainBox.cx - flipBox.cx) < 1e-6 && Math.abs(plainBox.cy - flipBox.cy) < 1e-6, '翻转改变了选框位置');
+        const vf = validateElement(Object.assign(buildElement('rect', 0, 0), { flipX: true, flipY: 'yes' }));
+        assert(vf.flipX === true && vf.flipY === false, '翻转标记校验异常');
+        return '坐标往返 · AABB 扩张 · 枢轴保形 · ±85° 限幅 · 翻转';
+    });
+    check('沿轴镜像', () => {
+        const el = buildElement('rect', 50, 100);
+        el.w = 100; el.h = 60; el.rotation = 18; el.skewX = 12; el.skewY = -7;
+        el.pivotX = 0.4; el.pivotY = 0.6;
+        const axis = { x: 320, y: 210, angle: 37 };
+        const locals = [[0, 0], [100, 0], [100, 60], [0, 60], [33, 47]];
+        const before = locals.map(([lx, ly]) => elementLocalToWorld(el, lx, ly));
+        const rad = axis.angle * Math.PI / 180, c2 = Math.cos(2 * rad), s2 = Math.sin(2 * rad);
+        const reflect = (p: { x: number; y: number }): { x: number; y: number } => ({
+            x: axis.x + (p.x - axis.x) * c2 + (p.y - axis.y) * s2,
+            y: axis.y + (p.x - axis.x) * s2 - (p.y - axis.y) * c2
+        });
+        mirrorElementThroughAxis(el, axis);
+        locals.forEach(([lx, ly], i) => {
+            const q = reflect(before[i]);
+            const p = elementLocalToWorld(el, lx, ly);
+            assert(Math.abs(p.x - q.x) < 0.05 && Math.abs(p.y - q.y) < 0.05, '镜像后内容点位置不正确');
+        });
+        mirrorElementThroughAxis(el, axis);
+        locals.forEach(([lx, ly], i) => {
+            const p = elementLocalToWorld(el, lx, ly);
+            assert(Math.abs(p.x - before[i].x) < 0.05 && Math.abs(p.y - before[i].y) < 0.05, '双重镜像未恢复原状');
+        });
+        return '内容点反射 · 双重镜像复原';
     });
     check('旋转控件与数值 / 工具条避让', () => {
         const layer = document.getElementById('rotateMarksLayer');

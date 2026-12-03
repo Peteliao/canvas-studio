@@ -9,9 +9,12 @@ function skewTans(el: CanvasElement): { kx: number; ky: number } {
     const ky = Math.tan(clamp(finite(el.skewY, 0), -85, 85) * Math.PI / 180);
     return { kx, ky };
 }
-/** 元素未旋转局部坐标 → 世界坐标（先倾斜、再旋转，围绕枢轴） */
-export function elementLocalToWorld(el: CanvasElement, lx: number, ly: number, x = el.x, y = el.y): Point {
-    const h = el.type === 'line' ? lineHeightFor(el) : el.h;
+function elementRenderH(el: CanvasElement): number {
+    return el.type === 'line' ? lineHeightFor(el) : el.h;
+}
+/** 元素局部坐标 → 世界坐标（先倾斜、再旋转，围绕枢轴；不含内容镜像，用于选框与手柄） */
+export function elementFrameToWorld(el: CanvasElement, lx: number, ly: number, x = el.x, y = el.y): Point {
+    const h = elementRenderH(el);
     const rad = finite(el.rotation, 0) * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
     const { kx, ky } = skewTans(el);
     const px = finite(el.pivotX, 0.5) * el.w, py = finite(el.pivotY, 0.5) * h;
@@ -19,17 +22,26 @@ export function elementLocalToWorld(el: CanvasElement, lx: number, ly: number, x
     const sx = dx + kx * dy, sy = dy + ky * dx;
     return { x: x + px + sx * cos - sy * sin, y: y + py + sx * sin + sy * cos };
 }
-/** 世界坐标 → 元素未旋转局部坐标（反向旋转 + 反向倾斜） */
+/** 内容局部坐标 → 世界坐标（含内容镜像，围绕元素框中心） */
+export function elementLocalToWorld(el: CanvasElement, lx: number, ly: number, x = el.x, y = el.y): Point {
+    const h = elementRenderH(el);
+    return elementFrameToWorld(el, el.flipX ? el.w - lx : lx, el.flipY ? h - ly : ly, x, y);
+}
+/** 世界坐标 → 内容局部坐标（反向旋转 + 反向倾斜 + 反向镜像） */
 export function elementWorldToLocal(el: CanvasElement, p: Point): Point {
-    const h = el.type === 'line' ? lineHeightFor(el) : el.h;
+    const h = elementRenderH(el);
     const rad = finite(el.rotation, 0) * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
     const { kx, ky } = skewTans(el);
     const px = finite(el.pivotX, 0.5) * el.w, py = finite(el.pivotY, 0.5) * h;
     const dx = p.x - el.x - px, dy = p.y - el.y - py;
     const rx = dx * cos + dy * sin, ry = -dx * sin + dy * cos;
     const det = 1 - kx * ky;
-    if (Math.abs(det) < 1e-6) return { x: px + rx, y: py + ry };
-    return { x: px + (rx - kx * ry) / det, y: py + (ry - ky * rx) / det };
+    let lx = px + rx, ly = py + ry;
+    if (Math.abs(det) >= 1e-6) {
+        lx = px + (rx - kx * ry) / det;
+        ly = py + (ry - ky * rx) / det;
+    }
+    return { x: el.flipX ? el.w - lx : lx, y: el.flipY ? h - ly : ly };
 }
 /** 元素四角（世界坐标，含旋转 / 倾斜 / 自定义枢轴），顺序为左上 / 右上 / 右下 / 左下 */
 export function elementCorners(el: CanvasElement): Point[] {
@@ -53,9 +65,9 @@ export function pivotWorld(el: CanvasElement): Point {
     const h = el.type === 'line' ? lineHeightFor(el) : el.h;
     return { x: el.x + el.pivotX * el.w, y: el.y + el.pivotY * h };
 }
-/** 旋转手柄的世界坐标（用于让尺寸标注避开它） */
+/** 旋转手柄的世界坐标（用于让尺寸标注避开它）；手柄不参与内容镜像 */
 export function rotatorWorld(el: CanvasElement): Point {
-    return elementLocalToWorld(el, el.w / 2, -27);
+    return elementFrameToWorld(el, el.w / 2, -27);
 }
 /** 设置枢轴（比例坐标）。keepShape=true 时补偿 x/y，使图形在屏幕上保持不动 */
 export function setPivot(el: CanvasElement, fx: number, fy: number, keepShape?: boolean): void {

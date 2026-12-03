@@ -88,6 +88,9 @@ export interface CanvasElement {
     x: number; y: number; w: number; h: number;
     rotation: number;
     skewX: number; skewY: number;
+    /** 内容镜像（围绕元素框中心），选框与手柄保持原方向 */
+    flipX: boolean;
+    flipY: boolean;
     pivotX: number; pivotY: number;
     zIndex: number;
     locked: boolean;
@@ -167,6 +170,7 @@ export interface DragItem { id: string; x: number; y: number; }
 export interface ResizeItem { id: string; x: number; y: number; w: number; h: number; }
 export interface RotateItem extends ResizeItem { rotation: number; pivotX: number; pivotY: number; }
 export interface SkewItem extends ResizeItem { rotation: number; pivotX: number; pivotY: number; skewX: number; skewY: number; }
+export interface MirrorItem { id: string; x: number; y: number; rotation: number; skewX: number; skewY: number; flipX: boolean; flipY: boolean; }
 export interface SnapLine { vertical: boolean; at: number; }
 export type SnapPointKind = 'endpoint' | 'center' | 'golden' | 'quadrant' | 'midpoint' | 'node' | 'canvas';
 export interface SnapPoint { x: number; y: number; kind: SnapPointKind; label: string; elementId?: string; }
@@ -183,6 +187,7 @@ export type Interaction =
     | { kind: 'guidemove'; id: string; start: Point; ox: number; oy: number; deleteHint: boolean }
     | { kind: 'bucketpaint'; painted: Set<string> }
     | { kind: 'pendrag'; i: number; sx: number; sy: number }
+    | { kind: 'mirroraxis'; start: Point; current: Point; active: boolean; items: MirrorItem[] }
     | { kind: 'cnode'; id: string; i: number; start: Point; ox: number; oy: number }
     | { kind: 'cctrl'; id: string; i: number; h: HandleSide }
     | { kind: 'crop'; mode: 'move' | 'resize'; dir: string | null; startX: number; startY: number; rect: CropRect };
@@ -243,6 +248,8 @@ export interface AppState {
     /** 预览模式：只显示导出内容，隐藏所有编辑辅助视觉 */
     preview: boolean;
     stylePickSource: string | null;
+    /** 沿轴镜像待命：下一次在画布上拖拽用于画出镜像轴 */
+    mirrorPending: boolean;
     snapLines: SnapLine[];
     touchPoints: Map<number, Point>;
     pinch: PinchState | null;

@@ -293,6 +293,8 @@ export function syncNodeTransform(el: CanvasElement, d: HTMLDivElement): void {
     d.dataset.visible = String(el.visible);
     d.classList.toggle('group-member', !!el.groupId);
     d.classList.toggle('linked', !!el.linkId);
+    d.classList.toggle('flip-x', !!el.flipX);
+    d.classList.toggle('flip-y', !!el.flipY);
     s.mixBlendMode = el.blendMode && el.blendMode !== 'normal' ? el.blendMode : '';
     s.display = el.visible ? '' : 'none';
 

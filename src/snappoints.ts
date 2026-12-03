@@ -12,6 +12,8 @@ export interface SnapSourceItem { id: string; x: number; y: number; }
 
 function localToWorld(el: CanvasElement, lx: number, ly: number, x: number, y: number): Point {
     const h = lineHeightFor(el);
+    if (el.flipX) lx = el.w - lx;
+    if (el.flipY) ly = h - ly;
     const rad = el.rotation * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
     const px = el.pivotX * el.w, py = el.pivotY * h;
     const dx = lx - px, dy = ly - py;

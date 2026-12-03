@@ -13,6 +13,7 @@ import { newProject } from './projects';
 import { showShortcuts } from './actions';
 import { setTool, togglePreview } from './tools';
 import { finishPen, cancelPen, renderPenDraft } from './interaction';
+import { cancelMirror } from './mirror';
 import { finishTextEdit, startTextEdit } from './richtext';
 import { currentGuide, guideGeom, drawGuides, deleteGuide } from './guides';
 import { drawMeasure } from './measure';
@@ -180,6 +181,7 @@ export function bindHotkeys(): void {
             const openModal = ['shortcutsModal', 'selftestModal', 'aboutModal', 'exportModal', 'cropModal']
                 .find(id => $(id).style.display === 'flex');
             if (openModal) closeModal(openModal);
+            else if (state.mirrorPending || (state.interaction && state.interaction.kind === 'mirroraxis')) cancelMirror();
             else if (state.stylePickSource) cancelStylePick();
             else if (state.isolating) exitIsolation();
             else if (state.layerPick) endRelLayer();

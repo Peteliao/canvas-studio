@@ -67,7 +67,10 @@ export function buildSVG(opts: SVGExportOpts): string {
         const kx = Math.tan((el.skewX || 0) * Math.PI / 180);
         const ky = Math.tan((el.skewY || 0) * Math.PI / 180);
         const skew = (kx || ky) ? ` skewX(${el.skewX}) skewY(${el.skewY})` : '';
-        const transform = `translate(${tx + px} ${ty + py}) rotate(${el.rotation})${skew} translate(${-px} ${-py})`;
+        const flip = (el.flipX || el.flipY)
+            ? ` translate(${el.flipX ? el.w : 0} ${el.flipY ? h : 0}) scale(${el.flipX ? -1 : 1} ${el.flipY ? -1 : 1})`
+            : '';
+        const transform = `translate(${tx + px} ${ty + py}) rotate(${el.rotation})${skew} translate(${-px} ${-py})${flip}`;
         const opacity = ` opacity="${el.opacity}"`;
         const blend = el.blendMode && el.blendMode !== 'normal' ? ` style="mix-blend-mode:${el.blendMode}"` : '';
         const shadow = el.shadow && el.shadow.enabled

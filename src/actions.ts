@@ -25,6 +25,7 @@ import { drawGuides } from './guides';
 import { drawMeasure } from './measure';
 import { setTool, toggleInspector, toggleCard, switchTab, setInspectorFolded, bindMenus, togglePreview } from './tools';
 import { groupSelected, ungroupSelected, collapseAllGroups, renameSelected, renderLayerList, expandGroupIds } from './layerlist';
+import { flipSelected, startMirrorPending } from './mirror';
 import { copyToClipboardSystem, pasteFromClipboardSystem } from './clipboard';
 import { newProject, createVersion } from './projects';
 import { runSelfTest } from './selftest';
@@ -124,6 +125,9 @@ export const ACTIONS: Record<string, ActionFn> = {
     setTool: arg => setTool(arg as ToolName),
     groupSelected: () => groupSelected(),
     ungroupSelected: () => ungroupSelected(),
+    flipHorizontal: () => flipSelected('x'),
+    flipVertical: () => flipSelected('y'),
+    mirrorAxis: () => startMirrorPending(),
     linkSelected: () => { linkSelected(); updateUI(); commit(); },
     unlinkSelected: () => { unlinkSelected(); updateUI(); commit(); },
     createComponent: () => { void createComponentFromSelection(); },

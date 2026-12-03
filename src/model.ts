@@ -271,6 +271,8 @@ export function validateElement(raw: unknown): CanvasElement {
         rotation: clamp(finite(r.rotation, 0), -36000, 36000),
         skewX: clamp(finite(r.skewX, 0), -85, 85),
         skewY: clamp(finite(r.skewY, 0), -85, 85),
+        flipX: r.flipX === true,
+        flipY: r.flipY === true,
         pivotX: clamp(finite(r.pivotX, 0.5), -2, 3),
         pivotY: clamp(finite(r.pivotY, 0.5), -2, 3),
         zIndex: clamp(finite(r.zIndex, 1), 0, 100000),

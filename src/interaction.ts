@@ -11,7 +11,8 @@ import { lineHeightFor } from './style';
 import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode } from './render';
 import { commit } from './history';
 import { viewportRect, setZoom, showFitFloat } from './view';
-import { getAABB, pivotWorld, selectionAABB, setPivot, elementLocalToWorld, elementWorldToLocal } from './geometry';
+import { getAABB, pivotWorld, selectionAABB, setPivot, elementFrameToWorld, elementWorldToLocal } from './geometry';
+import { beginMirrorAxis, updateMirrorAxis, finishMirrorAxis, cancelMirror } from './mirror';
 import { setSelection, deselectAll, toggleSelection, setTransformMode } from './selection';
 import { updateUI, updatePropPanel, syncCurveFillControls } from './panel';
 import { saveSettings } from './db';
@@ -52,7 +53,8 @@ function resizerAnchorWorld(el: CanvasElement, dir: string): SnapPoint {
     const fx = dir.includes('w') ? 0 : dir.includes('e') ? 1 : 0.5;
     const fy = dir.includes('n') ? 0 : dir.includes('s') ? 1 : 0.5;
     const corner = dir.length > 1;
-    const p = elementLocalToWorld(el, fx * el.w, fy * h);
+    // 手柄不参与内容镜像，锚点使用元素框坐标
+    const p = elementFrameToWorld(el, fx * el.w, fy * h);
     return {
         x: p.x,
         y: p.y,
@@ -306,6 +308,7 @@ export function initCanvasInteraction(): void {
         e.preventDefault();
         const t = e.target as HTMLElement;
         if (!state.isTextEditing && t.closest('input, textarea, select, [contenteditable="true"]')) return;
+        if (state.mirrorPending) { cancelMirror(); return; }
         if (confirmCurrentCommand()) return;
         openCanvasContextMenu(e);
     });
@@ -500,6 +503,11 @@ function onPointerDown(e: PointerEvent): void {
     // 颜料桶下尺寸标注浮层不拦截点击，交由 bucketHitElement 穿透到下方元素
     const bucketMeasure = state.tool === 'bucket' && target.closest && target.closest('.measure-tag');
     if (!bucketMeasure && isChromeUI(target)) return;   // 点击面板不退出编辑态
+    // 沿轴镜像待命：画布上的下一次按下拖拽用于画出镜像轴
+    if (state.mirrorPending) {
+        if (state.tool !== 'select') cancelMirror();
+        else { beginMirrorAxis(e); return; }
+    }
 
     const guideNode = target.closest('.guide-line');
     if (guideNode) {
@@ -807,6 +815,10 @@ function onPointerMove(e: PointerEvent | null): void {
         penDragMove(e);
         return;
     }
+    if (it.kind === 'mirroraxis') {
+        updateMirrorAxis(e);
+        return;
+    }
     if (it.kind === 'guidemove') {
         const g = (state.model.guides || []).find(x => x.id === it.id);
         if (!g) return;
@@ -1068,6 +1080,9 @@ export function endInteraction(e?: PointerEvent): void {
         }
     } else if (it.kind === 'pendrag') {
         // 钢笔取点结束：草稿仍在，等下一次点击或结束命令
+    } else if (it.kind === 'mirroraxis') {
+        // 镜像轴交互自行恢复 / 提交并写入历史
+        finishMirrorAxis(e);
     } else if (it.kind !== 'pan') {
         // 手动缩放后文本退出自动尺寸，避免下一帧又被内容撑回去
         if (it.kind === 'resize') {

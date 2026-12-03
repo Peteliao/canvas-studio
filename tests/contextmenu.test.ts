@@ -28,6 +28,26 @@ describe('锁徽标与右键快捷菜单', () => {
         expect(actions).toMatch(/setTextStyle:\s*arg\s*=>/);
     });
 
+    it('右键菜单提供翻转与沿轴镜像，且图标精灵齐备', () => {
+        const ctx = read('../src/contextmenu.ts');
+        const actions = read('../src/actions.ts');
+        const html = read('../index.html');
+        expect(ctx).toContain("label: '左右翻转', act: 'flipHorizontal', icon: 'flip-h'");
+        expect(ctx).toContain("label: '上下翻转', act: 'flipVertical', icon: 'flip-v'");
+        expect(ctx).toContain("label: '沿轴镜像', act: 'mirrorAxis', icon: 'mirror-axis'");
+        expect(actions).toMatch(/flipHorizontal:\s*\(\)\s*=>\s*flipSelected\('x'\)/);
+        expect(actions).toMatch(/flipVertical:\s*\(\)\s*=>\s*flipSelected\('y'\)/);
+        expect(actions).toMatch(/mirrorAxis:\s*\(\)\s*=>\s*startMirrorPending\(\)/);
+        ['flip-h', 'flip-v', 'mirror-axis'].forEach(name => expect(html).toContain(`<symbol id="i-${name}"`));
+    });
+
+    it('翻转只镜像内容层，选框与手柄保持原方向', () => {
+        const css = read('../style.css');
+        expect(css).toMatch(/\.canvas-element\.flip-x\s*>[\s\S]{0,200}scaleX\(-1\)/);
+        expect(css).toMatch(/\.canvas-element\.flip-y\s*>[\s\S]{0,200}scaleY\(-1\)/);
+        expect(css).not.toMatch(/\.canvas-element\.flip-x\s+\.resizer/);
+    });
+
     it('右键菜单提供置顶与置底', () => {
         const ctx = read('../src/contextmenu.ts');
         expect(ctx).toContain("label: '置顶', act: 'layer', arg: 'top'");

@@ -282,6 +282,11 @@ export async function drawExportElement(ctx: CanvasRenderingContext2D, el: Canva
     const ky = Math.tan(clamp(finite(el.skewY, 0), -85, 85) * Math.PI / 180);
     if (kx || ky) ctx.transform(1, ky, kx, 1, 0, 0);
     ctx.translate(-el.pivotX * el.w, -el.pivotY * h);
+    // 内容镜像：围绕元素框中心翻转后绘制
+    if (el.flipX || el.flipY) {
+        ctx.translate(el.flipX ? el.w : 0, el.flipY ? h : 0);
+        ctx.scale(el.flipX ? -1 : 1, el.flipY ? -1 : 1);
+    }
 
     if (el.maskAssetId && state.assets[el.maskAssetId]) {
         // 布尔结果：先绘内容到离屏画布，再以遮罩裁剪，避免污染主画布合成状态

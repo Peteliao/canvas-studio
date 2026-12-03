@@ -17,6 +17,7 @@ function rect(id: string, x: number, y: number, w = 100, h = 50): CanvasElement 
     return {
         id, type: 'rect', x, y, w, h,
         rotation: 0, skewX: 0, skewY: 0, pivotX: 0.5, pivotY: 0.5, zIndex: 1,
+        flipX: false, flipY: false,
         locked: false, exportVisible: true, opacity: 1, borderRadius: 0, shapeParams: {},
         fill: { enabled: true, mode: 'solid', color: '#112233', start: '#112233', end: '#112233', stops: [{ color: '#112233', pos: 0 }, { color: '#112233', pos: 100 }], angle: 90, posX: 50, posY: 50, alpha: 1 },
         text: null, line: null, curve: null, image: null, maskAssetId: null,

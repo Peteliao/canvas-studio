@@ -375,6 +375,11 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .canvas-element.has-text-stroke:not(.editing) .text-stroke-canvas { display: block; }
 .canvas-element.editing .text-stroke-canvas { display: none !important; }
 .canvas-element.editing .text-content { pointer-events: auto; }
+/* 内容镜像：只翻转内容层，选框 / 手柄 / 徽标保持原方向；编辑文本时暂时取消镜像便于输入 */
+.canvas-element.flip-x > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas) { transform: scaleX(-1); }
+.canvas-element.flip-y > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas) { transform: scaleY(-1); }
+.canvas-element.flip-x.flip-y > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas) { transform: scale(-1); }
+.canvas-element.editing > .text-content { transform: none; }
 .canvas-element.group-member:not(.active) { outline: 1px dashed var(--primary); outline-offset: 2px; }
 .canvas-element[data-locked="true"] { cursor: crosshair; }
 .canvas-element[data-locked="true"] .resizer,
@@ -583,6 +588,11 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .rotate-guide path { fill: none; stroke: var(--warn); stroke-width: 1.6; }
 .rotate-guide circle { fill: var(--bg-surface); stroke: var(--warn); stroke-width: 1.5; }
 .rotate-guide text { fill: var(--warn); font-size: 11px; font-weight: 700; font-family: inherit; }
+.mirror-guide { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.mirror-guide line { stroke: var(--primary); stroke-width: 1.4; stroke-dasharray: 7 5; filter: drop-shadow(0 0 1px var(--line-halo)); }
+.mirror-guide circle { fill: var(--bg-surface); stroke: var(--primary); stroke-width: 1.5; }
+.mirror-guide text { fill: var(--primary); font-size: 11px; font-weight: 700; font-family: inherit; }
+.viewport.mirror-pending, .viewport.mirror-pending #canvas, .viewport.mirror-pending .canvas-element { cursor: crosshair; }
 
 /* 线条样式分段选择器 */
 .line-style-seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 10px; }
