@@ -89,11 +89,12 @@ export function gradientDefMarkup(id: string, mode: FillMode, angle: number, pos
 export function strokeDefMarkup(id: string, g: StrokeGradient): string {
     return gradientDefMarkup(id, g.mode, g.angle, g.posX, g.posY, g.stops, 1);
 }
-/** 描边：常规形状用 SVG 轮廓叠加（支持虚线），boolean 用多重 drop-shadow 贴合遮罩；投影基于 alpha */
-export function shapeFilter(el: CanvasElement): string {
+/** 描边：常规形状用 SVG 轮廓叠加（支持虚线），boolean 用多重 drop-shadow 贴合遮罩；投影基于 alpha。
+ *  文本不使用描边扩散（描边走独立画布）；flipActive=false 表示内容层此刻未做镜像变换（如文本编辑中） */
+export function shapeFilter(el: CanvasElement, flipActive = true): string {
     const parts: string[] = [];
     const st = el.stroke;
-    if (st && st.width > 0 && !STROKE_SVG_TYPES.includes(el.type)) {
+    if (el.type !== 'text' && st && st.width > 0 && !STROKE_SVG_TYPES.includes(el.type)) {
         const w = Math.min(st.width, 12);
         const offsets: [number, number][] = [[w, 0], [-w, 0], [0, w], [0, -w]];
         if (w > 2) offsets.push([w * .7, w * .7], [-w * .7, w * .7], [w * .7, -w * .7], [-w * .7, -w * .7]);
@@ -103,8 +104,10 @@ export function shapeFilter(el: CanvasElement): string {
     }
     const sh = el.shadow;
     if (sh && sh.enabled) {
-        const ox = sh.type === 'glow' ? 0 : sh.x, oy = sh.type === 'glow' ? 0 : sh.y;
-        parts.push(`drop-shadow(${ox}px ${oy}px ${sh.blur}px ${hexToRgba(sh.color, sh.opacity)})`);
+        // 导出时阴影偏移不受变换矩阵影响；内容层翻转会连滤镜一起镜像，这里取反保持方向一致
+        const sx = flipActive && el.flipX ? -1 : 1, sy = flipActive && el.flipY ? -1 : 1;
+        const ox = (sh.type === 'glow' ? 0 : sh.x) * sx, oy = (sh.type === 'glow' ? 0 : sh.y) * sy;
+        parts.push(`drop-shadow(${round2(ox)}px ${round2(oy)}px ${sh.blur}px ${hexToRgba(sh.color, sh.opacity)})`);
     }
     return parts.join(' ');
 }

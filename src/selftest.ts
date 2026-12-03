@@ -353,6 +353,33 @@ export function runSelfTest(): void {
         });
         return '内容点反射 · 双重镜像复原';
     });
+    check('文本投影渲染', () => {
+        const el = buildElement('text', 40, 40);
+        el.shadow = makeShadow({ enabled: true, type: 'drop', color: '#000000', x: 10, y: 6, blur: 12, opacity: 0.6 });
+        state.model.elements.push(el);
+        try {
+            renderAll();
+            const d = document.querySelector<HTMLElement>(`.canvas-element[data-id="${el.id}"]`);
+            assert(!!d, '文本投影：节点未渲染');
+            const tc = d!.querySelector<HTMLElement>('.text-content');
+            // CSSOM 会把 drop-shadow 的颜色提到最前（drop-shadow(rgba(...) 10px 6px 12px)），只断言偏移与函数
+            assert(!!tc && tc.style.filter.includes('drop-shadow') && tc.style.filter.includes('10px 6px 12px'), '文本层缺少投影滤镜');
+            el.stroke = makeStroke({ width: 4, color: '#ff0000' });
+            syncElement(el.id);
+            const scv = d!.querySelector<HTMLCanvasElement>('.text-stroke-canvas');
+            assert(!!scv && scv.style.filter.includes('drop-shadow') && scv.style.filter.includes('10px 6px 12px'), '文本描边层缺少投影滤镜');
+            el.flipX = true;
+            syncElement(el.id);
+            assert(tc!.style.filter.includes('-10px 6px 12px'), '翻转后投影方向未保持与导出一致');
+            el.shadow = makeShadow({ enabled: false });
+            syncElement(el.id);
+            assert(!tc!.style.filter && !scv!.style.filter, '关闭投影后滤镜未清除');
+            return '文本层与描边层投影 · 翻转方向补偿 · 关闭清除';
+        } finally {
+            state.model.elements = state.model.elements.filter(e => e.id !== el.id);
+            renderAll();
+        }
+    });
     check('旋转控件与数值 / 工具条避让', () => {
         const layer = document.getElementById('rotateMarksLayer');
         assert(!!layer, '缺少四角旋转标识浮层');

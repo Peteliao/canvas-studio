@@ -342,9 +342,15 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         ss.background = 'transparent';
         ss.clipPath = 'none';
         ss.borderRadius = '0';
+        const editing = !!(state.isTextEditing && state.editingId === el.id);
         const tc = d.querySelector<HTMLElement>('.text-content');
-        if (tc && !(state.isTextEditing && state.editingId === el.id)) renderRuns(tc, el);
+        if (tc && !editing) renderRuns(tc, el);
         syncTextStrokeCanvas(el, d);
+        // 投影作用于可见文本层：无描边时是 .text-content，有描边时是整块描边画布（两者互斥显示）
+        const tf = shapeFilter(el, !editing);
+        if (tc) tc.style.filter = tf;
+        const scv = d.querySelector<HTMLCanvasElement>('.text-stroke-canvas');
+        if (scv) scv.style.filter = tf;
     } else {
         const imageURL = el.image
             ? (el.svgEditable ? svgAssetURL(el, state.assets[el.image.originalAssetId]) : state.assets[el.image.assetId]) || null
