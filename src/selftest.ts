@@ -29,6 +29,7 @@ import { previewMirrorSnap, startMirrorPending, beginMirrorAxis, updateMirrorAxi
 import { beginStrokeAlignPreview, endStrokeAlignPreview } from './railstroke';
 import { showAlignPreview, resetAlignHighlight } from './alignguide';
 import { togglePreview } from './tools';
+import { applySnapshot } from './history';
 
 export function runSelfTest(): void {
     const results: { name: string; ok: boolean; detail: string }[] = [];
@@ -680,6 +681,43 @@ export function runSelfTest(): void {
         } finally {
             state.model.elements = prevElements;
             state.selection = prevSelection;
+        }
+    });
+    check('居中文本自动紧贴不位移', () => {
+        const prevModel = state.model, prevSelection = state.selection.slice();
+        const el = buildElement('text', 0, 0);
+        el.text = makeText({ fontSize: 20, sizeMode: 'autoWH', align: 'center', runs: [{ text: '居中单行文本' }] });
+        const right = buildElement('text', 0, 0);
+        right.text = makeText({ fontSize: 20, sizeMode: 'autoWH', align: 'right', runs: [{ text: '右对齐单行文本' }] });
+        try {
+            state.model = { version: VERSION, name: 'chk', canvas: prevModel.canvas, elements: [el, right], guides: [] };
+            renderAll();
+            setSelection([el.id, right.id]);
+            [el, right].forEach(x => {
+                rememberTextAutoMode(x);
+                x.text!.sizeMode = 'fixed';
+                x.w = 400; x.h = 80;
+                syncElement(x.id);
+            });
+            const center0 = el.x + el.w / 2;
+            const rightEdge0 = right.x + right.w;
+            setSelection([]);
+            assert(el.text!.sizeMode === 'autoWH' && right.text!.sizeMode === 'autoWH', '未恢复自动紧贴模式');
+            assert(Math.abs(el.x + el.w / 2 - center0) < 0.6, '居中文本自动紧贴后中心漂移');
+            assert(Math.abs(right.x + right.w - rightEdge0) < 0.6, '右对齐文本自动紧贴后右缘漂移');
+            // 内部历史的撤销/重做快照恢复不应把显式固定文本框转成自动紧贴
+            const fixed = buildElement('text', 0, 0);
+            fixed.text = makeText({ fontSize: 20, sizeMode: 'fixed', align: 'center', runs: [{ text: '固定框' }] });
+            fixed.w = 500; fixed.h = 100;
+            const json = JSON.stringify({ version: VERSION, name: 'chk', canvas: prevModel.canvas, elements: [fixed], guides: [] });
+            assert(applySnapshot(json, false), '内部历史快照恢复失败');
+            const got = state.model.elements[0];
+            assert(!!got && got.text!.sizeMode === 'fixed' && Math.abs(got.w - 500) < 0.01, '历史恢复改动了固定文本框');
+            return '居中保中心 · 右对齐保右缘 · 历史恢复保留固定框';
+        } finally {
+            state.model = prevModel;
+            state.selection = prevSelection;
+            renderAll();
         }
     });
     check('多行段落 / 段落间距 / 首行缩进', () => {

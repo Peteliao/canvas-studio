@@ -190,7 +190,12 @@ export function applyAutoSize(el: CanvasElement): void {
     }, 0);
     const needH = round2(Math.max(lh, dom.h, canvasH));
     if (mode === 'autoWH') {
-        el.w = round2(Math.max(20, dom.w, canvasW) + 2);
+        const nw = round2(Math.max(20, dom.w, canvasW) + 2);
+        // 居中/右对齐时以对侧为锚补偿 x，自动紧贴不移动文字视觉位置
+        if (nw !== el.w && (t.align === 'center' || t.align === 'right')) {
+            el.x = round2(el.x + (t.align === 'center' ? (el.w - nw) / 2 : el.w - nw));
+        }
+        el.w = nw;
         el.h = needH;
         return;
     }

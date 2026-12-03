@@ -18,8 +18,8 @@ let commitTimer: number | undefined;
 let assetFlushWarningShown = false;
 
 /** 外部数据建模后立即修复欠高文本框，避免旧尺寸进入历史快照 */
-function repairLoadedTextFit(): void {
-    repairTextFit([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)], true);
+function repairLoadedTextFit(tighten = false): void {
+    repairTextFit([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)], tighten);
 }
 
 export function updateUndoRedoButtons(): void {
@@ -80,7 +80,8 @@ export async function flushAssets(): Promise<void> {
         toast('部分图片资源尚未保存，请保持页面打开并检查浏览器存储权限', 'error');
     }
 }
-export function applySnapshot(json: string): boolean {
+/** 载入快照；tightenText 仅用于外部 / 老数据，撤销重做等内部历史需保留显式固定文本框 */
+export function applySnapshot(json: string, tightenText = true): boolean {
     let parsed;
     try { parsed = validateProject(JSON.parse(json)); }
     catch (e) { toast('数据载入失败：' + (e as Error).message, 'error'); return false; }
@@ -88,7 +89,7 @@ export function applySnapshot(json: string): boolean {
     state.editingId = null;
     state.interaction = null;
     state.model = { version: VERSION, name: parsed.name || state.projectName, canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
-    repairLoadedTextFit();
+    repairLoadedTextFit(tightenText);
     state.guideSel = null;
     if (parsed.assets) Object.assign(state.assets, parsed.assets);
     state.selection = [];
@@ -104,7 +105,7 @@ export function undo(): void {
     if (historyIndex <= 0) return;
     isApplyingHistory = true;
     historyIndex--;
-    applySnapshot(undoStack[historyIndex]);
+    applySnapshot(undoStack[historyIndex], false);
     saveAuto(undoStack[historyIndex]);
     isApplyingHistory = false;
     updateUndoRedoButtons();
@@ -113,7 +114,7 @@ export function redo(): void {
     if (historyIndex >= undoStack.length - 1) return;
     isApplyingHistory = true;
     historyIndex++;
-    applySnapshot(undoStack[historyIndex]);
+    applySnapshot(undoStack[historyIndex], false);
     saveAuto(undoStack[historyIndex]);
     isApplyingHistory = false;
     updateUndoRedoButtons();
@@ -126,7 +127,7 @@ export async function loadAuto(): Promise<boolean> {
         const stored = await idbAll();
         state.assets = Object.assign({}, stored, parsed.assets || {});
         state.model = { version: VERSION, name: parsed.name || state.projectName || '未命名设计', canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
-        repairLoadedTextFit();
+        repairLoadedTextFit(true);
         undoStack = [snapshotJSON()];
         historyIndex = 0;
         resetLinkSnapshots();
