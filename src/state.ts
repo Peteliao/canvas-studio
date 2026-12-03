@@ -37,6 +37,7 @@ export const state: AppState = {
     preview: false,
     stylePickSource: null,
     mirrorPending: false,
+    mirrorCopy: false,
     snapLines: [],
     touchPoints: new Map(),
     pinch: null,

@@ -88,6 +88,7 @@ function menuItems(): MenuItem[] {
         { label: '左右翻转', act: 'flipHorizontal', icon: 'flip-h' },
         { label: '上下翻转', act: 'flipVertical', icon: 'flip-v' },
         { label: '沿轴镜像', act: 'mirrorAxis', icon: 'mirror-axis' },
+        { label: '镜像副本', act: 'mirrorAxisCopy', icon: 'mirror-copy' },
         { label: '', sep: true },
         { label: '创建副本', act: 'duplicateSelected', icon: 'copy' },
         { label: '置顶', act: 'layer', arg: 'top', icon: 'layer-top' },

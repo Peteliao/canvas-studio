@@ -187,7 +187,7 @@ export type Interaction =
     | { kind: 'guidemove'; id: string; start: Point; ox: number; oy: number; deleteHint: boolean }
     | { kind: 'bucketpaint'; painted: Set<string> }
     | { kind: 'pendrag'; i: number; sx: number; sy: number }
-    | { kind: 'mirroraxis'; start: Point; current: Point; active: boolean; items: MirrorItem[] }
+    | { kind: 'mirroraxis'; start: Point; current: Point; active: boolean; copy: boolean; snap: SnapPoint | null; items: MirrorItem[] }
     | { kind: 'cnode'; id: string; i: number; start: Point; ox: number; oy: number }
     | { kind: 'cctrl'; id: string; i: number; h: HandleSide }
     | { kind: 'crop'; mode: 'move' | 'resize'; dir: string | null; startX: number; startY: number; rect: CropRect };
@@ -250,6 +250,8 @@ export interface AppState {
     stylePickSource: string | null;
     /** 沿轴镜像待命：下一次在画布上拖拽用于画出镜像轴 */
     mirrorPending: boolean;
+    /** 镜像时保留原件：完成后生成镜像副本，不移动原物件 */
+    mirrorCopy: boolean;
     snapLines: SnapLine[];
     touchPoints: Map<number, Point>;
     pinch: PinchState | null;

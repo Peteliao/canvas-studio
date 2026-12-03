@@ -24,7 +24,8 @@ import { linkCompatibility, linkSelected, unlinkSelected, syncLinkedOnCommit, re
 import { dbAvailable } from './db';
 import { EFFECT_PRESETS } from './effects';
 import { applyStyleToElement, styleOptionEnabled, canConvertShape, convertElementShape, syncSelectionTools } from './selectiontools';
-import { showFitFloat, hideFitFloat } from './view';
+import { showFitFloat, hideFitFloat, viewportRect } from './view';
+import { startMirrorPending, beginMirrorAxis, updateMirrorAxis, finishMirrorAxis } from './mirror';
 import { beginStrokeAlignPreview, endStrokeAlignPreview } from './railstroke';
 import { showAlignPreview, resetAlignHighlight } from './alignguide';
 import { togglePreview } from './tools';
@@ -352,6 +353,83 @@ export function runSelfTest(): void {
             assert(Math.abs(p.x - before[i].x) < 0.05 && Math.abs(p.y - before[i].y) < 0.05, '双重镜像未恢复原状');
         });
         return '内容点反射 · 双重镜像复原';
+    });
+    check('镜像轴捕捉与镜像副本', () => {
+        const prevSel = state.selection.slice(), prevTool = state.tool, prevSnap = state.settings.snap;
+        const a = buildElement('rect', 200, 100);
+        const b = buildElement('rect', 500, 100);
+        const idsBefore = new Set(state.model.elements.map(e => e.id));
+        const baseCount = state.model.elements.length;
+        state.model.elements.push(a, b);
+        try {
+            renderAll();
+            state.tool = 'select';
+            state.settings.snap = true;
+            setSelection([a.id]);
+            const vr = viewportRect();
+            const client = (wx: number, wy: number): { clientX: number; clientY: number } =>
+                ({ clientX: vr.left + state.pan.x + wx * state.zoom, clientY: vr.top + state.pan.y + wy * state.zoom });
+            const pe = (type: string, wx: number, wy: number): PointerEvent =>
+                new PointerEvent(type, Object.assign({ bubbles: true, pointerId: 99, isPrimary: true }, client(wx, wy)));
+            const locals = [[0, 0], [a.w, 0], [a.w, a.h], [0, a.h]];
+            const worldOf = (el: CanvasElement): { x: number; y: number }[] => locals.map(([lx, ly]) => elementLocalToWorld(el, lx, ly));
+            const before = worldOf(a);
+
+            // 副本模式：起点 / 终点分别捕捉到另一个物件的角点
+            startMirrorPending(true);
+            assert(state.mirrorPending && state.mirrorCopy, '未进入镜像副本待命');
+            beginMirrorAxis(pe('pointerdown', 504, 96));
+            let it = state.interaction;
+            if (!it || it.kind !== 'mirroraxis') throw new Error('镜像轴交互未开始');
+            assert(Math.abs(it.start.x - 500) < 1e-6 && Math.abs(it.start.y - 100) < 1e-6, '轴向起点未捕捉到端点');
+            updateMirrorAxis(pe('pointermove', 495, 245));
+            it = state.interaction;
+            if (!it || it.kind !== 'mirroraxis') throw new Error('镜像轴交互中断');
+            assert(it.active, '镜像轴未生效');
+            assert(!!it.snap && it.snap.label === '端点', '轴向终点未捕捉到端点');
+            assert(Math.abs(it.current.x - 500) < 1e-6 && Math.abs(it.current.y - 250) < 1e-6, '轴向终点未落在捕捉点');
+            assert(!!document.querySelector('#guidesLayer .snap-point'), '捕捉点未显示提示');
+            finishMirrorAxis(pe('pointerup', 495, 245));
+            assert(a.x === 200 && a.y === 100 && a.flipY === false, '副本模式下原件未恢复原位');
+            assert(state.model.elements.length === baseCount + 3, '镜像副本未加入模型');
+            assert(state.selection.length === 1 && state.selection[0] !== a.id && state.selection[0] !== b.id, '完成后未选中镜像副本');
+            const clone = state.model.elements.find(e => e.id === state.selection[0]);
+            assert(!!clone, '镜像副本缺失');
+            // 轴线为竖直 x=500：副本内容点应是原件内容点的水平反射
+            const after = worldOf(clone!);
+            locals.forEach((_, i) => {
+                assert(Math.abs(after[i].x - (1000 - before[i].x)) < 0.05 && Math.abs(after[i].y - before[i].y) < 0.05, '副本几何不是原件沿轴的反射');
+            });
+
+            // 原位模式：不新增元素，原件本身完成镜像
+            a.x = 250; a.y = 100; a.rotation = 0; a.flipX = false; a.flipY = false;
+            syncElement(a.id);
+            setSelection([a.id]);
+            const beforeInPlace = worldOf(a);
+            startMirrorPending(false);
+            assert(state.mirrorPending && !state.mirrorCopy, '原位镜像待命状态异常');
+            beginMirrorAxis(pe('pointerdown', 300, 450));
+            updateMirrorAxis(pe('pointermove', 300, 150));
+            finishMirrorAxis(pe('pointerup', 300, 150));
+            assert(state.model.elements.length === baseCount + 3, '原位镜像不应新增元素');
+            const afterInPlace = worldOf(a);
+            locals.forEach((_, i) => {
+                assert(Math.abs(afterInPlace[i].x - (600 - beforeInPlace[i].x)) < 0.05 && Math.abs(afterInPlace[i].y - beforeInPlace[i].y) < 0.05, '原位镜像几何不正确');
+            });
+            return '端点捕捉 · 提示显示 · 原件保留副本 · 原位镜像';
+        } finally {
+            state.settings.snap = prevSnap;
+            state.tool = prevTool;
+            state.mirrorPending = false;
+            state.mirrorCopy = false;
+            if (state.interaction && state.interaction.kind === 'mirroraxis') state.interaction = null;
+            $('viewport').classList.remove('mirror-pending');
+            state.model.elements = state.model.elements.filter(e => idsBefore.has(e.id));
+            setSelection(prevSel);
+            renderAll();
+            const gl = document.getElementById('guidesLayer');
+            if (gl) gl.textContent = '';
+        }
     });
     check('文本投影渲染', () => {
         const el = buildElement('text', 40, 40);
