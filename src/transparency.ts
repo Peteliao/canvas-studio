@@ -113,7 +113,7 @@ export function applyDragToTransparency(t: TransparencyGradient, from: Point, to
     t.end = 100;
 }
 
-export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'end' | 'angle', world: Point): void {
+export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'end' | 'angle' | 'step', world: Point): void {
     const t = el.transparency;
     if (!t) return;
     if (handle === 'angle') {
@@ -123,7 +123,8 @@ export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'e
     }
     const pct = transparencyPercentAt(el, t, world);
     if (handle === 'start') t.start = clamp(pct, 0, Math.max(0, t.end - 1));
-    else t.end = clamp(pct, Math.min(100, t.start + 1), 100);
+    else if (handle === 'end') t.end = clamp(pct, Math.min(100, t.start + 1), 100);
+    else t.step = clamp(Math.round(pct - t.start), 1, 50);
 }
 
 /** 在视口层绘制透明导线：端点拖动位置、方形手柄旋转，刻度间隔由 step 决定 */
@@ -167,4 +168,20 @@ export function drawTransparencyGuides(): void {
         x: X(a.to.x) - 6, y: Y(a.to.y) - 6, width: 12, height: 12, rx: 2,
         class: 'transparency-handle angle', 'data-id': el.id, 'data-handle': 'angle'
     }));
+    const stepAt = transparencyPointAt(el, Math.min(t.end, t.start + t.step));
+    layer.appendChild(svg('rect', {
+        x: X(stepAt.x) - 4, y: Y(stepAt.y) - 4, width: 8, height: 8, rx: 1,
+        class: 'transparency-handle step', 'data-id': el.id, 'data-handle': 'step',
+        title: '拖动调整渐变步长'
+    }));
+    const clear = svg('g', {
+        class: 'transparency-handle transparency-clear', 'data-id': el.id, 'data-act': 'clearTransparency',
+        title: '清除透明渐变'
+    });
+    clear.appendChild(svg('circle', { cx: X(a.from.x), cy: Y(a.from.y) - 20, r: 9 }));
+    clear.appendChild(svg('path', {
+        d: `M${X(a.from.x) - 3.5} ${Y(a.from.y) - 23.5}l7 7M${X(a.from.x) + 3.5} ${Y(a.from.y) - 23.5}l-7 7`,
+        fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6
+    }));
+    layer.appendChild(clear);
 }

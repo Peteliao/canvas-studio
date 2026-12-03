@@ -7,7 +7,7 @@ import { state } from '../src/state';
 import { buildElement, makeFill, validateElement } from '../src/model';
 import { normalizeStops } from '../src/utils';
 import { fillToCSS, gradientDefMarkup } from '../src/style';
-import { angleForDrag, supportsTransparency, transparencyStops, visualFill } from '../src/transparency';
+import { angleForDrag, applyGuideToTransparency, supportsTransparency, transparencyPointAt, transparencyStops, visualFill } from '../src/transparency';
 import type { CanvasElement } from '../src/types';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -48,6 +48,21 @@ describe('透明渐变工具', () => {
         expect(stops.map(s => s.alpha)).toEqual([1, 0.75, 0.5, 0.25, 0]);
     });
 
+    it('拖动导线端点只改变自身，步长手柄只改变步长', () => {
+        const el = blackRect();
+        applyGuideToTransparency(el, 'start', transparencyPointAt(el, 25));
+        expect(el.transparency!.start).toBeCloseTo(25, 1);
+        expect(el.transparency!.end).toBe(100);
+        expect(el.transparency!.step).toBe(25);
+        applyGuideToTransparency(el, 'end', transparencyPointAt(el, 75));
+        expect(el.transparency!.start).toBeCloseTo(25, 1);
+        expect(el.transparency!.end).toBeCloseTo(75, 1);
+        applyGuideToTransparency(el, 'step', transparencyPointAt(el, 45));
+        expect(el.transparency!.step).toBe(20);
+        expect(el.transparency!.start).toBeCloseTo(25, 1);
+        expect(el.transparency!.end).toBeCloseTo(75, 1);
+    });
+
     it('黑色实心物件合成出 CSS / Canvas / SVG 可用的透明渐变', () => {
         const el = blackRect();
         const f = visualFill(el);
@@ -77,6 +92,7 @@ describe('透明渐变工具', () => {
         const types = read('../src/types.ts');
         const shortcuts = read('../src/shortcuts.ts');
         const actions = read('../src/actions.ts');
+        const transparency = read('../src/transparency.ts');
         expect(types).toContain("'transparency'");
         expect(html).toContain('id="railTransparency"');
         expect(html).toContain('data-act="setTool" data-arg="transparency"');
@@ -85,5 +101,7 @@ describe('透明渐变工具', () => {
         expect(html).toContain('id="transparencyStep"');
         expect(shortcuts).toContain("setTool('transparency')");
         expect(actions).toContain("clearTransparency:");
+        expect(transparency).toContain("'data-handle': 'step'");
+        expect(transparency).toContain("'data-act': 'clearTransparency'");
     });
 });

@@ -269,6 +269,23 @@ export function lineDashArray(ln: LineSpec): string {
     if (ln.style === 'dotted') return `0.1 ${ln.width * 1.8}`;
     return '';
 }
+/** 老版本文本升级：补齐 runs 与最新字段，但保留原始 x/y/w/h 与对齐方式 */
+function migrateLegacyText(raw: unknown, legacy: boolean): unknown {
+    if (!legacy || !raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+    const r = raw as Record<string, unknown>;
+    if (r.type !== 'text' || !r.text || typeof r.text !== 'object' || Array.isArray(r.text)) return raw;
+    const t = r.text as Record<string, unknown>;
+    const next: Record<string, unknown> = { ...t };
+    if (!Array.isArray(t.runs)) {
+        const content = typeof t.content === 'string' ? t.content
+            : typeof t.value === 'string' ? t.value
+            : typeof t.text === 'string' ? t.text : '';
+        if (content) next.runs = [{ text: content, bold: false, italic: false, underline: false, color: '' }];
+    }
+    if (next.sizeMode === undefined) next.sizeMode = 'fixed';
+    return { ...r, text: next, legacyTextLayoutPreserved: true };
+}
+
 export function validateElement(raw: unknown): CanvasElement {
     if (!raw || typeof raw !== 'object') throw new Error('元素数据不是对象');
     const r = raw as Record<string, unknown>;
@@ -319,6 +336,7 @@ export function validateElement(raw: unknown): CanvasElement {
         componentSourceId: typeof r.componentSourceId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(r.componentSourceId) ? r.componentSourceId : null
     };
     if (r.svgEditable === true) el.svgEditable = true;
+    if (r.legacyTextLayoutPreserved === true) el.legacyTextLayoutPreserved = true;
     const transparency = makeTransparency(r.transparency);
     if (transparency) el.transparency = transparency;
     else if (r.transparency === null) el.transparency = null;
@@ -347,14 +365,14 @@ export function validateAssets(raw: unknown): Record<string, string> {
     });
     return out;
 }
-export function validateComponent(raw: unknown): ComponentDefinition {
+export function validateComponent(raw: unknown, legacy = false): ComponentDefinition {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('组件数据格式不正确');
     const r = raw as Record<string, unknown>;
     if (typeof r.id !== 'string' || !/^[A-Za-z0-9_]{1,120}$/.test(r.id)) throw new Error('组件 id 不合法');
     if (!Array.isArray(r.elements) || !r.elements.length || r.elements.length > 200) throw new Error('组件元素数量无效');
     const ids = new Set<string>();
     const elements = r.elements.map(e => {
-        const el = validateElement(e);
+        const el = validateElement(migrateLegacyText(e, legacy));
         if (ids.has(el.id)) throw new Error('组件内存在重复的元素 id');
         ids.add(el.id);
         return { ...el, componentId: null, componentInstanceId: null, componentSourceId: null };
@@ -377,9 +395,14 @@ export function validateProject(raw: unknown): Model {
     const h = clamp(finite(c.h, 800), 1, MAX_CANVAS_SIDE);
     if (!Array.isArray(r.elements)) throw new Error('元素列表格式不正确');
     if (r.elements.length > 5000) throw new Error('元素数量超出上限');
+    const legacy = finite(r.version, VERSION) < VERSION;
     const ids = new Set<string>();
     const elements = (r.elements as unknown[]).map(e => {
-        const el = validateElement(e);
+        const rawEl = e && typeof e === 'object' && !Array.isArray(e) ? e as Record<string, unknown> : null;
+        const rawText = rawEl && rawEl.text && typeof rawEl.text === 'object' && !Array.isArray(rawEl.text)
+            ? rawEl.text as Record<string, unknown> : null;
+        const oldText = rawEl?.type === 'text' && !!rawText && rawText.sizeMode === undefined;
+        const el = validateElement(migrateLegacyText(e, legacy || oldText));
         if (ids.has(el.id)) throw new Error('存在重复的元素 id');
         ids.add(el.id);
         return el;
@@ -402,7 +425,7 @@ export function validateProject(raw: unknown): Model {
         if (r.components.length > 100) throw new Error('组件数量超出上限');
         const cids = new Set<string>();
         r.components.forEach(rawComponent => {
-            const component = validateComponent(rawComponent);
+            const component = validateComponent(rawComponent, legacy);
             if (cids.has(component.id)) throw new Error('存在重复的组件 id');
             cids.add(component.id);
             components.push(component);

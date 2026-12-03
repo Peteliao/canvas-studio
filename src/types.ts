@@ -131,6 +131,8 @@ export interface CanvasElement {
     componentId: string | null;
     componentInstanceId: string | null;
     componentSourceId: string | null;
+    /** 老版本文本已升级但保留原始版式，用户主动编辑前不再自动缩框 */
+    legacyTextLayoutPreserved?: boolean;
 }
 
 export interface ComponentDefinition {
@@ -203,7 +205,7 @@ export type Interaction =
     | { kind: 'cnode'; id: string; i: number; start: Point; ox: number; oy: number }
     | { kind: 'cctrl'; id: string; i: number; h: HandleSide }
     | { kind: 'transparencydrag'; id: string; start: Point; current: Point }
-    | { kind: 'transparencyguide'; id: string; handle: 'start' | 'end' | 'angle'; start: Point }
+    | { kind: 'transparencyguide'; id: string; handle: 'start' | 'end' | 'angle' | 'step'; start: Point }
     | { kind: 'crop'; mode: 'move' | 'resize'; dir: string | null; startX: number; startY: number; rect: CropRect };
 
 /** 钢笔草稿：节点为世界坐标 */

@@ -461,13 +461,13 @@ function startTransparencyDrag(e: PointerEvent, el: CanvasElement): void {
 }
 function startTransparencyGuideDrag(e: PointerEvent, handle: HTMLElement): void {
     const el = getEl(handle.dataset.id || '');
-    const kind = handle.dataset.handle as 'start' | 'end' | 'angle' | undefined;
+    const kind = handle.dataset.handle as 'start' | 'end' | 'angle' | 'step' | undefined;
     if (!el || !el.transparency || !kind || el.locked) return;
     state.interaction = {
         kind: 'transparencyguide', id: el.id, handle: kind,
         start: clientToWorld(e.clientX, e.clientY)
     };
-    setInteractionCursor(kind === 'angle' ? 'grab' : 'move');
+    setInteractionCursor(kind === 'angle' ? 'grab' : kind === 'step' ? 'ew-resize' : 'move');
     e.preventDefault();
     e.stopPropagation();
 }
@@ -530,6 +530,7 @@ function onPointerDown(e: PointerEvent): void {
     const bucketMeasure = state.tool === 'bucket' && target.closest && target.closest('.measure-tag');
     if (!bucketMeasure && isChromeUI(target)) return;   // 点击面板不退出编辑态
     if (state.tool === 'transparency') {
+        if (target.closest('.transparency-clear')) { e.preventDefault(); e.stopPropagation(); return; }
         const handle = target.closest<HTMLElement>('.transparency-handle');
         if (handle) { startTransparencyGuideDrag(e, handle); return; }
     }

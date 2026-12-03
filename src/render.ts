@@ -205,7 +205,7 @@ export function applyAutoSize(el: CanvasElement): void {
     }, 0);
     const needH = round2(Math.max(lh, dom.h, canvasH));
     if (mode === 'autoWH') {
-        const nw = round2(Math.max(20, dom.w, canvasW) + 2 + italicRightOverhang(t));
+        const nw = round2(Math.max(20, dom.w, canvasW) + italicRightOverhang(t));
         // 居中/右对齐时以对侧为锚补偿 x，自动紧贴不移动文字视觉位置
         if (nw !== el.w && (t.align === 'center' || t.align === 'right')) {
             el.x = round2(el.x + (t.align === 'center' ? (el.w - nw) / 2 : el.w - nw));
@@ -268,6 +268,7 @@ export function repairTextFit(els: readonly CanvasElement[], tightenFixed = fals
     let repaired = 0;
     els.forEach(el => {
         if (el.type !== 'text' || !el.text) return;
+        if (el.legacyTextLayoutPreserved) return;
         if (state.isTextEditing && state.editingId === el.id) return;
         if (tightenFixed && el.text.sizeMode === 'fixed' && !autoModeBeforeManual.has(el)) {
             el.text.sizeMode = 'autoWH';

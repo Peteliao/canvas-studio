@@ -92,6 +92,7 @@ export function finishTextEdit(): void {
                 return;
             }
             el.text!.runs = parseRuns(tc);
+            delete el.legacyTextLayoutPreserved;
             applyAutoSize(el);
             renderRuns(tc, el);
         }
@@ -110,6 +111,7 @@ export function onTextInput(): void {
     const tc = d.querySelector<HTMLElement>('.text-content');
     if (!tc) return;
     el.text!.runs = parseRuns(tc);
+    delete el.legacyTextLayoutPreserved;
     applyAutoSize(el);
     syncNode(el, d);
     syncGeoInputs(el);
@@ -163,6 +165,7 @@ export function updateTextStyle(prop: string, explicitValue?: string): void {
     const els = selectedEls().filter(e => !e.locked && e.type === 'text');
     if (!els.length) return;
     els.forEach(e => {
+        delete e.legacyTextLayoutPreserved;
         const t = e.text!;
         if (prop === 'font') {
             const raw = explicitValue !== undefined ? explicitValue : $<HTMLSelectElement>('fontFamilyInput').value;
@@ -189,7 +192,7 @@ export function updateTextStyle(prop: string, explicitValue?: string): void {
 
 export function updateTextAlign(align: TextAlign): void {
     const els = selectedEls().filter(e => !e.locked && e.type === 'text');
-    els.forEach(e => { e.text!.align = align; syncElement(e.id); });
+    els.forEach(e => { delete e.legacyTextLayoutPreserved; e.text!.align = align; syncElement(e.id); });
     if (els.length === 1) updatePropPanel(els[0]);
     scheduleCommit();
 }
@@ -198,6 +201,7 @@ export function updateTextSizeMode(): void {
     const mode = $<HTMLSelectElement>('textSizeMode').value as TextSizeMode;
     const els = selectedEls().filter(e => !e.locked && e.type === 'text');
     els.forEach(e => {
+        delete e.legacyTextLayoutPreserved;
         forgetTextAutoMode(e);
         e.text!.sizeMode = mode;
         applyAutoSize(e);
