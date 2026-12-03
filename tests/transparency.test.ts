@@ -7,7 +7,7 @@ import { state } from '../src/state';
 import { buildElement, makeFill, validateElement } from '../src/model';
 import { normalizeStops } from '../src/utils';
 import { fillToCSS, gradientDefMarkup } from '../src/style';
-import { angleForDrag, transparencyStops, visualFill } from '../src/transparency';
+import { angleForDrag, supportsTransparency, transparencyStops, visualFill } from '../src/transparency';
 import type { CanvasElement } from '../src/types';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -23,6 +23,14 @@ describe('透明渐变工具', () => {
     beforeEach(() => {
         state.model.elements = [];
         state.model.components = [];
+    });
+
+    it('仅对有可渐变填充的对象生效', () => {
+        expect(supportsTransparency(buildElement('rect', 0, 0))).toBe(true);
+        expect(supportsTransparency(buildElement('curve', 0, 0))).toBe(true);
+        expect(supportsTransparency(buildElement('text', 0, 0))).toBe(false);
+        expect(supportsTransparency(buildElement('line', 0, 0))).toBe(false);
+        expect(supportsTransparency(buildElement('image', 0, 0))).toBe(false);
     });
 
     it('色标校验与复制都会保留逐色标 alpha', () => {

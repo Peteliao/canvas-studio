@@ -7,9 +7,9 @@ import { clamp, finite, round2 } from './utils';
 import { fillStops, mixHex } from './style';
 import type { CanvasElement, Fill, GradientStop, Point, TransparencyGradient } from './types';
 
-/** 文字与线条没有可渐变填充区域，透明工具不接管 */
+/** 文字、线条与图片没有可渐变填充区域，透明工具不接管 */
 export function supportsTransparency(el: CanvasElement): boolean {
-    return el.type !== 'text' && el.type !== 'line';
+    return el.type !== 'text' && el.type !== 'line' && el.type !== 'image';
 }
 
 export function defaultTransparency(): TransparencyGradient {

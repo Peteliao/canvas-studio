@@ -448,7 +448,7 @@ function elementBelowAt(d: HTMLElement, clientX: number, clientY: number): HTMLE
     return null;
 }
 function startTransparencyDrag(e: PointerEvent, el: CanvasElement): void {
-    if (!supportsTransparency(el)) { toast('文字与线条没有可渐变填充区域', 'error'); return; }
+    if (!supportsTransparency(el)) { toast('文字、线条与图片暂不支持透明渐变', 'error'); return; }
     setSelection([el.id]);
     const world = clientToWorld(e.clientX, e.clientY);
     el.transparency = defaultTransparency();
