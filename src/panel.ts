@@ -62,13 +62,14 @@ export function syncTransparencyControls(el: CanvasElement): void {
     const t = el.transparency && supportsTransparency(el) ? el.transparency : null;
     $<HTMLSelectElement>('transparencyMode').value = t ? t.mode : '';
     $('transparencyControls').style.opacity = t ? '1' : '.55';
-    (['transparencyStart', 'transparencyEnd', 'transparencyStep', 'transparencyAngle', 'transparencyAngleNum'] as const)
+    (['transparencyStart', 'transparencyEnd', 'transparencyStep', 'transparencyStepRange', 'transparencyAngle', 'transparencyAngleNum'] as const)
         .forEach(id => { $<HTMLInputElement>(id).disabled = !t; });
     $('transparencyAngleRow').style.display = (t && t.mode !== 'radial') ? 'flex' : 'none';
     if (!t) return;
     $<HTMLInputElement>('transparencyStart').value = String(t.start);
     $<HTMLInputElement>('transparencyEnd').value = String(t.end);
     $<HTMLInputElement>('transparencyStep').value = String(t.step);
+    $<HTMLInputElement>('transparencyStepRange').value = String(t.step);
     $<HTMLInputElement>('transparencyAngle').value = String(t.angle);
     $<HTMLInputElement>('transparencyAngleNum').value = String(t.angle);
 }
@@ -83,8 +84,8 @@ export function updateTransparency(field: 'mode' | 'start' | 'end' | 'step' | 'a
     } else {
         if (!el.transparency) el.transparency = defaultTransparency();
         const t = el.transparency;
-        if (field === 'start') t.start = clamp(finite($<HTMLInputElement>('transparencyStart').value, 0), 0, Math.max(0, t.end - 1));
-        else if (field === 'end') t.end = clamp(finite($<HTMLInputElement>('transparencyEnd').value, 100), Math.min(100, t.start + 1), 100);
+        if (field === 'start') t.start = Math.min(clamp(finite($<HTMLInputElement>('transparencyStart').value, 0), -200, 300), t.end - 1);
+        else if (field === 'end') t.end = Math.max(clamp(finite($<HTMLInputElement>('transparencyEnd').value, 100), -200, 300), t.start + 1);
         else if (field === 'step') t.step = clamp(finite($<HTMLInputElement>('transparencyStep').value, 10), 1, 50);
         else t.angle = clamp(finite($<HTMLInputElement>('transparencyAngleNum').value, 0), 0, 360);
     }

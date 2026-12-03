@@ -4,35 +4,39 @@ import { state } from './state';
 import { getEl } from './model';
 import { getAABB } from './geometry';
 import { clamp, finite, round2 } from './utils';
-import { fillStops, mixHex } from './style';
+import { fillStops, fillToCSS, mixHex } from './style';
 import type { CanvasElement, Fill, GradientStop, Point, TransparencyGradient } from './types';
 
-/** 文字、线条与图片没有可渐变填充区域，透明工具不接管 */
+/** 线条与图片没有可渐变填充区域，透明工具不接管；文字通过遮罩支持 */
 export function supportsTransparency(el: CanvasElement): boolean {
-    return el.type !== 'text' && el.type !== 'line' && el.type !== 'image';
+    return el.type !== 'line' && el.type !== 'image';
 }
 
 export function defaultTransparency(): TransparencyGradient {
     return { mode: 'linear', start: 0, end: 100, step: 10, angle: 90, posX: 50, posY: 50 };
 }
 
-/** 按步长在起止导线间生成透明色标，alpha=1 为实色、alpha=0 为全透明 */
+/** 按步长在起止导线间生成分级透明色标，alpha=1 为实色、alpha=0 为全透明 */
 export function transparencyStops(t: TransparencyGradient): GradientStop[] {
-    let start = clamp(finite(t.start, 0), 0, 100);
-    let end = clamp(finite(t.end, 100), 0, 100);
+    let start = clamp(finite(t.start, 0), -200, 300);
+    let end = clamp(finite(t.end, 100), -200, 300);
     if (end - start < 1) {
-        if (end >= 100) start = 99;
+        if (end >= 300) start = end - 1;
         else end = start + 1;
     }
     const step = clamp(finite(t.step, 10), 1, 50);
-    const positions: number[] = [start];
-    for (let p = start + step; p < end - 0.001; p += step) positions.push(round2(p));
-    positions.push(end);
-    return positions.map(pos => ({
-        color: '#000000',
-        pos: round2(pos),
-        alpha: round2(clamp(1 - (pos - start) / (end - start), 0, 1))
-    }));
+    const span = end - start;
+    const bands = clamp(Math.ceil(span / step), 1, 200);
+    const band = span / bands;
+    const stops: GradientStop[] = [];
+    for (let i = 0; i < bands; i++) {
+        const alpha = round2(1 - i / bands);
+        const p0 = round2(start + i * band);
+        stops.push({ color: '#000000', pos: p0, alpha });
+        if (i < bands - 1) stops.push({ color: '#000000', pos: round2(start + (i + 1) * band - 0.001), alpha });
+    }
+    stops.push({ color: '#000000', pos: round2(end), alpha: 0 });
+    return stops;
 }
 
 function colorAt(stops: GradientStop[], pos: number): string {
@@ -46,6 +50,24 @@ function colorAt(stops: GradientStop[], pos: number): string {
         }
     }
     return stops[stops.length - 1].color;
+}
+
+/** 文字透明遮罩：用黑色 alpha 渐变只影响可见度，不改变文字颜色 */
+export function transparencyMaskCSS(el: CanvasElement): string {
+    const t = el.transparency;
+    if (!t) return '';
+    return fillToCSS({
+        ...el.fill,
+        enabled: true,
+        mode: t.mode,
+        angle: t.angle,
+        posX: t.posX,
+        posY: t.posY,
+        start: '#000000',
+        end: '#000000',
+        stops: transparencyStops(t).map(s => ({ ...s, color: '#000000' })),
+        alpha: 1
+    });
 }
 
 /** 把物件原始填充与透明渐变合成为可直接交给 CSS / Canvas / SVG 的填充 */
@@ -87,14 +109,14 @@ function axisOf(el: CanvasElement, t: TransparencyGradient): TransparencyAxis {
 export function transparencyPointAt(el: CanvasElement, percent: number): Point {
     const t = el.transparency || defaultTransparency();
     const a = axisOf(el, t);
-    const d = (clamp(percent, 0, 100) / 50 - 1) * a.len;
+    const d = (clamp(percent, -200, 300) / 50 - 1) * a.len;
     return { x: a.center.x + a.dir.x * d, y: a.center.y + a.dir.y * d };
 }
 
 export function transparencyPercentAt(el: CanvasElement, t: TransparencyGradient, p: Point): number {
     const a = axisOf(el, t);
     const d = (p.x - a.center.x) * a.dir.x + (p.y - a.center.y) * a.dir.y;
-    return clamp(round2((d / a.len + 1) * 50), 0, 100);
+    return round2((d / a.len + 1) * 50);
 }
 
 /** 拖拽方向 → CSS 渐变角度（0° 向上，90° 向右），Shift 时按 15° 吸附 */
@@ -112,9 +134,9 @@ export function applyDragToTransparency(el: CanvasElement, from: Point, to: Poin
     t.angle = angleForDrag(from, to, snap);
     const a = transparencyPercentAt(el, t, from);
     const b = transparencyPercentAt(el, t, to);
-    t.start = Math.min(a, b);
-    t.end = Math.max(a, b);
-    if (t.end - t.start < 1) t.end = Math.min(100, t.start + 1);
+    t.start = clamp(Math.min(a, b), -200, 300);
+    t.end = clamp(Math.max(a, b), -200, 300);
+    if (t.end - t.start < 1) t.end = Math.min(300, t.start + 1);
 }
 
 export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'end' | 'angle' | 'step', world: Point): void {
@@ -125,9 +147,9 @@ export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'e
         t.angle = angleForDrag(a.center, world);
         return;
     }
-    const pct = transparencyPercentAt(el, t, world);
-    if (handle === 'start') t.start = clamp(pct, 0, Math.max(0, t.end - 1));
-    else if (handle === 'end') t.end = clamp(pct, Math.min(100, t.start + 1), 100);
+    const pct = clamp(transparencyPercentAt(el, t, world), -200, 300);
+    if (handle === 'start') t.start = Math.min(pct, t.end - 1);
+    else if (handle === 'end') t.end = Math.max(pct, t.start + 1);
     else t.step = clamp(Math.round(pct - t.start), 1, 50);
 }
 
@@ -149,8 +171,10 @@ export function drawTransparencyGuides(): void {
         return n;
     };
 
+    const startPoint = transparencyPointAt(el, t.start);
+    const endPoint = transparencyPointAt(el, t.end);
     layer.appendChild(svg('line', {
-        x1: X(a.from.x), y1: Y(a.from.y), x2: X(a.to.x), y2: Y(a.to.y), class: 'transparency-axis'
+        x1: X(startPoint.x), y1: Y(startPoint.y), x2: X(endPoint.x), y2: Y(endPoint.y), class: 'transparency-axis'
     }));
     const nx = -a.dir.y, ny = a.dir.x;
     for (let p = t.start; p <= t.end + 0.001; p += t.step) {

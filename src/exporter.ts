@@ -11,7 +11,7 @@ import { buildPDF, buildSVG } from './vector-export';
 import { batchExport, updateExportSummary } from './actions';
 import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds } from './export-bounds';
 import { svgAssetURL } from './svg-edit';
-import { visualFill } from './transparency';
+import { transparencyStops, visualFill } from './transparency';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill, TextLine, TextRun, TextStyle } from './types';
 export interface ExportOpts {
@@ -80,6 +80,13 @@ export function layoutText(el: CanvasElement, maxW: number, measure: (run: TextR
 
 type TextPaintMode = 'fill' | 'stroke' | 'mask';
 
+function textPaintStyle(ctx: CanvasRenderingContext2D, el: CanvasElement, color: string): string | CanvasGradient {
+    const t = el.transparency;
+    if (!t) return color;
+    const stops = transparencyStops(t).map(s => ({ ...s, color }));
+    return canvasGradient(ctx, t.mode, t.angle, t.posX, t.posY, stops, 1, el.w, el.h) || color;
+}
+
 function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill', maxW = el.w): void {
     const t = el.text!;
     const lh = t.fontSize * t.lineHeight;
@@ -104,7 +111,7 @@ function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: Te
             const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || t.fontSize * 0.85;
             const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || t.fontSize * 0.15;
             const baseline = y + textLineBaseline(t.fontSize, t.lineHeight, ascent, descent);
-            if (mode === 'fill') ctx.fillStyle = r.color || (el.fill.enabled ? el.fill.color : 'rgba(0,0,0,0)');
+            if (mode === 'fill') ctx.fillStyle = textPaintStyle(ctx, el, r.color || (el.fill.enabled ? el.fill.color : 'rgba(0,0,0,0)'));
             else if (mode === 'mask') ctx.fillStyle = '#000';
             // 逐字符绘制以支持字间距
             let cx = x;

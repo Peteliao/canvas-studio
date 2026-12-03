@@ -8,7 +8,7 @@ import { layoutText } from './exporter';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill } from './types';
 import { svgAssetURL } from './svg-edit';
-import { visualFill } from './transparency';
+import { transparencyStops, visualFill } from './transparency';
 
 function xmlEscape(s: string): string {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -138,6 +138,13 @@ export function buildSVG(opts: SVGExportOpts): string {
                 } else {
                     inner = `${head}${fill} stroke="${strokeRef}" stroke-width="${sw}" stroke-linejoin="round">${buildSpans(false)}</text>`;
                 }
+            }
+            if (el.transparency) {
+                const t = el.transparency;
+                const stops = transparencyStops(t).map(s => ({ ...s, color: '#ffffff' }));
+                defs.push(gradientDefMarkup(`tmg${i}`, t.mode, t.angle, t.posX, t.posY, stops, 1));
+                defs.push(`<mask id="txtm${i}" maskUnits="userSpaceOnUse" x="0" y="0" width="${el.w}" height="${el.h}" style="mask-type:alpha"><rect x="0" y="0" width="${el.w}" height="${el.h}" fill="url(#tmg${i})"/></mask>`);
+                inner = `<g mask="url(#txtm${i})">${inner}</g>`;
             }
         } else if (el.type === 'line') {
             const ln = el.line!, y = h / 2;

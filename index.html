@@ -629,14 +629,15 @@
                 <div id="transparencyControls">
                   <div class="control-row">
                     <span class="control-label">导线</span>
-                    <span class="unit">起</span><input type="number" id="transparencyStart" min="0" max="100" class="num-mini" aria-label="透明导线起点位置">
+                    <span class="unit">起</span><input type="number" id="transparencyStart" min="-200" max="300" class="num-mini" aria-label="透明导线起点位置">
                     <span class="unit">%</span>
-                    <span class="unit">终</span><input type="number" id="transparencyEnd" min="0" max="100" class="num-mini" aria-label="透明导线终点位置">
+                    <span class="unit">终</span><input type="number" id="transparencyEnd" min="-200" max="300" class="num-mini" aria-label="透明导线终点位置">
                     <span class="unit">%</span>
                   </div>
                   <div class="control-row">
                     <span class="control-label">步长</span>
-                    <input type="number" id="transparencyStep" min="1" max="50" class="num-mini" aria-label="透明导线步长">
+                    <input type="range" id="transparencyStepRange" min="1" max="50" aria-label="透明渐变步长滑块">
+                    <input type="number" id="transparencyStep" min="1" max="50" class="num-mini" aria-label="透明渐变步长">
                     <span class="unit">%</span>
                   </div>
                   <div class="control-row" id="transparencyAngleRow">

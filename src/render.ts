@@ -15,7 +15,7 @@ import { shapeClipPath } from './shapes';
 import { scheduleAlignHighlight } from './alignguide';
 import { refreshRotateMarks } from './rotatemarks';
 import { svgAssetURL } from './svg-edit';
-import { drawTransparencyGuides, visualFill } from './transparency';
+import { drawTransparencyGuides, transparencyMaskCSS, visualFill } from './transparency';
 
 export function buildNode(el: CanvasElement): HTMLDivElement {
     const d = document.createElement('div');
@@ -372,6 +372,16 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         if (tc) tc.style.filter = tf;
         const scv = d.querySelector<HTMLCanvasElement>('.text-stroke-canvas');
         if (scv) scv.style.filter = tf;
+        const mask = transparencyMaskCSS(el);
+        [tc, scv].forEach(node => {
+            if (!node) return;
+            node.style.maskImage = mask;
+            node.style.webkitMaskImage = mask;
+            node.style.maskSize = mask ? '100% 100%' : '';
+            node.style.webkitMaskSize = mask ? '100% 100%' : '';
+            node.style.maskRepeat = mask ? 'no-repeat' : '';
+            node.style.webkitMaskRepeat = mask ? 'no-repeat' : '';
+        });
     } else {
         const imageURL = el.image
             ? (el.svgEditable ? svgAssetURL(el, state.assets[el.image.originalAssetId]) : state.assets[el.image.assetId]) || null

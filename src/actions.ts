@@ -263,6 +263,10 @@ export function bindDelegates(): void {
         transparencyStart: () => updateTransparency('start'),
         transparencyEnd: () => updateTransparency('end'),
         transparencyStep: () => updateTransparency('step'),
+        transparencyStepRange: () => {
+            $<HTMLInputElement>('transparencyStep').value = $<HTMLInputElement>('transparencyStepRange').value;
+            updateTransparency('step');
+        },
         transparencyAngle: () => {
             $<HTMLInputElement>('transparencyAngleNum').value = $<HTMLInputElement>('transparencyAngle').value;
             updateTransparency('angle');

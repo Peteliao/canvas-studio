@@ -43,6 +43,32 @@ export function fillStops(f: Fill): GradientStop[] {
 function cssStopList(stops: GradientStop[], alpha: number): string {
     return stops.map(s => `${hexToRgba(s.color, clamp(alpha * finite(s.alpha, 1), 0, 1))} ${round2(s.pos)}%`).join(', ');
 }
+/** 在 0–100% 范围采样渐变，用于 Canvas/SVG 无法直接接收范围外色标时 */
+export function clampGradientStops(stops: GradientStop[], lo = 0, hi = 100): GradientStop[] {
+    const sorted = stops.slice().sort((a, b) => a.pos - b.pos);
+    const sample = (pos: number): GradientStop => {
+        if (!sorted.length) return { color: '#000000', pos, alpha: 1 };
+        if (pos <= sorted[0].pos) return { ...sorted[0], pos };
+        for (let i = 1; i < sorted.length; i++) {
+            const a = sorted[i - 1], b = sorted[i];
+            if (pos <= b.pos) {
+                const span = b.pos - a.pos;
+                const t = span <= 0 ? 1 : (pos - a.pos) / span;
+                return {
+                    color: mixHex(a.color, b.color, t),
+                    pos,
+                    alpha: finite(a.alpha, 1) + (finite(b.alpha, 1) - finite(a.alpha, 1)) * t
+                };
+            }
+        }
+        return { ...sorted[sorted.length - 1], pos };
+    };
+    const out: GradientStop[] = [sample(lo)];
+    sorted.forEach(s => { if (s.pos > lo + 0.001 && s.pos < hi - 0.001) out.push({ ...s }); });
+    out.push(sample(hi));
+    return out.filter((s, i) => i === 0 || Math.abs(s.pos - out[i - 1].pos) > 0.001
+        || s.color !== out[i - 1].color || finite(s.alpha, 1) !== finite(out[i - 1].alpha, 1));
+}
 export function fillToCSS(f: Fill): string {
     if (!f.enabled) return 'transparent';
     const a = clamp(finite(f.alpha, 1), 0, 1);
@@ -56,7 +82,7 @@ export function canvasGradient(ctx: CanvasRenderingContext2D, mode: FillMode, an
     stops: GradientStop[], alpha: number, w: number, h: number): CanvasGradient | null {
     const a = clamp(finite(alpha, 1), 0, 1);
     const add = (g: CanvasGradient): CanvasGradient => {
-        stops.forEach(s => g.addColorStop(clamp(s.pos, 0, 100) / 100, hexToRgba(s.color, clamp(a * finite(s.alpha, 1), 0, 1))));
+        clampGradientStops(stops).forEach(s => g.addColorStop(clamp(s.pos, 0, 100) / 100, hexToRgba(s.color, clamp(a * finite(s.alpha, 1), 0, 1))));
         return g;
     };
     if (mode === 'linear') {
@@ -78,7 +104,7 @@ export function canvasGradient(ctx: CanvasRenderingContext2D, mode: FillMode, an
 /** SVG <defs> 渐变（圆锥渐变以对角线性渐变近似，与现有导出策略一致） */
 export function gradientDefMarkup(id: string, mode: FillMode, angle: number, posX: number, posY: number,
     stops: GradientStop[], alpha = 1): string {
-    const list = stops.map(s => {
+    const list = clampGradientStops(stops).map(s => {
         const sa = clamp(alpha * finite(s.alpha, 1), 0, 1);
         return `<stop offset="${round2(clamp(s.pos, 0, 100))}%" stop-color="${s.color}"${sa < 1 ? ` stop-opacity="${round2(sa)}"` : ''}/>`;
     }).join('');

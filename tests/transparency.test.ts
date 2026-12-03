@@ -28,7 +28,7 @@ describe('透明渐变工具', () => {
     it('仅对有可渐变填充的对象生效', () => {
         expect(supportsTransparency(buildElement('rect', 0, 0))).toBe(true);
         expect(supportsTransparency(buildElement('curve', 0, 0))).toBe(true);
-        expect(supportsTransparency(buildElement('text', 0, 0))).toBe(false);
+        expect(supportsTransparency(buildElement('text', 0, 0))).toBe(true);
         expect(supportsTransparency(buildElement('line', 0, 0))).toBe(false);
         expect(supportsTransparency(buildElement('image', 0, 0))).toBe(false);
     });
@@ -42,10 +42,10 @@ describe('透明渐变工具', () => {
         expect(JSON.parse(JSON.stringify(stops))[1].alpha).toBe(0.25);
     });
 
-    it('按导线步长生成从实到透的色标', () => {
+    it('按导线步长生成可见的分级透明色标', () => {
         const stops = transparencyStops({ mode: 'linear', start: 0, end: 100, step: 25, angle: 90, posX: 50, posY: 50 });
-        expect(stops.map(s => s.pos)).toEqual([0, 25, 50, 75, 100]);
-        expect(stops.map(s => s.alpha)).toEqual([1, 0.75, 0.5, 0.25, 0]);
+        expect(stops.map(s => s.pos)).toEqual([0, 25, 25, 50, 50, 75, 75, 100]);
+        expect(stops.map(s => s.alpha)).toEqual([1, 1, 0.75, 0.75, 0.5, 0.5, 0.25, 0]);
     });
 
     it('拖拽从按下点开始实色、在释放点结束透明', () => {
@@ -69,6 +69,26 @@ describe('透明渐变工具', () => {
         expect(el.transparency!.angle).toBe(270);
     });
 
+    it('端点可以移动到物件范围之外', () => {
+        const el = blackRect();
+        applyGuideToTransparency(el, 'start', transparencyPointAt(el, -40));
+        applyGuideToTransparency(el, 'end', transparencyPointAt(el, 140));
+        expect(el.transparency!.start).toBeLessThan(0);
+        expect(el.transparency!.end).toBeGreaterThan(100);
+        expect(fillToCSS(visualFill(el))).toContain('-40%');
+    });
+
+    it('文字通过遮罩支持透明渐变', () => {
+        const transparency = read('../src/transparency.ts');
+        const render = read('../src/render.ts');
+        const exporter = read('../src/exporter.ts');
+        const vector = read('../src/vector-export.ts');
+        expect(transparency).toContain('export function transparencyMaskCSS');
+        expect(render).toContain('transparencyMaskCSS(el)');
+        expect(exporter).toContain('textPaintStyle(');
+        expect(vector).toContain('mask-type:alpha');
+    });
+
     it('拖动导线端点只改变自身，步长手柄只改变步长', () => {
         const el = blackRect();
         applyGuideToTransparency(el, 'start', transparencyPointAt(el, 25));
@@ -88,7 +108,9 @@ describe('透明渐变工具', () => {
         const el = blackRect();
         const f = visualFill(el);
         expect(f.mode).toBe('linear');
-        expect(f.stops.map(s => s.color)).toEqual(['#000000', '#000000', '#000000', '#000000', '#000000']);
+        expect(f.stops.every(s => s.color === '#000000')).toBe(true);
+        expect(f.stops[0].alpha).toBe(1);
+        expect(f.stops[f.stops.length - 1].alpha).toBe(0);
         expect(fillToCSS(f)).toContain('rgba(0, 0, 0, 0)');
         expect(gradientDefMarkup('tg', f.mode, f.angle, f.posX, f.posY, f.stops))
             .toContain('stop-opacity="0"');
@@ -120,6 +142,8 @@ describe('透明渐变工具', () => {
         expect(html).toContain('id="transparencyLayer"');
         expect(html).toContain('id="transparencyStart"');
         expect(html).toContain('id="transparencyStep"');
+        expect(html).toContain('id="transparencyStepRange"');
+        expect(html).toContain('id="transparencyStart" min="-200" max="300"');
         expect(shortcuts).toContain("setTool('transparency')");
         expect(actions).toContain("clearTransparency:");
         expect(transparency).toContain("'data-handle': 'step'");
