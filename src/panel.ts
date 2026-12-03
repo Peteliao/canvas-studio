@@ -2,7 +2,7 @@
 import type { CanvasElement, Fill, FillMode, GradientStop } from './types';
 import { state } from './state';
 import { $, clamp, cloneStops, finite, setIcon } from './utils';
-import { getEl, selectedEls, makeFill, makeStroke } from './model';
+import { getEl, selectedEls, makeFill, makeStroke, makeTransparency } from './model';
 import { fillStops, lineHeightFor } from './style';
 import { setCurveGradientStops, setFillGradientStops, getCurveGradientStops, setCurveStrokeGradientStops, getCurveStrokeGradientStops } from './gradeditor';
 import { syncElement, updateTextStats } from './render';
@@ -14,6 +14,7 @@ import { syncPaintStrokeWidth } from './railstroke';
 import { syncShapeParamPanel } from './shapepanel';
 import { syncLinkTools } from './linked';
 import { renderComponentLibrary } from './components';
+import { defaultTransparency, drawTransparencyGuides, supportsTransparency } from './transparency';
 
 export function showOnly(mode: FillMode): void {
     $('bgSolidControls').style.display = mode === 'solid' ? 'flex' : 'none';
@@ -55,6 +56,52 @@ export function syncElBackgroundControls(f: Fill): void {
     $('elBgGradientControls').style.display = f.mode === 'solid' ? 'none' : 'block';
     $('elAngleRow').style.display = f.mode === 'radial' ? 'none' : 'flex';
     $('elPosRow').style.display = (f.mode === 'radial' || f.mode === 'conic') ? 'flex' : 'none';
+}
+
+export function syncTransparencyControls(el: CanvasElement): void {
+    const t = el.transparency && supportsTransparency(el) ? el.transparency : null;
+    $<HTMLSelectElement>('transparencyMode').value = t ? t.mode : '';
+    $('transparencyControls').style.opacity = t ? '1' : '.55';
+    (['transparencyStart', 'transparencyEnd', 'transparencyStep', 'transparencyAngle', 'transparencyAngleNum'] as const)
+        .forEach(id => { $<HTMLInputElement>(id).disabled = !t; });
+    $('transparencyAngleRow').style.display = (t && t.mode !== 'radial') ? 'flex' : 'none';
+    if (!t) return;
+    $<HTMLInputElement>('transparencyStart').value = String(t.start);
+    $<HTMLInputElement>('transparencyEnd').value = String(t.end);
+    $<HTMLInputElement>('transparencyStep').value = String(t.step);
+    $<HTMLInputElement>('transparencyAngle').value = String(t.angle);
+    $<HTMLInputElement>('transparencyAngleNum').value = String(t.angle);
+}
+
+export function updateTransparency(field: 'mode' | 'start' | 'end' | 'step' | 'angle'): void {
+    const el = selectedEls()[0];
+    if (!el || !supportsTransparency(el)) return;
+    if (field === 'mode') {
+        const mode = $<HTMLSelectElement>('transparencyMode').value;
+        if (!mode) el.transparency = null;
+        else el.transparency = makeTransparency({ ...(el.transparency || defaultTransparency()), mode });
+    } else {
+        if (!el.transparency) el.transparency = defaultTransparency();
+        const t = el.transparency;
+        if (field === 'start') t.start = clamp(finite($<HTMLInputElement>('transparencyStart').value, 0), 0, Math.max(0, t.end - 1));
+        else if (field === 'end') t.end = clamp(finite($<HTMLInputElement>('transparencyEnd').value, 100), Math.min(100, t.start + 1), 100);
+        else if (field === 'step') t.step = clamp(finite($<HTMLInputElement>('transparencyStep').value, 10), 1, 50);
+        else t.angle = clamp(finite($<HTMLInputElement>('transparencyAngleNum').value, 0), 0, 360);
+    }
+    syncElement(el.id);
+    syncTransparencyControls(el);
+    drawTransparencyGuides();
+    scheduleCommit(120);
+}
+
+export function clearSelectedTransparency(): void {
+    const el = selectedEls()[0];
+    if (!el) return;
+    el.transparency = null;
+    syncElement(el.id);
+    syncTransparencyControls(el);
+    drawTransparencyGuides();
+    scheduleCommit(120);
 }
 /* -------------------- 曲线填充 / 描边面板（仅曲线） -------------------- */
 export function syncCurveFillControls(el: CanvasElement | null): void {
@@ -164,6 +211,7 @@ export function updatePropPanel(el: CanvasElement | null): void {
     $<HTMLInputElement>('chkExportVisible').checked = el.exportVisible;
     $<HTMLInputElement>('opacityInput').value = String(Math.round(el.opacity * 100));
     $('opacityVal').textContent = String(Math.round(el.opacity * 100));
+    syncTransparencyControls(el);
     $<HTMLInputElement>('borderRadiusInput').value = String(Math.round(el.borderRadius));
     $('radiusVal').textContent = String(Math.round(el.borderRadius));
     syncElBackgroundControls(el.fill);

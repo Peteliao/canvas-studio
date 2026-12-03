@@ -30,6 +30,7 @@ import { drawMeasure } from './measure';
 import { applyDragSnap, drawSnapGuides, clearSnapGuides, drawAnchorCandidates, clearAnchorCandidates } from './snap';
 import { nearestSnapPoint, elementSnapPoints, curveNodeSnapPoint, SNAP_POINT_PX } from './snappoints';
 import { updateLineStyle } from './styles';
+import { applyDragToTransparency, applyGuideToTransparency, defaultTransparency, drawTransparencyGuides, supportsTransparency } from './transparency';
 
 type RotateInteraction = Extract<Interaction, { kind: 'rotate' }>;
 
@@ -446,6 +447,30 @@ function elementBelowAt(d: HTMLElement, clientX: number, clientY: number): HTMLE
     }
     return null;
 }
+function startTransparencyDrag(e: PointerEvent, el: CanvasElement): void {
+    if (!supportsTransparency(el)) { toast('文字与线条没有可渐变填充区域', 'error'); return; }
+    setSelection([el.id]);
+    const world = clientToWorld(e.clientX, e.clientY);
+    el.transparency = defaultTransparency();
+    state.interaction = { kind: 'transparencydrag', id: el.id, start: world, current: world };
+    syncElement(el.id);
+    updatePropPanel(el);
+    drawTransparencyGuides();
+    setInteractionCursor('crosshair');
+    e.preventDefault();
+}
+function startTransparencyGuideDrag(e: PointerEvent, handle: HTMLElement): void {
+    const el = getEl(handle.dataset.id || '');
+    const kind = handle.dataset.handle as 'start' | 'end' | 'angle' | undefined;
+    if (!el || !el.transparency || !kind || el.locked) return;
+    state.interaction = {
+        kind: 'transparencyguide', id: el.id, handle: kind,
+        start: clientToWorld(e.clientX, e.clientY)
+    };
+    setInteractionCursor(kind === 'angle' ? 'grab' : 'move');
+    e.preventDefault();
+    e.stopPropagation();
+}
 function startBoxSelection(e: PointerEvent): void {
     if (state.isTextEditing) finishTextEdit();
     const world = clientToWorld(e.clientX, e.clientY);
@@ -503,6 +528,10 @@ function onPointerDown(e: PointerEvent): void {
     // 颜料桶下尺寸标注浮层不拦截点击，交由 bucketHitElement 穿透到下方元素
     const bucketMeasure = state.tool === 'bucket' && target.closest && target.closest('.measure-tag');
     if (!bucketMeasure && isChromeUI(target)) return;   // 点击面板不退出编辑态
+    if (state.tool === 'transparency') {
+        const handle = target.closest<HTMLElement>('.transparency-handle');
+        if (handle) { startTransparencyGuideDrag(e, handle); return; }
+    }
     // 沿轴镜像待命：画布上的下一次按下拖拽用于画出镜像轴
     if (state.mirrorPending) {
         if (state.tool !== 'select') cancelMirror();
@@ -533,6 +562,12 @@ function onPointerDown(e: PointerEvent): void {
     }
     if (state.stylePickSource && state.tool === 'select') {
         if (handleStylePickPointerDown(e)) return;
+    }
+    if (state.tool === 'transparency') {
+        const node = target.closest<HTMLElement>('.canvas-element');
+        const el = node ? getEl(node.getAttribute('data-id') || '') : null;
+        if (el && !el.locked) startTransparencyDrag(e, el);
+        return;
     }
     if (state.tool === 'bucket') {
         if (state.isTextEditing) finishTextEdit();
@@ -779,6 +814,25 @@ function onPointerMove(e: PointerEvent | null): void {
         box.style.top = Math.min(it.start.y, cur.y) + 'px';
         box.style.width = Math.abs(cur.x - it.start.x) + 'px';
         box.style.height = Math.abs(cur.y - it.start.y) + 'px';
+        return;
+    }
+    if (it.kind === 'transparencydrag') {
+        const el = getEl(it.id);
+        if (!el || !el.transparency) return;
+        it.current = clientToWorld(e.clientX, e.clientY);
+        applyDragToTransparency(el.transparency, it.start, it.current, e.shiftKey);
+        syncElement(it.id);
+        updatePropPanel(el);
+        drawTransparencyGuides();
+        return;
+    }
+    if (it.kind === 'transparencyguide') {
+        const el = getEl(it.id);
+        if (!el || !el.transparency) return;
+        applyGuideToTransparency(el, it.handle, clientToWorld(e.clientX, e.clientY));
+        syncElement(it.id);
+        updatePropPanel(el);
+        drawTransparencyGuides();
         return;
     }
     if (it.kind === 'box') {
@@ -1089,6 +1143,11 @@ export function endInteraction(e?: PointerEvent): void {
     } else if (it.kind === 'mirroraxis') {
         // 镜像轴交互自行恢复 / 提交并写入历史
         finishMirrorAxis(e);
+    } else if (it.kind === 'transparencydrag' || it.kind === 'transparencyguide') {
+        const el = getEl(it.id);
+        if (el) updatePropPanel(el);
+        drawTransparencyGuides();
+        commit();
     } else if (it.kind !== 'pan') {
         // 手动缩放后文本退出自动尺寸，避免下一帧又被内容撑回去
         if (it.kind === 'resize') {

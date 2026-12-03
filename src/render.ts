@@ -15,6 +15,7 @@ import { shapeClipPath } from './shapes';
 import { scheduleAlignHighlight } from './alignguide';
 import { refreshRotateMarks } from './rotatemarks';
 import { svgAssetURL } from './svg-edit';
+import { drawTransparencyGuides, visualFill } from './transparency';
 
 export function buildNode(el: CanvasElement): HTMLDivElement {
     const d = document.createElement('div');
@@ -360,7 +361,7 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         const imageURL = el.image
             ? (el.svgEditable ? svgAssetURL(el, state.assets[el.image.originalAssetId]) : state.assets[el.image.assetId]) || null
             : null;
-        ss.background = imageURL ? 'transparent' : fillToCSS(el.fill);
+        ss.background = imageURL ? 'transparent' : fillToCSS(visualFill(el));
         if (imageURL) {
             ss.backgroundImage = `url("${imageURL}")`;
             ss.backgroundSize = '100% 100%';
@@ -430,7 +431,7 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
     if (cv) {
         cv.setAttribute('viewBox', `0 0 ${w} ${h}`);
         cv.setAttribute('preserveAspectRatio', 'none');
-        const fd = curveFillOn(el) ? fillDefs('cf_' + el.id, el.fill) : null;
+        const fd = curveFillOn(el) ? fillDefs('cf_' + el.id, visualFill(el)) : null;
         const sg = curveStrokeOn(el) ? el.stroke?.gradient : null;
         const defs = cv.querySelector('defs');
         if (defs) defs.innerHTML = (fd ? fd.def : '') + (sg ? strokeDefMarkup('csg_' + el.id, sg) : '');
@@ -518,6 +519,7 @@ export function syncElement(id: string): void {
     else renderAll();
     scheduleAlignHighlight();
     refreshRotateMarks();
+    drawTransparencyGuides();
 }
 export function syncElementTransform(id: string): void {
     syncElementsTransform([id]);
@@ -567,6 +569,7 @@ export function applySelectionClasses(): void {
         d.classList.toggle('transform-mode', state.transformMode && set.has(id));
     });
     refreshRotateMarks();
+    drawTransparencyGuides();
     syncNodeSel();
     // 选中状态变化后刷新曲线节点/控制柄的显示
     if (solo && nodeMap.has(solo)) {

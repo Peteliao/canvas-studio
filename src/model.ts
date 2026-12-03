@@ -7,7 +7,7 @@ import {
 import type {
     Fill, Stroke, StrokeGradient, Shadow, TextStyle, TextRun, LineSpec, Curve, CurveNode,
     CanvasElement, ComponentDefinition, Guide, Model, ElementType, StrokeStyle, StrokeAlign,
-    TextSizeMode, CurveNodeType, FontWeight, Point, Box
+    TextSizeMode, CurveNodeType, FontWeight, Point, Box, TransparencyGradient
 } from './types';
 import { state, nodeMap } from './state';
 import { sanitizeShapeParams } from './shapes';
@@ -37,6 +37,23 @@ export function makeFill(raw: unknown): Fill {
         posX: clamp(finite(o.posX, 50), 0, 100),
         posY: clamp(finite(o.posY, 50), 0, 100),
         alpha: clamp(finite(o.alpha, 1), 0, 1)
+    };
+}
+export function makeTransparency(raw: unknown): TransparencyGradient | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const o = asRecord(raw);
+    const mode = o.mode === 'radial' ? 'radial' : o.mode === 'linear' ? 'linear' : null;
+    if (!mode) return null;
+    const start = clamp(round2(finite(o.start, 0)), 0, 100);
+    const end = clamp(round2(finite(o.end, 100)), 0, 100);
+    return {
+        mode,
+        start: Math.min(start, end),
+        end: Math.max(start, end),
+        step: clamp(round2(finite(o.step, 10)), 1, 50),
+        angle: clamp(round2(finite(o.angle, 90)), 0, 360),
+        posX: clamp(finite(o.posX, 50), 0, 100),
+        posY: clamp(finite(o.posY, 50), 0, 100)
     };
 }
 export function makeStrokeGradient(raw: unknown): StrokeGradient | null {
@@ -302,6 +319,9 @@ export function validateElement(raw: unknown): CanvasElement {
         componentSourceId: typeof r.componentSourceId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(r.componentSourceId) ? r.componentSourceId : null
     };
     if (r.svgEditable === true) el.svgEditable = true;
+    const transparency = makeTransparency(r.transparency);
+    if (transparency) el.transparency = transparency;
+    else if (r.transparency === null) el.transparency = null;
     return el;
 }
 export function validateGuide(raw: unknown): Guide {
@@ -446,7 +466,7 @@ export function buildElement(type: ElementType, x: number, y: number): CanvasEle
         shapeParams: {},
         fill: makeFill({ mode: 'solid', color: '#cccccc' }),
         text: null, line: null, image: null, maskAssetId: null,
-        effectTint: null
+        effectTint: null, transparency: null
     };
     if (type === 'circle') { base.w = 150; base.h = 150; }
     if (type === 'triangle' || type === 'star') { base.w = 150; base.h = 150; }

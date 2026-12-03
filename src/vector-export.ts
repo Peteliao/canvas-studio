@@ -8,6 +8,7 @@ import { layoutText } from './exporter';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill } from './types';
 import { svgAssetURL } from './svg-edit';
+import { visualFill } from './transparency';
 
 function xmlEscape(s: string): string {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -160,7 +161,7 @@ export function buildSVG(opts: SVGExportOpts): string {
             const ln = el.line!;
             const dash = ln.style === 'dashed' ? ` stroke-dasharray="${ln.width * 3} ${ln.width * 2}"`
                 : ln.style === 'dotted' ? ` stroke-dasharray="0.1 ${ln.width * 1.8}"` : '';
-            const fd = curveFillOn(el) ? fillDefs('g' + i, el.fill) : null;
+            const fd = curveFillOn(el) ? fillDefs('g' + i, visualFill(el)) : null;
             if (fd && fd.def) defs.push(fd.def);
             let strokeRef = ln.color;
             if (curveStrokeOn(el) && el.stroke.gradient) {
@@ -172,7 +173,7 @@ export function buildSVG(opts: SVGExportOpts): string {
             const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
             inner = `<image x="0" y="0" width="${el.w}" height="${el.h}" preserveAspectRatio="none" href="${xmlEscape(svgAssetURL(el, source))}"/>`;
         } else {
-            const f = fillDefs('g' + i, el.fill);
+            const f = fillDefs('g' + i, visualFill(el));
             defs.push(f.def);
             let strokeRef = el.stroke.color;
             if (el.stroke.gradient) {

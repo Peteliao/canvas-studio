@@ -127,6 +127,7 @@ export function bindHotkeys(): void {
         }
         if (!ctrl && !e.altKey && (e.key === 'p' || e.key === 'P')) { setTool(state.tool === 'pen' ? 'select' : 'pen'); return; }
         if (!ctrl && !e.altKey && (e.key === 'b' || e.key === 'B')) { setTool('bucket'); return; }
+        if (!ctrl && !e.altKey && (e.key === 'y' || e.key === 'Y')) { setTool('transparency'); return; }
         if (!ctrl && !e.altKey && (e.key === 'r' || e.key === 'R')) { addShape('rect'); return; }
         if (state.pen) {
             if (e.key === 'Enter') { e.preventDefault(); finishPen(false); return; }

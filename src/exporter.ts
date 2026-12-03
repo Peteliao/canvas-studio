@@ -11,6 +11,7 @@ import { buildPDF, buildSVG } from './vector-export';
 import { batchExport, updateExportSummary } from './actions';
 import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds } from './export-bounds';
 import { svgAssetURL } from './svg-edit';
+import { visualFill } from './transparency';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill, TextLine, TextRun, TextStyle } from './types';
 export interface ExportOpts {
@@ -22,7 +23,7 @@ export interface ExportOpts {
 
 export function paintFill(ctx: CanvasRenderingContext2D, fill: Fill, w: number, h: number): void {
     if (!fill.enabled) { ctx.fillStyle = 'rgba(0,0,0,0)'; return; }
-    if (fill.mode === 'solid') { ctx.fillStyle = fill.color; return; }
+    if (fill.mode === 'solid') { ctx.fillStyle = hexToRgba(fill.color, finite(fill.alpha, 1)); return; }
     const stops = fillStops(fill), alpha = finite(fill.alpha, 1);
     const g = canvasGradient(ctx, fill.mode, fill.angle, fill.posX, fill.posY, stops, alpha, w, h)
         || canvasGradient(ctx, 'linear', 135, 50, 50, stops, alpha, w, h);
@@ -229,8 +230,7 @@ function drawCurveElement(ctx: CanvasRenderingContext2D, el: CanvasElement): voi
     if (c.closed && nodes.length > 1) { seg(nodes[nodes.length - 1], nodes[0]); ctx.closePath(); }
     if (curveFillOn(el)) {
         ctx.save();
-        ctx.globalAlpha = clamp(ctx.globalAlpha * finite(el.fill.alpha, 1), 0, 1);
-        paintFill(ctx, el.fill, w, h);
+        paintFill(ctx, visualFill(el), w, h);
         ctx.fill();
         ctx.restore();
     }
@@ -253,8 +253,7 @@ async function drawElementContent(c: CanvasRenderingContext2D, el: CanvasElement
         } catch (err) { console.warn('图片渲染失败', (err as Error).message); }
     } else {
         c.save();
-        c.globalAlpha = clamp(c.globalAlpha * finite(el.fill.alpha, 1), 0, 1);
-        paintFill(c, el.fill, el.w, el.h);
+        paintFill(c, visualFill(el), el.w, el.h);
         c.fillRect(0, 0, el.w, el.h);
         c.restore();
     }

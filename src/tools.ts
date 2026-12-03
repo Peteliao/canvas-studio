@@ -14,6 +14,7 @@ import { renderComponentLibrary } from './components';
 import { syncRailGroupForTool } from './rail';
 import { syncSelectionTools, exitIsolation } from './selectiontools';
 import { scheduleAlignHighlight } from './alignguide';
+import { drawTransparencyGuides } from './transparency';
 import { finishTextEdit } from './richtext';
 import type { TabName, ToolName } from './types';
 
@@ -25,9 +26,10 @@ export function setTool(name: ToolName): void {
         state.transformMode = false;
         document.querySelectorAll('.canvas-element.transform-mode').forEach(n => n.classList.remove('transform-mode'));
     }
-    ['railSelect', 'railPan', 'railText', 'railLineGroup', 'railBucket'].forEach(id => { const n = $opt(id); if (n) n.classList.remove('active'); });
+    ['railSelect', 'railPan', 'railText', 'railLineGroup', 'railBucket', 'railTransparency'].forEach(id => { const n = $opt(id); if (n) n.classList.remove('active'); });
     const railId = name === 'pan' ? 'railPan' : (name === 'text' || name === 'paragraphText') ? 'railText'
-        : name === 'pen' ? 'railLineGroup' : name === 'bucket' ? 'railBucket' : 'railSelect';
+        : name === 'pen' ? 'railLineGroup' : name === 'bucket' ? 'railBucket'
+        : name === 'transparency' ? 'railTransparency' : 'railSelect';
     const btn = $opt(railId);
     if (btn) btn.classList.add('active');
     syncRailGroupForTool(name);
@@ -35,6 +37,8 @@ export function setTool(name: ToolName): void {
     $('viewport').classList.toggle('tool-text', name === 'text' || name === 'paragraphText');
     $('viewport').classList.toggle('tool-pen', name === 'pen');
     $('viewport').classList.toggle('tool-bucket', name === 'bucket');
+    $('viewport').classList.toggle('tool-transparency', name === 'transparency');
+    drawTransparencyGuides();
     syncBucketSwatch();
     if (name !== 'bucket') hideBucketHover();
     if (name === 'pen') {
@@ -44,6 +48,8 @@ export function setTool(name: ToolName): void {
     } else if (name === 'bucket') {
         toast('颜料桶：填充 ' + bucketColorLabel('fill') + ' · 描边 ' + bucketColorLabel('stroke')
             + '；点内部改填充、点边缘改描边，Shift 强制描边，Alt+点击吸色', 'success');
+    } else if (name === 'transparency') {
+        toast('透明工具：在物件上拖拽即可创建由实到透的渐变；拖动导线端点调整位置，方形手柄旋转', 'success');
     }
     syncSelectionTools();
     drawMeasure();
@@ -162,6 +168,7 @@ export function onViewChanged(): void {
     drawRulers();
     drawGuides();
     drawMeasure();
+    drawTransparencyGuides();
     const zoom = $opt('statusZoom'); if (zoom) zoom.textContent = Math.round(state.zoom * 100) + '%';
     scheduleAlignHighlight();
 }

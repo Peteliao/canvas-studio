@@ -579,6 +579,14 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .pen-layer .pen-handle { fill: var(--bg-surface); stroke: var(--warn); stroke-width: 1.5; }
 .viewport.tool-pen, .viewport.tool-pen .canvas-element, .viewport.tool-pen .canvas-element * { cursor: crosshair !important; }
 .viewport.tool-bucket { cursor: crosshair; }
+.viewport.tool-transparency, .viewport.tool-transparency .canvas-element, .viewport.tool-transparency .canvas-element * { cursor: crosshair !important; }
+
+/* 透明渐变导线（视口坐标） */
+.transparency-layer { position: absolute; inset: 0; z-index: 9; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.transparency-axis { stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 5 4; pointer-events: none; filter: drop-shadow(0 0 1px var(--line-halo)); }
+.transparency-tick { stroke: var(--accent); stroke-width: 1.2; pointer-events: none; }
+.transparency-handle { pointer-events: auto; fill: var(--bg-surface); stroke: var(--primary); stroke-width: 2; cursor: move; filter: drop-shadow(0 1px 3px rgba(0,0,0,.28)); }
+.transparency-handle.angle { fill: var(--primary); stroke: var(--bg-surface); cursor: grab; }
 /* 悬停预览：填充目标高亮内部区域，描边目标高亮轮廓，颜色即当前色槽 */
 .viewport.tool-bucket .canvas-element[data-bucket-target="fill"] {
   outline: 2px solid var(--bucket-hi, var(--primary)); outline-offset: 2px;
@@ -863,6 +871,7 @@ select:focus { border-color: var(--primary); }
 .preview-mode .anchors-layer,
 .preview-mode .measure-layer,
 .preview-mode .pen-layer,
+.preview-mode .transparency-layer,
 .preview-mode .rotate-marks-layer,
 .preview-mode .selection-tools,
 .preview-mode #selectionBox,

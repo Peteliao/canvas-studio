@@ -41,7 +41,7 @@ export function fillStops(f: Fill): GradientStop[] {
     return f.stops && f.stops.length >= 2 ? f.stops : [{ color: f.start, pos: 0 }, { color: f.end, pos: 100 }];
 }
 function cssStopList(stops: GradientStop[], alpha: number): string {
-    return stops.map(s => `${hexToRgba(s.color, alpha)} ${round2(s.pos)}%`).join(', ');
+    return stops.map(s => `${hexToRgba(s.color, clamp(alpha * finite(s.alpha, 1), 0, 1))} ${round2(s.pos)}%`).join(', ');
 }
 export function fillToCSS(f: Fill): string {
     if (!f.enabled) return 'transparent';
@@ -56,7 +56,7 @@ export function canvasGradient(ctx: CanvasRenderingContext2D, mode: FillMode, an
     stops: GradientStop[], alpha: number, w: number, h: number): CanvasGradient | null {
     const a = clamp(finite(alpha, 1), 0, 1);
     const add = (g: CanvasGradient): CanvasGradient => {
-        stops.forEach(s => g.addColorStop(clamp(s.pos, 0, 100) / 100, hexToRgba(s.color, a)));
+        stops.forEach(s => g.addColorStop(clamp(s.pos, 0, 100) / 100, hexToRgba(s.color, clamp(a * finite(s.alpha, 1), 0, 1))));
         return g;
     };
     if (mode === 'linear') {
@@ -78,7 +78,10 @@ export function canvasGradient(ctx: CanvasRenderingContext2D, mode: FillMode, an
 /** SVG <defs> 渐变（圆锥渐变以对角线性渐变近似，与现有导出策略一致） */
 export function gradientDefMarkup(id: string, mode: FillMode, angle: number, posX: number, posY: number,
     stops: GradientStop[], alpha = 1): string {
-    const list = stops.map(s => `<stop offset="${round2(clamp(s.pos, 0, 100))}%" stop-color="${hexToRgba(s.color, alpha)}"/>`).join('');
+    const list = stops.map(s => {
+        const sa = clamp(alpha * finite(s.alpha, 1), 0, 1);
+        return `<stop offset="${round2(clamp(s.pos, 0, 100))}%" stop-color="${s.color}"${sa < 1 ? ` stop-opacity="${round2(sa)}"` : ''}/>`;
+    }).join('');
     if (mode === 'linear') {
         const rad = angle * Math.PI / 180, dx = Math.sin(rad) * 50, dy = -Math.cos(rad) * 50;
         return `<linearGradient id="${id}" x1="${round2(50 - dx)}%" y1="${round2(50 - dy)}%" x2="${round2(50 + dx)}%" y2="${round2(50 + dy)}%">${list}</linearGradient>`;

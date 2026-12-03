@@ -33,7 +33,7 @@ import { eyedropper, addSwatch, applyHexInput, useColor, applyStyleChange, apply
 import { setLineStyle, setWavyDash, curveOp, clientToWorld, endInteraction, setInteractionCursor } from './interaction';
 import { pinchViewport } from './touch';
 import { updateElementColor, updateCanvasBg, toggleElBgMode, updateElementBackground, updateElementOpacity, updateElementRadius, updateLineStyle, toggleBgMode } from './styles';
-import { updateCurveFill, updateCurveStroke, updateUI } from './panel';
+import { updateCurveFill, updateCurveStroke, updateUI, updateTransparency, clearSelectedTransparency } from './panel';
 import { openBucketPicker, hideBucketHover, bucketEditsSelection, commitBucketPicker, previewBucketPicker, bindPaintPopoverControls, setBucketColor, bucketSlotLabel } from './bucket';
 import { bindStrokeAlignPreview } from './railstroke';
 import { toggleBoundaryGuide } from './alignguide';
@@ -101,6 +101,7 @@ export const ACTIONS: Record<string, ActionFn> = {
     shadowPreset: arg => applyShadowPreset(arg || ''),
     strokeAlign: arg => setStrokeAlign(arg || 'center'),
     toggleBoundaryGuide: () => toggleBoundaryGuide(),
+    clearTransparency: () => clearSelectedTransparency(),
     layer: arg => layerAction(arg!),
     relLayer: arg => startRelLayer(arg as 'under' | 'above'),
     exportConfig: () => { void exportConfig(); },
@@ -250,6 +251,18 @@ export function bindDelegates(): void {
         elGradPosX: () => updateElementBackground(),
         elGradPosY: () => updateElementBackground(),
         opacityInput: () => updateElementOpacity(),
+        transparencyMode: () => updateTransparency('mode'),
+        transparencyStart: () => updateTransparency('start'),
+        transparencyEnd: () => updateTransparency('end'),
+        transparencyStep: () => updateTransparency('step'),
+        transparencyAngle: () => {
+            $<HTMLInputElement>('transparencyAngleNum').value = $<HTMLInputElement>('transparencyAngle').value;
+            updateTransparency('angle');
+        },
+        transparencyAngleNum: () => {
+            $<HTMLInputElement>('transparencyAngle').value = $<HTMLInputElement>('transparencyAngleNum').value;
+            updateTransparency('angle');
+        },
         borderRadiusInput: () => updateElementRadius(),
         lineWidthRange: () => updateLineStyle('slider'),
         lineWidthInput: () => updateLineStyle('number'),

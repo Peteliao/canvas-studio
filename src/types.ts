@@ -13,7 +13,7 @@ export type TextSizeMode = 'fixed' | 'autoH' | 'autoWH';
 export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'difference';
 export type CurveNodeType = 'smooth' | 'cusp';
 export type FontWeight = 100 | 300 | 400 | 500 | 700 | 900;
-export type ToolName = 'select' | 'pan' | 'text' | 'paragraphText' | 'pen' | 'bucket';
+export type ToolName = 'select' | 'pan' | 'text' | 'paragraphText' | 'pen' | 'bucket' | 'transparency';
 export type TabName = 'design' | 'layers' | 'assets' | 'projects';
 export type BucketSlot = 'fill' | 'stroke';
 export type HandleSide = 'in' | 'out';
@@ -22,7 +22,7 @@ export interface Point { x: number; y: number; }
 export interface Box { left: number; top: number; right: number; bottom: number; w: number; h: number; }
 export interface AABB extends Box { cx: number; cy: number; }
 
-export interface GradientStop { color: string; pos: number; }
+export interface GradientStop { color: string; pos: number; alpha?: number; }
 export interface Fill {
     enabled: boolean;
     mode: FillMode;
@@ -35,6 +35,16 @@ export interface Fill {
     posX: number;
     posY: number;
     alpha: number;
+}
+/** 透明渐变：沿导线从 start 位置的不透明过渡到 end 位置的透明，step 为导线刻度间隔 */
+export interface TransparencyGradient {
+    mode: 'linear' | 'radial';
+    start: number;
+    end: number;
+    step: number;
+    angle: number;
+    posX: number;
+    posY: number;
 }
 export interface StrokeGradient {
     mode: Exclude<FillMode, 'solid'>;
@@ -116,6 +126,8 @@ export interface CanvasElement {
     blendMode: BlendMode;
     /** 透明特效标记：高光混白比例（0–1），换色时据此重算渐变；null = 普通元素 */
     effectTint: number | null;
+    /** 透明渐变导线；null / 缺省 = 未启用 */
+    transparency?: TransparencyGradient | null;
     componentId: string | null;
     componentInstanceId: string | null;
     componentSourceId: string | null;
@@ -190,6 +202,8 @@ export type Interaction =
     | { kind: 'mirroraxis'; start: Point; current: Point; active: boolean; copy: boolean; snap: SnapPoint | null; items: MirrorItem[] }
     | { kind: 'cnode'; id: string; i: number; start: Point; ox: number; oy: number }
     | { kind: 'cctrl'; id: string; i: number; h: HandleSide }
+    | { kind: 'transparencydrag'; id: string; start: Point; current: Point }
+    | { kind: 'transparencyguide'; id: string; handle: 'start' | 'end' | 'angle'; start: Point }
     | { kind: 'crop'; mode: 'move' | 'resize'; dir: string | null; startX: number; startY: number; rect: CropRect };
 
 /** 钢笔草稿：节点为世界坐标 */

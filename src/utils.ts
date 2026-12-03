@@ -31,13 +31,17 @@ export function normalizeStops(raw: unknown): GradientStop[] | null {
         const o = item as Record<string, unknown>;
         const color = validColor(o.color, '');
         if (!color) return;
-        out.push({ color, pos: clamp(round2(finite(o.pos, 0)), 0, 100) });
+        const stop: GradientStop = { color, pos: clamp(round2(finite(o.pos, 0)), 0, 100) };
+        if (o.alpha !== undefined && o.alpha !== null && o.alpha !== '') stop.alpha = clamp(finite(o.alpha, 1), 0, 1);
+        out.push(stop);
     });
     if (out.length < 2) return null;
     out.sort((a, b) => a.pos - b.pos);
     return out;
 }
-export const cloneStops = (stops: GradientStop[]): GradientStop[] => stops.map(s => ({ color: s.color, pos: s.pos }));
+export const cloneStops = (stops: GradientStop[]): GradientStop[] => stops.map(s => (
+    s.alpha === undefined ? { color: s.color, pos: s.pos } : { color: s.color, pos: s.pos, alpha: finite(s.alpha, 1) }
+));
 
 export function iconEl(name: string, cls?: string): SVGSVGElement {
     const svg = document.createElementNS(SVG_NS, 'svg');
