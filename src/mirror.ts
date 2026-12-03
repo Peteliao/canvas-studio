@@ -76,6 +76,12 @@ function snappedWorld(e: PointerEvent, ignoreIds: Set<string>): { p: Point; snap
     return { p: w, snap: null };
 }
 
+/** 待命阶段悬停预览：指针靠近捕捉点时显示捕捉标记，不改变任何几何 */
+export function previewMirrorSnap(e: PointerEvent): void {
+    const { snap } = snappedWorld(e, new Set());
+    drawMirrorOverlay(null, snap);
+}
+
 /** 开始拖出镜像轴：记录选中物件的原始几何用于逐帧重算与取消恢复 */
 export function beginMirrorAxis(e: PointerEvent): void {
     state.mirrorPending = false;

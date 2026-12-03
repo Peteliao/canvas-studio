@@ -1,5 +1,6 @@
 // 先完成 state 初始化，避免 model→utils→state 循环在入口处提前求值 defaultModel
 import '../src/state';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { elementFrameToWorld, elementLocalToWorld, elementWorldToLocal, getAABB } from '../src/geometry';
 import { mirrorElementThroughAxis } from '../src/mirror-geometry';
@@ -85,5 +86,16 @@ describe('沿轴镜像几何', () => {
         expect(el.skewY).toBeCloseTo(before.skewY, 6);
         expect(el.flipX).toBe(before.flipX);
         expect(el.flipY).toBe(before.flipY);
+    });
+});
+
+const readSrc = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+describe('镜像轴悬停捕捉', () => {
+    it('待命阶段未点击时悬停即可预览捕捉点', () => {
+        const mirror = readSrc('../src/mirror.ts');
+        const interaction = readSrc('../src/interaction.ts');
+        expect(mirror).toMatch(/export function previewMirrorSnap\(e: PointerEvent\)[\s\S]{0,160}drawMirrorOverlay\(null, snap\)/);
+        expect(interaction).toMatch(/state\.mirrorPending\)\s*\{[\s\S]{0,160}previewMirrorSnap\(e\)/);
     });
 });

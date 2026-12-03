@@ -25,7 +25,7 @@ import { dbAvailable } from './db';
 import { EFFECT_PRESETS } from './effects';
 import { applyStyleToElement, styleOptionEnabled, canConvertShape, convertElementShape, syncSelectionTools } from './selectiontools';
 import { showFitFloat, hideFitFloat, viewportRect } from './view';
-import { startMirrorPending, beginMirrorAxis, updateMirrorAxis, finishMirrorAxis } from './mirror';
+import { previewMirrorSnap, startMirrorPending, beginMirrorAxis, updateMirrorAxis, finishMirrorAxis } from './mirror';
 import { beginStrokeAlignPreview, endStrokeAlignPreview } from './railstroke';
 import { showAlignPreview, resetAlignHighlight } from './alignguide';
 import { togglePreview } from './tools';
@@ -378,6 +378,9 @@ export function runSelfTest(): void {
             // 副本模式：起点 / 终点分别捕捉到另一个物件的角点
             startMirrorPending(true);
             assert(state.mirrorPending && state.mirrorCopy, '未进入镜像副本待命');
+            // 悬停未点击时就应预览捕捉点
+            previewMirrorSnap(pe('pointermove', 504, 96));
+            assert(!!document.querySelector('#guidesLayer .snap-point'), '待命悬停未预览捕捉点');
             beginMirrorAxis(pe('pointerdown', 504, 96));
             let it = state.interaction;
             if (!it || it.kind !== 'mirroraxis') throw new Error('镜像轴交互未开始');
@@ -416,7 +419,7 @@ export function runSelfTest(): void {
             locals.forEach((_, i) => {
                 assert(Math.abs(afterInPlace[i].x - (600 - beforeInPlace[i].x)) < 0.05 && Math.abs(afterInPlace[i].y - beforeInPlace[i].y) < 0.05, '原位镜像几何不正确');
             });
-            return '端点捕捉 · 提示显示 · 原件保留副本 · 原位镜像';
+            return '悬停预览 · 端点捕捉 · 提示显示 · 原件保留副本 · 原位镜像';
         } finally {
             state.settings.snap = prevSnap;
             state.tool = prevTool;

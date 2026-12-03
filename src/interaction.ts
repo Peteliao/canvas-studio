@@ -12,7 +12,7 @@ import { syncElement, syncElementTransform, syncElementsTransform, renderAll, ap
 import { commit } from './history';
 import { viewportRect, setZoom, showFitFloat } from './view';
 import { getAABB, pivotWorld, selectionAABB, setPivot, elementFrameToWorld, elementWorldToLocal } from './geometry';
-import { beginMirrorAxis, updateMirrorAxis, finishMirrorAxis, cancelMirror } from './mirror';
+import { beginMirrorAxis, updateMirrorAxis, finishMirrorAxis, cancelMirror, previewMirrorSnap } from './mirror';
 import { setSelection, deselectAll, toggleSelection, setTransformMode } from './selection';
 import { updateUI, updatePropPanel, syncCurveFillControls } from './panel';
 import { saveSettings } from './db';
@@ -737,6 +737,12 @@ function onPointerMove(e: PointerEvent | null): void {
     if (!e || (e.pointerType === 'touch' && (state.pinch || state.touchPoints.size >= 2))) return;
     const it = state.interaction;
     if (!it) {
+        if (state.mirrorPending) {
+            // 待命阶段悬停即可预览捕捉点；指针进入面板时收起，避免标记停留在画布上
+            if (isChromeUI(e.target as HTMLElement)) { clearSnapGuides(); return; }
+            previewMirrorSnap(e);
+            return;
+        }
         if (state.tool === 'bucket') { clearAnchorHover(); updateBucketHover(e); return; }
         if (state.tool === 'pen') {
             clearAnchorHover();
