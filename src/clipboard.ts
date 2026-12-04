@@ -2,7 +2,7 @@
 import { VERSION } from './constants';
 import type { CanvasElement } from './types';
 import { state } from './state';
-import { $, toast, uid, deepCopy, round2 } from './utils';
+import { $, toast, uid, deepCopy, round2, visibleModalId } from './utils';
 import { decodeImageFile, isImageFile } from './imageimport';
 import { insertDecodedImage } from './image';
 import { validateElement, selectedEls, nextZIndex, buildElement, makeText } from './model';
@@ -37,16 +37,8 @@ export async function copyToClipboardSystem(): Promise<void> {
         } else toast(`已复制 ${state.clipboard.length} 个元素（应用内剪贴板）`, 'success');
     } catch { toast(`已复制 ${state.clipboard.length} 个元素（应用内剪贴板）`, 'success'); }
 }
-export async function pasteFromClipboardSystem(): Promise<void> {
-    let parsed: CanvasElement[] | null = null;
-    try {
-        if (navigator.clipboard && navigator.clipboard.readText) {
-            const text = await navigator.clipboard.readText();
-            parsed = elementsFromSerial(text);
-        }
-    } catch { /* 权限受限，回退应用内剪贴板 */ }
-    const src = parsed || state.clipboard;
-    if (!src || !src.length) { toast('剪贴板中没有可粘贴的元素', 'error'); return; }
+function pasteElements(src: readonly CanvasElement[]): void {
+    if (!src.length) { toast('剪贴板中没有可粘贴的元素', 'error'); return; }
     const clones = src.map(e => {
         const c = validateElement(deepCopy(e));
         c.id = uid('el'); c.x = round2(c.x + 20); c.y = round2(c.y + 20);
@@ -58,13 +50,41 @@ export async function pasteFromClipboardSystem(): Promise<void> {
     renderAll(); setSelection(clones.map(c => c.id)); commit();
     toast(`已粘贴 ${clones.length} 个元素`, 'success');
 }
+async function clipboardImageFromRead(): Promise<File | null> {
+    try {
+        if (!navigator.clipboard || !navigator.clipboard.read) return null;
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+            const type = item.types.find(t => /^image\//i.test(t));
+            if (!type) continue;
+            const blob = await item.getType(type);
+            const ext = type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+            return new File([blob], `粘贴图片.${ext}`, { type });
+        }
+    } catch { /* 权限受限时回退文本 / 应用内剪贴板 */ }
+    return null;
+}
+export async function pasteFromClipboardSystem(): Promise<void> {
+    const image = await clipboardImageFromRead();
+    if (image && await insertImageFileAt(image)) return;
+    let parsed: CanvasElement[] | null = null;
+    try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+            const text = await navigator.clipboard.readText();
+            parsed = elementsFromSerial(text);
+        }
+    } catch { /* 权限受限，回退应用内剪贴板 */ }
+    if (parsed?.length) { pasteElements(parsed); return; }
+    if (state.clipboard.length) { pasteElements(state.clipboard); return; }
+    toast('剪贴板中没有可粘贴的元素或图片', 'error');
+}
 async function insertImageFileAt(file: File, clientX?: number, clientY?: number): Promise<boolean> {
     if (!file || !isImageFile(file)) return false;
     const projectId = state.projectId;
     try {
         const decoded = await decodeImageFile(file);
         if (projectId !== state.projectId) { toast('项目已切换，已取消图片导入', 'error'); return false; }
-        return await insertDecodedImage(file.name, decoded, clientX, clientY);
+        return await insertDecodedImage(file.name || '粘贴图片', decoded, clientX, clientY);
     } catch (err) { toast('图片导入失败：' + (err as Error).message, 'error'); return false; }
 }
 function insertTextAt(text: string, clientX?: number, clientY?: number): void {
@@ -74,6 +94,39 @@ function insertTextAt(text: string, clientX?: number, clientY?: number): void {
     el.x = round2(pos.x); el.y = round2(pos.y);
     state.model.elements.push(el);
     renderAll(); setSelection([el.id]); commit();
+}
+function isEditablePasteTarget(target: EventTarget | null): boolean {
+    return target instanceof Element && !!target.closest('input, textarea, select, [contenteditable]');
+}
+function imageFromClipboardData(dt: DataTransfer): File | null {
+    const fromFiles = Array.from(dt.files || []).find(isImageFile);
+    if (fromFiles) return fromFiles;
+    for (const item of Array.from(dt.items || [])) {
+        if (item.kind !== 'file' || !/^image\//i.test(item.type)) continue;
+        const file = item.getAsFile();
+        if (file && isImageFile(file)) return file;
+    }
+    return null;
+}
+/** 系统剪贴板：图片直接插入画布；画布序列文本继续走元素粘贴 */
+export function bindPasteImport(): void {
+    document.addEventListener('paste', e => {
+        if (state.isTextEditing || isEditablePasteTarget(e.target) || visibleModalId()) return;
+        const dt = e.clipboardData;
+        if (!dt) return;
+        const image = imageFromClipboardData(dt);
+        if (image) {
+            e.preventDefault();
+            void insertImageFileAt(image);
+            return;
+        }
+        const text = dt.getData('text/plain');
+        if (!text) return;
+        e.preventDefault();
+        const els = elementsFromSerial(text);
+        if (els?.length) { state.clipboard = els; pasteElements(els); return; }
+        if (text.trim()) insertTextAt(text);
+    });
 }
 export function bindDropImport(): void {
     const vp = $('viewport');

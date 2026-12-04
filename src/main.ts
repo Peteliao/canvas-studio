@@ -17,7 +17,7 @@ import { initContextMenu } from './contextmenu';
 import { initCropInteraction } from './cropper';
 import { bindDelegates, bindTouch, bindAccessibility, renderShortcuts } from './actions';
 import { bindHotkeys } from './shortcuts';
-import { bindDropImport } from './clipboard';
+import { bindDropImport, bindPasteImport } from './clipboard';
 import { setTool, switchTab, syncInspectorFold } from './tools';
 import { bindSelectionTools } from './selectiontools';
 import { renderSwatches, renderAssetPresets, applyStrokeGradientStops } from './swatches';
@@ -74,6 +74,7 @@ async function boot(): Promise<void> {
     initRail();
     bindHotkeys();
     bindDropImport();
+    bindPasteImport();
     bindTouch();
     bindAccessibility();
     setTool('select');

@@ -19,7 +19,7 @@ import { currentGuide, guideGeom, drawGuides, deleteGuide } from './guides';
 import { drawMeasure } from './measure';
 import { endRelLayer } from './layers';
 import { closeModal } from './cropper';
-import { copyToClipboardSystem, pasteFromClipboardSystem } from './clipboard';
+import { copyToClipboardSystem } from './clipboard';
 import { cancelStylePick, exitIsolation } from './selectiontools';
 
 export function isInputActive(): boolean {
@@ -112,7 +112,6 @@ export function bindHotkeys(): void {
         if (ctrl && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
         if (e.altKey && (e.code === 'KeyZ' || e.key.toLowerCase() === 'z')) { e.preventDefault(); fitToScreen(); return; }
         if (ctrl && e.code === 'KeyC') { e.preventDefault(); void copyToClipboardSystem(); return; }
-        if (ctrl && e.code === 'KeyV') { e.preventDefault(); void pasteFromClipboardSystem(); return; }
         if (ctrl && e.code === 'KeyA') { e.preventDefault(); setSelection(expandGroupIds(state.model.elements.map(x => x.id))); return; }
         if (ctrl && e.code === 'KeyD') { e.preventDefault(); duplicateSelected(); return; }
         if (ctrl && e.code === 'KeyS') { e.preventDefault(); void exportConfig(); return; }
