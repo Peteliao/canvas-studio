@@ -6,7 +6,7 @@ import { useColor } from './swatches';
 import { setBucketColor } from './bucket';
 import { copyHexColor } from './copy-color';
 import { setTool } from './tools';
-import { insideCanvasWorld, samplePixelHex, worldToSamplePixel } from './color-sample';
+import { insideCanvasWorld, loupeSourceRect, samplePixelHex, worldToSamplePixel } from './color-sample';
 import type { Point } from './types';
 
 /** 离屏取样画布上限：控制内存与渲染耗时，超大画布自动降采样（纯色区域仍然精确） */
@@ -112,31 +112,105 @@ function applyTipHex(c: HTMLCanvasElement, world: Point): void {
     paintTip(hex);
 }
 
-/** 指针悬停：跟随显示当前像素色（缩放后同样即时） */
-export function updateEyedropperHover(e: MouseEvent | PointerEvent): void {
-    const tip = $opt('eyedropperHover');
-    if (!tip) return;
-    const world = clientToWorld(e.clientX, e.clientY);
+/* -------------------- 圆形放大镜（放大拾色预览） -------------------- */
+/** 放大镜直径（屏幕像素）与相对屏幕的放大倍率 */
+const LOUPE_SIZE = 124;
+const LOUPE_MAGNIFY = 8;
+/** 圆镜 + 下方色值标签的整体高度，用于贴近窗口边缘时翻转 */
+const LOUPE_STACK_HEIGHT = 158;
+let lastClient: { x: number; y: number } | null = null;
+
+function hideLoupe(): void {
+    const n = $opt('eyedropperLoupe');
+    if (n) n.classList.remove('on');
+}
+
+/** 放大镜跟随指针：靠近窗口边缘时自动翻到另一侧 */
+function placeLoupe(clientX: number, clientY: number): void {
+    const n = $opt('eyedropperLoupe');
+    if (!n) return;
+    const gap = 20, pad = 8;
+    let x = clientX + gap, y = clientY + gap;
+    if (x + LOUPE_SIZE > window.innerWidth - pad) x = clientX - LOUPE_SIZE - gap;
+    if (y + LOUPE_STACK_HEIGHT > window.innerHeight - pad) y = clientY - LOUPE_STACK_HEIGHT - gap;
+    n.style.left = Math.round(Math.max(pad, x)) + 'px';
+    n.style.top = Math.round(Math.max(pad, y)) + 'px';
+    n.classList.add('on');
+}
+
+/** 绘制放大镜内容：指针周围约 8 倍放大的像素 + 十字准心 */
+function drawLoupe(world: Point): void {
+    const cvs = $opt<HTMLCanvasElement>('eyedropperLoupeCanvas');
+    const src = sampleCanvas;
+    if (!cvs || !src || !src.width || !src.height) { hideLoupe(); return; }
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    const side = Math.round(LOUPE_SIZE * dpr);
+    if (cvs.width !== side || cvs.height !== side) { cvs.width = side; cvs.height = side; }
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+    const rect = loupeSourceRect(world, sampleScale, state.zoom, LOUPE_SIZE, LOUPE_MAGNIFY);
+    ctx.clearRect(0, 0, side, side);
+    ctx.imageSmoothingEnabled = false;
+    // 画布外区域留白，保证圆形镜面完整
+    ctx.fillStyle = 'rgba(255,255,255,.92)';
+    ctx.fillRect(0, 0, side, side);
+    ctx.drawImage(src, rect.x, rect.y, rect.size, rect.size, 0, 0, side, side);
+    // 十字准心：白色描边 + 深色细线，任何底色上都能看清
+    const mid = side / 2;
+    const lines: [number, number, number, number][] = [
+        [0, mid, side, mid], [mid, 0, mid, side]
+    ];
+    lines.forEach(([x1, y1, x2, y2]) => {
+        ctx.strokeStyle = 'rgba(255,255,255,.85)';
+        ctx.lineWidth = 3 * dpr;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.strokeStyle = 'rgba(16,22,40,.75)';
+        ctx.lineWidth = 1 * dpr;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    });
+    // 中心取样像素圈
+    ctx.strokeStyle = 'rgba(255,255,255,.95)';
+    ctx.lineWidth = 2 * dpr;
+    ctx.beginPath(); ctx.arc(mid, mid, 6 * dpr, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(16,22,40,.8)';
+    ctx.lineWidth = 1 * dpr;
+    ctx.beginPath(); ctx.arc(mid, mid, 6 * dpr, 0, Math.PI * 2); ctx.stroke();
+}
+
+function showHoverAt(clientX: number, clientY: number): void {
+    const world = clientToWorld(clientX, clientY);
     if (!insideCanvasWorld(world, state.model.canvas.w, state.model.canvas.h)) {
         hideEyedropperHover();
         return;
     }
-    tip.classList.add('on');
-    tip.style.left = (e.clientX + 16) + 'px';
-    tip.style.top = (e.clientY + 16) + 'px';
-    if (sampleCanvas) { applyTipHex(sampleCanvas, world); return; }
+    placeLoupe(clientX, clientY);
+    if (sampleCanvas) { applyTipHex(sampleCanvas, world); drawLoupe(world); return; }
     paintTip(null, true);
+    hideLoupe();
     const seq = ++hoverSeq;
     void buildSampleCanvas().then(c => {
         if (seq !== hoverSeq || state.tool !== 'eyedropper') return;
         if (!c) { hideEyedropperHover(); return; }
         applyTipHex(c, world);
+        drawLoupe(world);
     });
 }
 
+/** 指针悬停：跟随显示像素色与放大镜（缩放后同样即时） */
+export function updateEyedropperHover(e: MouseEvent | PointerEvent): void {
+    lastClient = { x: e.clientX, y: e.clientY };
+    showHoverAt(e.clientX, e.clientY);
+}
+
+/** 滚轮缩放后刷新：以指针为锚点缩放时该点世界坐标不变，重绘放大镜即可 */
+export function refreshEyedropperHover(): void {
+    if (!lastClient || state.tool !== 'eyedropper') return;
+    showHoverAt(lastClient.x, lastClient.y);
+}
+
 export function hideEyedropperHover(): void {
-    const tip = $opt('eyedropperHover');
-    if (tip) tip.classList.remove('on');
+    hideLoupe();
+    lastClient = null;
     hoverSeq++;
     shownHex = null;
 }

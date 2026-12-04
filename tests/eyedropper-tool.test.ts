@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { insideCanvasWorld, rgbaToHex, samplePixelHex, worldToSamplePixel } from '../src/color-sample';
+import { insideCanvasWorld, loupeSourceRect, rgbaToHex, samplePixelHex, worldToSamplePixel } from '../src/color-sample';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -34,6 +34,21 @@ describe('吸管取色像素工具', () => {
         expect(insideCanvasWorld({ x: 801, y: 300 }, 800, 600)).toBe(false);
         expect(insideCanvasWorld({ x: 200, y: -1 }, 800, 600)).toBe(false);
     });
+
+    it('放大镜取样区域以指针为中心，按相对屏幕的倍率换算', () => {
+        // 屏幕 8 倍放大、124px 镜面 → 覆盖约 15.5 世界像素；缩放 1、取样倍率 1
+        const at1 = loupeSourceRect({ x: 100, y: 50 }, 1, 1, 124, 8);
+        expect(at1.size).toBeCloseTo(15.5);
+        expect(at1.x).toBeCloseTo(100 - 7.75);
+        expect(at1.y).toBeCloseTo(50 - 7.75);
+        // 画布放大到 2 倍时，镜面覆盖的世界像素减半
+        const at2 = loupeSourceRect({ x: 100, y: 50 }, 1, 2, 124, 8);
+        expect(at2.size).toBeCloseTo(7.75);
+        // 取样画布降采样时，同步缩小取样像素数
+        const atHalf = loupeSourceRect({ x: 100, y: 50 }, 0.5, 1, 124, 8);
+        expect(atHalf.size).toBeCloseTo(7.75);
+        expect(atHalf.x).toBeCloseTo(50 - 3.875);
+    });
 });
 
 describe('吸管工具：取色期间保留画布缩放', () => {
@@ -62,7 +77,21 @@ describe('吸管工具：取色期间保留画布缩放', () => {
         const interaction = read('../src/interaction.ts');
         expect(interaction).toContain('void pickEyedropperAt(e)');
         expect(interaction).toContain('updateEyedropperHover(e)');
-        expect(interaction).toContain("if (state.tool === 'eyedropper') hideEyedropperHover();");
+        expect(interaction).toContain("if (state.tool === 'eyedropper') refreshEyedropperHover();");
+    });
+
+    it('悬停显示圆形放大镜（放大像素 + 十字准心 + 中心取样圈）', () => {
+        const src = read('../src/eyedropper.ts');
+        expect(src).toContain('LOUPE_MAGNIFY');
+        expect(src).toContain('function drawLoupe(');
+        expect(src).toContain('imageSmoothingEnabled = false');
+        expect(src).toContain('loupeSourceRect(');
+        expect(src).toContain('placeLoupe(');
+        expect(read('../index.html')).toContain('id="eyedropperLoupe"');
+        expect(read('../index.html')).toContain('id="eyedropperLoupeCanvas"');
+        const css = read('../style.css');
+        expect(css).toContain('.eyedropper-loupe.on');
+        expect(css).toContain('image-rendering: pixelated');
     });
 
     it('吸管模式可用 I 进入、Esc 退出', () => {
@@ -74,7 +103,8 @@ describe('吸管工具：取色期间保留画布缩放', () => {
     it('吸管光标与取色预览样式存在', () => {
         const css = read('../style.css');
         expect(css).toContain('.viewport.tool-eyedropper');
-        expect(css).toContain('.eyedropper-hover.on');
         expect(css).toContain('.eyedropper-hover-chip');
+        expect(css).toContain('.eyedropper-loupe-ring');
+        expect(css).toContain('.eyedropper-loupe.on { display: flex; }');
     });
 });

@@ -55,7 +55,7 @@ export function setTool(name: ToolName): void {
         toast('透明工具：在物件上拖拽即可创建由实到透的渐变；拖动导线端点调整位置，方形手柄旋转', 'success');
     } else if (name === 'eyedropper') {
         warmEyedropper();
-        toast('吸管：滚轮缩放、空格拖动平移来精确定位，点击画布吸取颜色；Esc 退出', 'success');
+        toast('吸管：滚轮缩放、空格拖动平移来精确定位；悬停显示放大镜，点击吸取颜色，Esc 退出', 'success');
     }
     syncSelectionTools();
     drawMeasure();

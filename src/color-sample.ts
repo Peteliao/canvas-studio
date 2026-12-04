@@ -33,3 +33,15 @@ export function worldToSamplePixel(world: Point, scale: number, width: number, h
 export function insideCanvasWorld(world: Point, canvasW: number, canvasH: number): boolean {
     return world.x >= 0 && world.y >= 0 && world.x <= canvasW && world.y <= canvasH;
 }
+
+/**
+ * 圆形放大镜的取样区域：以指针世界坐标为中心、按「相对屏幕的放大倍率」换算取样画布像素。
+ * 返回值以取样画布像素为单位，供 ctx.drawImage 使用。
+ */
+export function loupeSourceRect(world: Point, sampleScale: number, zoom: number, loupeSize: number, magnify: number): { x: number; y: number; size: number } {
+    const z = zoom > 0 ? zoom : 1;
+    const m = magnify > 0 ? magnify : 1;
+    const scale = sampleScale > 0 ? sampleScale : 1;
+    const size = Math.max(1, (loupeSize / m / z) * scale);
+    return { x: world.x * scale - size / 2, y: world.y * scale - size / 2, size };
+}

@@ -24,7 +24,7 @@ import { bucketHitElement, bucketDetectTarget, applyBucketColor, bucketColor, se
 import { useColor } from './swatches';
 import { setTool, refreshStudioUI } from './tools';
 import { handleStylePickPointerDown, confirmStyleCommand } from './selectiontools';
-import { hideEyedropperHover, pickEyedropperAt, updateEyedropperHover } from './eyedropper';
+import { hideEyedropperHover, pickEyedropperAt, refreshEyedropperHover, updateEyedropperHover } from './eyedropper';
 import { setToggleButton } from './theme';
 import { selectGuide, drawGuides, isOverRuler, deleteGuide, guideGeom } from './guides';
 import { drawMeasure } from './measure';
@@ -301,8 +301,8 @@ export function initCanvasInteraction(): void {
         const factor = Math.exp(-e.deltaY * unit * 0.0012);
         setZoom(state.zoom * factor, e.clientX, e.clientY);
         showFitFloat(e.clientX, e.clientY);
-        // 缩放后指针下的像素已变化，收起旧的取色预览，等下一次移动再刷新
-        if (state.tool === 'eyedropper') hideEyedropperHover();
+        // 以指针为锚点缩放时该点世界坐标不变：重绘放大镜与色值即可
+        if (state.tool === 'eyedropper') refreshEyedropperHover();
     }, { passive: false });
     // 阻止中键触发浏览器自动滚动
     viewport.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
