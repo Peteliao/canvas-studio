@@ -366,6 +366,9 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 
 /* ==================== 画布元素 ==================== */
 .canvas-element { position: absolute; box-sizing: border-box; cursor: default; user-select: none; }
+/* 线条命中区扩展：节点高度只有描边宽度，鼠标很难压上；
+   ::before 向四周扩出约 8 屏幕像素的透明命中垫（--lock-scale=1/zoom 补偿缩放） */
+.canvas-element.line-element::before { content: ""; position: absolute; inset: calc(-8px * var(--lock-scale, 1)); }
 .shape-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .canvas-element.active { outline: 2px solid var(--primary); outline-offset: 0; }
 .canvas-element.interacting, .canvas-element.editing { z-index: 999 !important; }

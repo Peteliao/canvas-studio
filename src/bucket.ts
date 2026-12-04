@@ -1,12 +1,13 @@
 import { HEX_RE, PRESET_COLORS } from './constants';
 import { state, nodeMap } from './state';
 import { $opt, clamp, finite, toast } from './utils';
-import { getEl, makeStroke, curveFillOn, curveStrokeOn, selectedEls } from './model';
+import { getEl, makeStroke, curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
 import { hexToRgba } from './style';
 import { syncElement } from './render';
 import { saveSettings } from './db';
 import { commit, scheduleCommit } from './history';
 import { clientToWorld, worldToLocalPoint } from './interaction';
+import { lineCenterEnds, pointSegDistance } from './geometry';
 import { syncPaintStrokeWidth, applyPaintStrokeWidth, endStrokeAlignPreview } from './railstroke';
 import { updateUI } from './panel';
 import type { BucketSlot, CanvasElement } from './types';
@@ -274,6 +275,27 @@ export function syncBucketFromSelection(): void {
     syncBucketSwatch();
 }
 
+/** 线条几何命中的屏幕容差（像素）：指针距线段中心线该范围内即视为命中 */
+export const LINE_HIT_PAD = 10;
+/** 几何回退：DOM 命中失败时按指针到线条中心线的屏幕距离挑选最近线条 */
+function nearestLineAt(x: number, y: number): CanvasElement | null {
+    const world = clientToWorld(x, y);
+    const tol = (LINE_HIT_PAD + 4) / Math.max(0.05, state.zoom || 1);
+    let best: CanvasElement | null = null, bestD = Infinity, bestZ = -Infinity;
+    for (const el of sortedElements()) {
+        if (el.type !== 'line' || !el.line || el.visible === false) continue;
+        const ends = lineCenterEnds(el);
+        if (!ends) continue;
+        const d = pointSegDistance(world, ends[0], ends[1]);
+        const half = Math.max(1, finite(el.line.width, 1)) / 2;
+        if (d > tol + half) continue;
+        if (d < bestD - 1e-6 || (Math.abs(d - bestD) <= 1e-6 && (el.zIndex || 0) > bestZ)) {
+            best = el; bestD = d; bestZ = el.zIndex || 0;
+        }
+    }
+    return best;
+}
+
 export function bucketHitElement(x: number, y: number, target?: EventTarget | null): CanvasElement | null {
     const t = target as HTMLElement | null;
     let d: HTMLElement | null = t && t.closest ? t.closest<HTMLElement>('.canvas-element') : null;
@@ -288,7 +310,10 @@ export function bucketHitElement(x: number, y: number, target?: EventTarget | nu
         const node = document.elementFromPoint(x, y);
         if (node && node.closest) d = node.closest<HTMLElement>('.canvas-element');
     }
-    return d ? getEl(d.dataset.id || '') : null;
+    if (d) return d ? getEl(d.dataset.id || '') : null;
+    // 线条节点只有描边宽，鼠标很难压上：DOM 未命中时按几何距离回退，
+    // 保证吸管取色后颜料桶悬停 / 点击线条附近即可激活上色
+    return nearestLineAt(x, y);
 }
 
 /** 交互识别：点在描边带上改描边，点在内部改填充；无填充概念的元素一律按描边处理 */

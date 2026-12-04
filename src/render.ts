@@ -19,7 +19,7 @@ import { drawTransparencyGuides, transparencyMaskCSS, visualFill } from './trans
 
 export function buildNode(el: CanvasElement): HTMLDivElement {
     const d = document.createElement('div');
-    d.className = 'canvas-element' + (el.type === 'text' ? ' text-element' : '');
+    d.className = 'canvas-element' + (el.type === 'text' ? ' text-element' : '') + (el.type === 'line' ? ' line-element' : '');
     d.dataset.id = el.id;
 
     const shape = document.createElement('div');

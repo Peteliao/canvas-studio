@@ -34,7 +34,7 @@ import { setLineStyle, setWavyDash, curveOp, clientToWorld, endInteraction, setI
 import { pinchViewport } from './touch';
 import { updateElementColor, updateCanvasBg, toggleElBgMode, updateElementBackground, updateElementOpacity, updateElementRadius, updateLineStyle, toggleBgMode } from './styles';
 import { updateCurveFill, updateCurveStroke, updateUI, updateTransparency, clearSelectedTransparency } from './panel';
-import { openBucketPicker, hideBucketHover, bucketEditsSelection, commitBucketPicker, previewBucketPicker, bindPaintPopoverControls, setBucketColor, bucketSlotLabel } from './bucket';
+import { openBucketPicker, hideBucketHover, bucketEditsSelection, commitBucketPicker, previewBucketPicker, bindPaintPopoverControls, setBucketColor } from './bucket';
 import { bindStrokeAlignPreview } from './railstroke';
 import { toggleBoundaryGuide } from './alignguide';
 import { addImage, handleImageUpload } from './image';
@@ -59,10 +59,13 @@ async function pickScreenColor(): Promise<void> {
         const hex = result.sRGBHex.toUpperCase();
         const slot = state.bucketSlot || 'fill';
         useColor(hex);
-        setBucketColor(slot, hex);
+        // 线条等描边物件走描边色槽：吸取色同步写入两个槽，
+        // 无论当前激活哪个槽，颜料桶点线条都能涂上刚吸取的颜色
+        setBucketColor(slot === 'stroke' ? 'fill' : 'stroke', hex);
+        setBucketColor(slot, hex);   // 最后写激活槽，保持 bucketSlot 不变
         setTool('bucket');
         const copied = await copyHexColor(hex);
-        toast(`已吸取 ${hex}，颜料桶当前涂${bucketSlotLabel(slot)}色${copied ? '，色值已复制' : ''}`, 'success');
+        toast(`已吸取 ${hex}，填充与描边色槽已同步${copied ? '，色值已复制' : ''}`, 'success');
     } catch { /* 用户取消 */ }
 }
 

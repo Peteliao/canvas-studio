@@ -101,3 +101,18 @@ export function selectionAABB(): AABB | null {
 export function normalizeZFromOrder(order: CanvasElement[]): void {
     order.forEach((el, i) => { el.zIndex = i + 1; });
 }
+/** 点到线段的最短距离（纯几何，供线条命中容差等使用） */
+export function pointSegDistance(p: Point, a: Point, b: Point): number {
+    const vx = b.x - a.x, vy = b.y - a.y;
+    const len2 = vx * vx + vy * vy;
+    if (len2 < 1e-9) return Math.hypot(p.x - a.x, p.y - a.y);
+    let t = ((p.x - a.x) * vx + (p.y - a.y) * vy) / len2;
+    t = clamp(t, 0, 1);
+    return Math.hypot(p.x - (a.x + vx * t), p.y - (a.y + vy * t));
+}
+/** 线条中心线两端点的世界坐标（含旋转 / 倾斜 / 自定义枢轴；波浪线取包围盒竖直中线） */
+export function lineCenterEnds(el: CanvasElement): [Point, Point] | null {
+    if (el.type !== 'line' || !el.line) return null;
+    const h = lineHeightFor(el);
+    return [elementFrameToWorld(el, 0, h / 2), elementFrameToWorld(el, el.w, h / 2)];
+}
