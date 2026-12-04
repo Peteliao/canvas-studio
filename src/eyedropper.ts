@@ -6,16 +6,20 @@ import { useColor } from './swatches';
 import { setBucketColor } from './bucket';
 import { copyHexColor } from './copy-color';
 import { setTool } from './tools';
-import { insideCanvasWorld, loupeSourceRect, samplePixelHex, worldToSamplePixel } from './color-sample';
+import { loupeSourceRect, parseCssColorRgb, rgbaToHex, samplePixelHexOver, worldToSamplePixel } from './color-sample';
 import type { Point } from './types';
 
-/** 离屏取样画布上限：控制内存与渲染耗时，超大画布自动降采样（纯色区域仍然精确） */
+/** 离屏取样画布上限：控制内存与渲染耗时，超大区域自动降采样（纯色区域仍然精确） */
 const SAMPLE_PIXEL_BUDGET = 4 * 1000 * 1000;
 const SAMPLE_MAX_SIDE = 4096;
+/** 舞台底色兜底（--bg-stage 解析失败时） */
+const STAGE_FALLBACK: [number, number, number] = [233, 236, 244];
 
 let sampleCanvas: HTMLCanvasElement | null = null;
 let sampleTarget: HTMLCanvasElement | null = null;
 let sampleScale = 1;
+/** 取样画布覆盖的世界矩形：画布内外都在取样范围内，画板外按舞台底色合成 */
+let sampleRect = { x: 0, y: 0, w: 1, h: 1 };
 let building: Promise<HTMLCanvasElement | null> | null = null;
 let buildSeq = 0;
 let hoverSeq = 0;
@@ -49,12 +53,44 @@ function sampleScaleFor(w: number, h: number): number {
         Math.sqrt(SAMPLE_PIXEL_BUDGET / area));
 }
 
+/** 可见工作区的世界矩形：画布内外都能取色（画板外按舞台底色合成） */
+function visibleWorldBounds(): { x: number; y: number; w: number; h: number } {
+    const vp = $opt('viewport');
+    if (!vp) {
+        const cw = Math.max(1, state.model.canvas.w), ch = Math.max(1, state.model.canvas.h);
+        return { x: 0, y: 0, w: cw, h: ch };
+    }
+    const r = vp.getBoundingClientRect();
+    const tl = clientToWorld(r.left, r.top), br = clientToWorld(r.right, r.bottom);
+    const pad = 2;
+    return {
+        x: tl.x - pad,
+        y: tl.y - pad,
+        w: Math.max(1, br.x - tl.x + pad * 2),
+        h: Math.max(1, br.y - tl.y + pad * 2)
+    };
+}
+
+/** 舞台底色（画板外看到的底色），用于合成透明像素与放大镜背景 */
+function stageRgb(): [number, number, number] {
+    const vp = $opt('viewport');
+    if (!vp) return STAGE_FALLBACK;
+    const raw = getComputedStyle(vp).backgroundColor;
+    return parseCssColorRgb(raw) || STAGE_FALLBACK;
+}
+
+function insideSampleRect(world: Point): boolean {
+    const r = sampleRect;
+    return world.x >= r.x && world.y >= r.y && world.x <= r.x + r.w && world.y <= r.y + r.h;
+}
+
 function buildSampleCanvas(force = false): Promise<HTMLCanvasElement | null> {
     if (building) return building;
     if (sampleCanvas && !force) return Promise.resolve(sampleCanvas);
+    const bounds = visibleWorldBounds();
+    const scale = sampleScaleFor(bounds.w, bounds.h);
     const cw = Math.max(1, Math.round(state.model.canvas.w));
     const ch = Math.max(1, Math.round(state.model.canvas.h));
-    const scale = sampleScaleFor(cw, ch);
     const seq = ++buildSeq;
     building = (async () => {
         try {
@@ -64,14 +100,17 @@ function buildSampleCanvas(force = false): Promise<HTMLCanvasElement | null> {
             // 先以 willReadFrequently 建上下文：需要频繁逐像素读色
             sampleTarget.getContext('2d', { willReadFrequently: true });
             const c = await renderModelToCanvas(scale, {
-                bounds: { x: 0, y: 0, w: cw, h: ch },
-                transparent: false,
+                bounds,
+                transparent: true,
+                // 只铺画板范围的背景：画板外留透明，取色时再与舞台底色合成
+                backgroundRect: { x: 0, y: 0, w: cw, h: ch },
                 canvas: sampleTarget
             });
             // 构建期间缓存被失效（如撤销 / 重做）时，不回写过期画面
             if (seq === buildSeq) {
                 sampleCanvas = c;
                 sampleScale = scale;
+                sampleRect = bounds;
             }
             return c;
         } catch {
@@ -83,14 +122,15 @@ function buildSampleCanvas(force = false): Promise<HTMLCanvasElement | null> {
     return building;
 }
 
-/** 从离屏画布读取世界坐标处的颜色；画布外或透明区域返回 null */
+/** 从离屏画布读取世界坐标处的颜色；取样范围外返回 null */
 function readHex(c: HTMLCanvasElement, world: Point): string | null {
-    const px = worldToSamplePixel(world, sampleScale, c.width, c.height);
+    const local = { x: world.x - sampleRect.x, y: world.y - sampleRect.y };
+    const px = worldToSamplePixel(local, sampleScale, c.width, c.height);
     if (!px) return null;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
     try {
-        return samplePixelHex(ctx.getImageData(px.x, px.y, 1, 1).data, 1, 0, 0);
+        return samplePixelHexOver(ctx.getImageData(px.x, px.y, 1, 1).data, 1, 0, 0, stageRgb());
     } catch {
         return null;
     }
@@ -148,11 +188,13 @@ function drawLoupe(world: Point): void {
     if (cvs.width !== side || cvs.height !== side) { cvs.width = side; cvs.height = side; }
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
-    const rect = loupeSourceRect(world, sampleScale, state.zoom, LOUPE_SIZE, LOUPE_MAGNIFY);
+    const local = { x: world.x - sampleRect.x, y: world.y - sampleRect.y };
+    const rect = loupeSourceRect(local, sampleScale, state.zoom, LOUPE_SIZE, LOUPE_MAGNIFY);
     ctx.clearRect(0, 0, side, side);
     ctx.imageSmoothingEnabled = false;
-    // 画布外区域留白，保证圆形镜面完整
-    ctx.fillStyle = 'rgba(255,255,255,.92)';
+    // 画板外区域用舞台底色打底，镜面与工作区观感一致
+    const stage = stageRgb();
+    ctx.fillStyle = rgbaToHex(stage[0], stage[1], stage[2]);
     ctx.fillRect(0, 0, side, side);
     ctx.drawImage(src, rect.x, rect.y, rect.size, rect.size, 0, 0, side, side);
     // 十字准心：白色描边 + 深色细线，任何底色上都能看清
@@ -179,16 +221,17 @@ function drawLoupe(world: Point): void {
 
 function showHoverAt(clientX: number, clientY: number): void {
     const world = clientToWorld(clientX, clientY);
-    if (!insideCanvasWorld(world, state.model.canvas.w, state.model.canvas.h)) {
-        hideEyedropperHover();
+    placeLoupe(clientX, clientY);
+    // 画布内外都能取色；平移 / 缩放任超出取样区域时重建一次
+    if (sampleCanvas && insideSampleRect(world)) {
+        applyTipHex(sampleCanvas, world);
+        drawLoupe(world);
         return;
     }
-    placeLoupe(clientX, clientY);
-    if (sampleCanvas) { applyTipHex(sampleCanvas, world); drawLoupe(world); return; }
     paintTip(null, true);
     hideLoupe();
     const seq = ++hoverSeq;
-    void buildSampleCanvas().then(c => {
+    void buildSampleCanvas(true).then(c => {
         if (seq !== hoverSeq || state.tool !== 'eyedropper') return;
         if (!c) { hideEyedropperHover(); return; }
         applyTipHex(c, world);
@@ -215,18 +258,14 @@ export function hideEyedropperHover(): void {
     shownHex = null;
 }
 
-/** 画布点击取色：每次重新渲染取样画布，确保取到当前画面的颜色 */
+/** 点击取色：画布内外任意位置都可以取（画板外取到舞台底色），每次重新渲染取样画布 */
 export async function pickEyedropperAt(e: PointerEvent): Promise<void> {
     const world = clientToWorld(e.clientX, e.clientY);
-    if (!insideCanvasWorld(world, state.model.canvas.w, state.model.canvas.h)) {
-        toast('请在画布范围内取色', 'error');
-        return;
-    }
     hideEyedropperHover();
     const c = await buildSampleCanvas(true);
     const hex = c ? readHex(c, world) : null;
     if (!hex) {
-        toast('该位置是透明区域，未吸取到颜色', 'error');
+        toast('该位置暂时无法取色，请重试', 'error');
         return;
     }
     useColor(hex);

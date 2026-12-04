@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { insideCanvasWorld, loupeSourceRect, rgbaToHex, samplePixelHex, worldToSamplePixel } from '../src/color-sample';
+import { insideCanvasWorld, loupeSourceRect, parseCssColorRgb, rgbaToHex, samplePixelHex, samplePixelHexOver, worldToSamplePixel } from '../src/color-sample';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -49,6 +49,29 @@ describe('吸管取色像素工具', () => {
         expect(atHalf.size).toBeCloseTo(7.75);
         expect(atHalf.x).toBeCloseTo(50 - 3.875);
     });
+
+    it('解析舞台底色：十六进制与 rgb()/rgba()', () => {
+        expect(parseCssColorRgb('#e9ecf4')).toEqual([233, 236, 244]);
+        expect(parseCssColorRgb('#fff')).toEqual([255, 255, 255]);
+        expect(parseCssColorRgb('rgb(233, 236, 244)')).toEqual([233, 236, 244]);
+        // 半透明与白色合成
+        expect(parseCssColorRgb('rgba(0, 0, 0, 0.5)')).toEqual([127.5, 127.5, 127.5]);
+        expect(parseCssColorRgb('rgba(0, 0, 0, 0)')).toBeNull();
+        expect(parseCssColorRgb('transparent')).toBeNull();
+    });
+
+    it('画板外透明像素按舞台底色合成，半透明按 alpha 混合', () => {
+        const stage: [number, number, number] = [233, 236, 244];
+        const transparent = new Uint8ClampedArray([0, 0, 0, 0]);
+        expect(samplePixelHexOver(transparent, 1, 0, 0, stage)).toBe('#E9ECF4');
+        const opaque = new Uint8ClampedArray([255, 0, 0, 255]);
+        expect(samplePixelHexOver(opaque, 1, 0, 0, stage)).toBe('#FF0000');
+        const half = new Uint8ClampedArray([255, 0, 0, 128]);
+        const mixed = samplePixelHexOver(half, 1, 0, 0, stage);
+        expect(mixed).not.toBeNull();
+        expect(mixed).toMatch(/^#[0-9A-F]{6}$/);
+        expect(samplePixelHexOver(opaque, 1, 5, 0, stage)).toBeNull();
+    });
 });
 
 describe('吸管工具：取色期间保留画布缩放', () => {
@@ -92,6 +115,19 @@ describe('吸管工具：取色期间保留画布缩放', () => {
         const css = read('../style.css');
         expect(css).toContain('.eyedropper-loupe.on');
         expect(css).toContain('image-rendering: pixelated');
+    });
+
+    it('解除画板范围限制：取样覆盖可见工作区，画板外按舞台底色合成', () => {
+        const src = read('../src/eyedropper.ts');
+        expect(src).toContain('function visibleWorldBounds(');
+        expect(src).toContain('backgroundRect: { x: 0, y: 0, w: cw, h: ch }');
+        expect(src).toContain('samplePixelHexOver');
+        expect(src).toContain('function stageRgb(');
+        expect(src).not.toContain('请在画布范围内取色');
+        expect(src).not.toContain('insideCanvasWorld(world');
+        const exporter = read('../src/exporter.ts');
+        expect(exporter).toContain('backgroundRect?: { x: number; y: number; w: number; h: number }');
+        expect(exporter).toContain('else if (o.backgroundRect)');
     });
 
     it('吸管模式可用 I 进入、Esc 退出', () => {

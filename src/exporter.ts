@@ -21,6 +21,8 @@ export interface ExportOpts {
     opaqueBackground?: string | null;
     /** 复用调用方提供的画布（如吸管取样画布），避免反复分配大画布 */
     canvas?: HTMLCanvasElement;
+    /** 仅在指定世界矩形内绘制画布背景（吸管取样画布大于画板时，画板外保持透明） */
+    backgroundRect?: { x: number; y: number; w: number; h: number };
 }
 
 export function paintFill(ctx: CanvasRenderingContext2D, fill: Fill, w: number, h: number): void {
@@ -362,6 +364,15 @@ export async function renderModelToCanvas(scale: number, opts?: ExportOpts): Pro
     ctx.__exportScale = scale;
     ctx.scale(scale, scale);
     if (o.opaqueBackground) { ctx.fillStyle = o.opaqueBackground; ctx.fillRect(0, 0, bounds.w, bounds.h); }
+    else if (o.backgroundRect) {
+        // 只画板范围内铺背景，画板外保持透明（供吸管取样还原舞台底色）
+        const r = o.backgroundRect;
+        ctx.save();
+        ctx.translate(r.x - bounds.x, r.y - bounds.y);
+        paintFill(ctx, state.model.canvas.background, r.w, r.h);
+        ctx.fillRect(0, 0, r.w, r.h);
+        ctx.restore();
+    }
     else if (!o.transparent) {
         paintFill(ctx, state.model.canvas.background, bounds.w, bounds.h);
         ctx.fillRect(0, 0, bounds.w, bounds.h);
