@@ -1189,9 +1189,11 @@ export function endInteraction(e?: PointerEvent): void {
         const el = getEl(p.id);
         if (el && el.type === 'curve') toggleCurveNodeType(el, p.i);
     }
+    // 仅含文字的选中项：单击只保持选中，不进入变换模式，避免选框误变大
     if (it.kind === 'drag' && it.secondClick && e?.type === 'pointerup'
         && Math.hypot(e.clientX - it.startX, e.clientY - it.startY) < 4) {
-        setTransformMode(!state.transformMode);
+        const hasTextSelected = it.items.some(d => { const el = getEl(d.id); return !!el && el.type === 'text'; });
+        if (!hasTextSelected) setTransformMode(!state.transformMode);
     }
     if (it.kind === 'textcreate') {
         $('selectionBox').style.display = 'none';
