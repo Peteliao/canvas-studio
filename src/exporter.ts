@@ -59,7 +59,7 @@ export function layoutText(el: CanvasElement, maxW: number, measure: (run: TextR
     el.text!.runs.forEach(run => {
         run.text.split('\n').forEach((part, pi) => {
             if (pi > 0) newline(true);
-            if (!part) return;
+            if (!part || !part.trim()) return;
             (part.match(TEXT_ATOM_RE) || []).forEach(atom => {
                 const w = measure(run, atom);
                 if (cur + w > cap() + 0.5 && cur > 0) {
