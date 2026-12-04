@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+// utils / model / state 存在循环依赖，以 state 为入口先加载
+import '../src/state';
+import { makeText } from '../src/model';
+import { autoTextCap, AUTO_TEXT_MAX_WIDTH, textLineHeight } from '../src/text-baseline';
+
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+describe('文本框不再自动撑得过大', () => {
+    it('实际行高计入行间距（px）', () => {
+        expect(textLineHeight(30, 1.2, 0)).toBeCloseTo(36);
+        expect(textLineHeight(30, 1.2, 8)).toBeCloseTo(44);
+        expect(textLineHeight(20, 1.5, -3)).toBeCloseTo(27);
+    });
+
+    it('自动宽度上限受画布宽度约束', () => {
+        expect(AUTO_TEXT_MAX_WIDTH).toBe(600);
+        expect(autoTextCap(1200)).toBe(600);
+        expect(autoTextCap(420)).toBe(380);
+        expect(autoTextCap(100)).toBe(120);
+    });
+
+    it('makeText 行间距默认 0 并限幅 0–100', () => {
+        expect(makeText({}).lineSpacing).toBe(0);
+        expect(makeText({ lineSpacing: 12 }).lineSpacing).toBe(12);
+        expect(makeText({ lineSpacing: -5 }).lineSpacing).toBe(0);
+        expect(makeText({ lineSpacing: 500 }).lineSpacing).toBe(100);
+    });
+
+    it('长文本超过上限后转为定宽自动高度，编辑时收回固定框多余高度', () => {
+        const src = read('../src/render.ts');
+        expect(src).toContain('if (nw > cap) {');
+        expect(src).toContain("t.sizeMode = 'autoH';");
+        expect(src).toContain('export function applyAutoSize(el: CanvasElement, shrinkFixed = false)');
+        expect(src).toContain('(shrinkFixed && needH < el.h)');
+        const richtext = read('../src/richtext.ts');
+        expect(richtext).toContain('applyAutoSize(el, true);');
+    });
+});
+
+describe('段落文本行间距调整功能', () => {
+    it('检查器提供行间距输入并接入样式更新', () => {
+        expect(read('../index.html')).toContain('id="lineSpacingInput"');
+        expect(read('../src/actions.ts')).toContain("lineSpacingInput: () => updateTextStyle('lineSpacing'),");
+        expect(read('../src/panel.ts')).toContain("$<HTMLInputElement>('lineSpacingInput').value = String(t.lineSpacing);");
+        const richtext = read('../src/richtext.ts');
+        expect(richtext).toContain("prop === 'lineSpacing'");
+        expect(richtext).toContain("t.lineSpacing = clamp(finite($<HTMLInputElement>('lineSpacingInput').value, t.lineSpacing), 0, 100);");
+    });
+
+    it('编辑器、PNG 导出与 SVG 导出都计入行间距', () => {
+        const render = read('../src/render.ts');
+        expect(render).toContain("container.style.lineHeight = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing) + 'px';");
+        const exporter = read('../src/exporter.ts');
+        expect(exporter).toContain('const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);');
+        expect(exporter).toContain('t.lineHeight + t.lineSpacing / Math.max(1, t.fontSize)');
+        const vector = read('../src/vector-export.ts');
+        expect(vector).toContain('const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);');
+    });
+
+    it('样式刷复制文本时同步行间距', () => {
+        expect(read('../src/selectiontools.ts')).toContain('t.lineSpacing = s.lineSpacing;');
+    });
+});

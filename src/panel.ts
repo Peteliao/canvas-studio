@@ -253,6 +253,7 @@ export function updatePropPanel(el: CanvasElement | null): void {
         const t = el.text!;
         $<HTMLInputElement>('fontSizeInput').value = String(t.fontSize);
         $<HTMLInputElement>('lineHeightInput').value = String(t.lineHeight);
+        $<HTMLInputElement>('lineSpacingInput').value = String(t.lineSpacing);
         $<HTMLInputElement>('letterSpacingInput').value = String(t.letterSpacing);
         $<HTMLInputElement>('paraSpacingInput').value = String(t.paraSpacing);
         $<HTMLInputElement>('textIndentInput').value = String(t.indent);

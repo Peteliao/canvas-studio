@@ -24,7 +24,7 @@ describe('导出位置一致性', () => {
         expect(textLineBaseline(20, 2, 17, 3)).toBeCloseTo(27);
         expect(textLineBaseline(20, 1, 17, 3)).toBeCloseTo(17);
         expect(exporter).toContain("ctx.textBaseline = 'alphabetic'");
-        expect(exporter).toContain('textLineBaseline(t.fontSize, t.lineHeight, ascent, descent)');
+        expect(exporter).toContain('textLineBaseline(t.fontSize, t.lineHeight + t.lineSpacing / Math.max(1, t.fontSize), ascent, descent)');
     });
 
     it('导出边界在文本尺寸修复后计算', () => {

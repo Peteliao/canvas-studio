@@ -859,7 +859,10 @@
                 <div class="prop-item" title="字号"><div class="prop-icon">T</div><input type="number" id="fontSizeInput" class="prop-input" aria-label="字号"></div>
                 <div class="prop-item" title="行高"><div class="prop-icon"><svg class="ic"><use href="#i-text-height"/></svg></div><input type="number" id="lineHeightInput" class="prop-input" step="0.1" aria-label="行高"></div>
               </div>
-              <div class="prop-item" title="字间距"><div class="prop-icon"><svg class="ic"><use href="#i-text-width"/></svg></div><input type="number" id="letterSpacingInput" class="prop-input" aria-label="字间距"></div>
+              <div class="geo-row" style="margin-top:8px;">
+                <div class="prop-item" title="行间距：每行之间额外增加的像素（段落文本多行时生效）"><div class="prop-icon">↕</div><input type="number" id="lineSpacingInput" class="prop-input" min="0" max="100" aria-label="行间距"></div>
+                <div class="prop-item" title="字间距"><div class="prop-icon"><svg class="ic"><use href="#i-text-width"/></svg></div><input type="number" id="letterSpacingInput" class="prop-input" aria-label="字间距"></div>
+              </div>
               <div class="geo-row" style="margin-top:8px;">
                 <div class="prop-item" title="段落间距：每个段落之后的额外留白"><div class="prop-icon"><svg class="ic"><use href="#i-paragraph"/></svg></div><input type="number" id="paraSpacingInput" class="prop-input" min="0" max="300" aria-label="段落间距"></div>
                 <div class="prop-item" title="首行缩进：每个段落第一行的缩进量"><div class="prop-icon"><svg class="ic"><use href="#i-indent"/></svg></div><input type="number" id="textIndentInput" class="prop-input" min="0" max="600" aria-label="首行缩进"></div>

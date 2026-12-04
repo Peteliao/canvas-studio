@@ -290,6 +290,7 @@ export function bindDelegates(): void {
         textSizeMode: () => updateTextSizeMode(),
         fontSizeInput: () => updateTextStyle('size'),
         lineHeightInput: () => updateTextStyle('lineHeight'),
+        lineSpacingInput: () => updateTextStyle('lineSpacing'),
         letterSpacingInput: () => updateTextStyle('spacing'),
         paraSpacingInput: () => updateTextStyle('paraSpacing'),
         textIndentInput: () => updateTextStyle('indent'),

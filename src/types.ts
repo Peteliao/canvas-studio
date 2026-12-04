@@ -69,6 +69,8 @@ export interface TextStyle {
     fontFamily: string;
     fontWeight: FontWeight;
     lineHeight: number;
+    /** 行间距（px）：每行之间额外增加的间距，与倍数行高叠加 */
+    lineSpacing: number;
     letterSpacing: number;
     /** 段落间距（px），作用于每个段落之后 */
     paraSpacing: number;

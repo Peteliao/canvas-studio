@@ -112,6 +112,7 @@ export function makeText(raw: unknown): TextStyle {
         fontFamily: typeof o.fontFamily === 'string' && o.fontFamily.length < 200 ? o.fontFamily : 'sans-serif',
         fontWeight: enumOf<FontWeight>([100, 300, 400, 500, 700, 900], o.fontWeight, 400),
         lineHeight: clamp(finite(o.lineHeight, 1.2), 0.3, 5),
+        lineSpacing: clamp(finite(o.lineSpacing, 0), 0, 100),
         letterSpacing: clamp(finite(o.letterSpacing, 0), -20, 100),
         paraSpacing: clamp(finite(o.paraSpacing, 0), 0, 300),
         indent: clamp(finite(o.indent, 0), 0, 600),

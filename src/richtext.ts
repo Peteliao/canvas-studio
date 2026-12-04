@@ -93,7 +93,8 @@ export function finishTextEdit(): void {
             }
             el.text!.runs = parseRuns(tc);
             delete el.legacyTextLayoutPreserved;
-            applyAutoSize(el);
+            // 编辑结束时收回固定框多余高度，避免删减文字后留下遮挡其它物件的大空框
+            applyAutoSize(el, true);
             renderRuns(tc, el);
         }
         d.classList.remove('editing');
@@ -112,7 +113,7 @@ export function onTextInput(): void {
     if (!tc) return;
     el.text!.runs = parseRuns(tc);
     delete el.legacyTextLayoutPreserved;
-    applyAutoSize(el);
+    applyAutoSize(el, true);
     syncNode(el, d);
     syncGeoInputs(el);
     updateTextStats(el);
@@ -175,6 +176,7 @@ export function updateTextStyle(prop: string, explicitValue?: string): void {
             t.fontWeight = WEIGHTS.includes(w) ? w as FontWeight : 400;
         } else if (prop === 'size') t.fontSize = clamp(finite(explicitValue !== undefined ? explicitValue : $<HTMLInputElement>('fontSizeInput').value, t.fontSize), 1, 500);
         else if (prop === 'lineHeight') t.lineHeight = clamp(finite($<HTMLInputElement>('lineHeightInput').value, t.lineHeight), 0.3, 5);
+        else if (prop === 'lineSpacing') t.lineSpacing = clamp(finite($<HTMLInputElement>('lineSpacingInput').value, t.lineSpacing), 0, 100);
         else if (prop === 'spacing') t.letterSpacing = clamp(finite($<HTMLInputElement>('letterSpacingInput').value, 0), -20, 100);
         else if (prop === 'paraSpacing') t.paraSpacing = clamp(finite($<HTMLInputElement>('paraSpacingInput').value, t.paraSpacing), 0, 300);
         else if (prop === 'indent') t.indent = clamp(finite($<HTMLInputElement>('textIndentInput').value, t.indent), 0, 600);

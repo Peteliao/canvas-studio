@@ -214,6 +214,7 @@ function applyTextStyleFrom(source: CanvasElement, target: CanvasElement, mode: 
     if (mode === 'textSize' || mode === 'textAll') {
         t.fontSize = s.fontSize;
         t.lineHeight = s.lineHeight;
+        t.lineSpacing = s.lineSpacing;
     }
     if (mode === 'textWeight' || mode === 'textAll') t.fontWeight = s.fontWeight;
     if (mode === 'textSpacing' || mode === 'textAll') {

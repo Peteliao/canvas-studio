@@ -5,7 +5,7 @@ import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
 import { capShaftInset, drawLineCaps, lineCapPaint } from './linecaps';
 import { canvasTextWidth, repairTextFit, measureTextDom } from './render';
-import { textLineBaseline } from './text-baseline';
+import { textLineBaseline, textLineHeight } from './text-baseline';
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
 import { buildPDF, buildSVG } from './vector-export';
@@ -94,7 +94,7 @@ function textPaintStyle(ctx: CanvasRenderingContext2D, el: CanvasElement, color:
 
 function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill', maxW = el.w): void {
     const t = el.text!;
-    const lh = t.fontSize * t.lineHeight;
+    const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.lineJoin = 'round';
@@ -115,7 +115,7 @@ function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: Te
             const m = ctx.measureText('中文Hg');
             const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || t.fontSize * 0.85;
             const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || t.fontSize * 0.15;
-            const baseline = y + textLineBaseline(t.fontSize, t.lineHeight, ascent, descent);
+            const baseline = y + textLineBaseline(t.fontSize, t.lineHeight + t.lineSpacing / Math.max(1, t.fontSize), ascent, descent);
             if (mode === 'fill') ctx.fillStyle = textPaintStyle(ctx, el, r.color || (el.fill.enabled ? el.fill.color : 'rgba(0,0,0,0)'));
             else if (mode === 'mask') ctx.fillStyle = '#000';
             // 逐字符绘制以支持字间距

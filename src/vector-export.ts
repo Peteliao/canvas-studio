@@ -6,6 +6,7 @@ import { fillStops, gradientDefMarkup, hexToRgba, lineHeightFor, strokeDefMarkup
 import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { canvasTextWidth, textMeasureCtx } from './render';
 import { layoutText } from './exporter';
+import { textLineHeight } from './text-baseline';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill } from './types';
 import { svgAssetURL } from './svg-edit';
@@ -84,7 +85,7 @@ export function buildSVG(opts: SVGExportOpts): string {
             const t = el.text!;
             const ctx = textMeasureCtx();
             const lines = layoutText(el, el.w, (run, text) => canvasTextWidth(ctx, t, run, text));
-            const lh = t.fontSize * t.lineHeight;
+            const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);
             const buildSpans = (mask: boolean, maskFill = '#fff'): string => {
                 const out: string[] = [];
                 let lineY = 0;

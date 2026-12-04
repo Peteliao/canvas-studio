@@ -3,3 +3,14 @@ export function textLineBaseline(fontSize: number, lineHeight: number, ascent: n
     const lh = fontSize * lineHeight;
     return (lh - ascent - descent) / 2 + ascent;
 }
+
+/** 实际行高 = 字号 × 倍数行高 + 额外行间距（px），编辑器与导出共用 */
+export function textLineHeight(fontSize: number, lineHeight: number, lineSpacing = 0): number {
+    return fontSize * lineHeight + lineSpacing;
+}
+
+/** 自动宽高文本框的最大宽度：超过即改为定宽换行 + 自动高度，避免选取框撑满画布 */
+export const AUTO_TEXT_MAX_WIDTH = 600;
+export function autoTextCap(canvasW: number): number {
+    return Math.max(120, Math.min(AUTO_TEXT_MAX_WIDTH, canvasW - 40));
+}

@@ -7,6 +7,7 @@ import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDash
 import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor, gradientToFill, lineDashMask, lineDotMask, wavyGradientDataURI } from './style';
 import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { fillDefs } from './vector-export';
+import { autoTextCap, textLineHeight } from './text-baseline';
 import { fontForRun, layoutText, textStrokeLayers } from './exporter';
 import { finishTextEdit } from './richtext';
 import { scheduleCommit } from './history';
@@ -123,7 +124,7 @@ export function renderRuns(container: HTMLElement, el: CanvasElement): void {
     container.style.fontSize = t.fontSize + 'px';
     container.style.fontFamily = t.fontFamily;
     container.style.fontWeight = String(t.fontWeight);
-    container.style.lineHeight = String(t.lineHeight);
+    container.style.lineHeight = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing) + 'px';
     container.style.letterSpacing = t.letterSpacing + 'px';
     container.style.textAlign = t.align;
     container.style.textIndent = t.indent > 0 ? t.indent + 'px' : '0';
@@ -195,34 +196,51 @@ function italicRightOverhang(t: TextStyle): number {
     });
     return Math.min(t.fontSize * 0.25, over);
 }
-/** 自动尺寸：取 DOM 与导出排版两者较大值，保证编辑器和导出都不裁切 */
-export function applyAutoSize(el: CanvasElement): void {
+/**
+ * 自动尺寸：取 DOM 与导出排版两者较大值，保证编辑器和导出都不裁切。
+ * shrinkFixed=true 仅在编辑文字时收回固定框的多余高度，避免删减内容后留下大空框。
+ */
+export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
     const t = el.text!;
-    const mode: TextSizeMode = t.sizeMode || 'fixed';
-    const lh = t.fontSize * t.lineHeight;
-    const maxW = mode === 'autoWH' ? 1e9 : el.w;
-    const dom = measureTextDom(el, mode === 'autoWH' ? null : el.w);
+    let mode: TextSizeMode = t.sizeMode || 'fixed';
+    const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);
     const ctx = textMeasureCtx();
+    if (mode === 'autoWH') {
+        const dom = measureTextDom(el, null);
+        const lines = layoutText(el, 1e9, (run, text) => canvasTextWidth(ctx, t, run, text));
+        const canvasW = lines.reduce((m, ln) => {
+            const total = ln.reduce((a, tok) => a + tok.w, 0);
+            return Math.max(m, total + (ln.paraStart ? t.indent : 0));
+        }, 0);
+        const nw = round2(Math.max(20, dom.w, canvasW) + italicRightOverhang(t));
+        const cap = autoTextCap(state.model.canvas.w);
+        if (nw > cap) {
+            // 长文本：不再无限横向撑开，切换到定宽 + 自动高度并换行
+            t.sizeMode = 'autoH';
+            mode = 'autoH';
+            if (t.align === 'center' || t.align === 'right') {
+                el.x = round2(el.x + (t.align === 'center' ? (el.w - cap) / 2 : el.w - cap));
+            }
+            el.w = cap;
+        } else {
+            const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
+            const needH = round2(Math.max(lh, dom.h, lines.length * lh + paraBreaks * t.paraSpacing));
+            // 居中/右对齐时以对侧为锚补偿 x，自动紧贴不移动文字视觉位置
+            if (nw !== el.w && (t.align === 'center' || t.align === 'right')) {
+                el.x = round2(el.x + (t.align === 'center' ? (el.w - nw) / 2 : el.w - nw));
+            }
+            el.w = nw;
+            el.h = needH;
+            return;
+        }
+    }
+    // 固定宽度下内容超出时增高；编辑文字时允许收回，避免删减内容后留下大空框
+    const maxW = Math.max(1, el.w);
+    const dom = measureTextDom(el, maxW);
     const lines = layoutText(el, maxW, (run, text) => canvasTextWidth(ctx, t, run, text));
     const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
-    const canvasH = lines.length * lh + paraBreaks * t.paraSpacing;
-    const canvasW = lines.reduce((m, ln) => {
-        const total = ln.reduce((a, tok) => a + tok.w, 0);
-        return Math.max(m, total + (ln.paraStart ? t.indent : 0));
-    }, 0);
-    const needH = round2(Math.max(lh, dom.h, canvasH));
-    if (mode === 'autoWH') {
-        const nw = round2(Math.max(20, dom.w, canvasW) + italicRightOverhang(t));
-        // 居中/右对齐时以对侧为锚补偿 x，自动紧贴不移动文字视觉位置
-        if (nw !== el.w && (t.align === 'center' || t.align === 'right')) {
-            el.x = round2(el.x + (t.align === 'center' ? (el.w - nw) / 2 : el.w - nw));
-        }
-        el.w = nw;
-        el.h = needH;
-        return;
-    }
-    // 固定宽度下内容超出时只增高、不缩回，避免覆盖手动设定的尺寸
-    if (mode === 'autoH' || needH > el.h) el.h = needH;
+    const needH = round2(Math.max(lh, dom.h, lines.length * lh + paraBreaks * t.paraSpacing));
+    if (mode === 'autoH' || needH > el.h || (shrinkFixed && needH < el.h)) el.h = needH;
 }
 
 /** 手动缩放前记住自动模式，离开选中后再恢复紧贴内容 */
