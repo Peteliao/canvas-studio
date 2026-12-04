@@ -35,6 +35,8 @@ export interface Fill {
     posX: number;
     posY: number;
     alpha: number;
+    /** 组合整体渐变的原始组级色标；成员 stops 为映射后的本地色标 */
+    groupStops?: GradientStop[];
 }
 /** 透明渐变：沿导线从 start 位置的不透明过渡到 end 位置的透明，step 为导线刻度间隔 */
 export interface TransparencyGradient {

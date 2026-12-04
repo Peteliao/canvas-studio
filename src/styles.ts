@@ -1,7 +1,8 @@
 import { state } from './state';
-import { $, clamp, cloneStops, finite } from './utils';
+import { $, clamp, cloneStops, finite, round2 } from './utils';
 import { makeFill, makeLine, selectedEls } from './model';
-import { applyEffectTint, fillToCSS, lineHeightFor } from './style';
+import { applyEffectTint, fillToCSS, lineHeightFor, sampleGradientStop } from './style';
+import { getAABB } from './geometry';
 import { syncElement } from './render';
 import { scheduleCommit } from './history';
 import { showOnly } from './panel';
@@ -9,8 +10,85 @@ import { currentLineStyle, currentWavyDash } from './interaction';
 import { applyInlineStyle } from './richtext';
 import { drawMeasure } from './measure';
 import { syncPaintStrokeWidth } from './railstroke';
-import type { FillMode, GradientStop } from './types';
+import type { AABB, CanvasElement, FillMode, GradientStop } from './types';
 
+interface FillUnit { members: CanvasElement[]; fillable: CanvasElement[]; box: AABB }
+function isFillableShape(el: CanvasElement): boolean {
+    return !el.locked && el.type !== 'text' && el.type !== 'line' && el.type !== 'curve';
+}
+function fillUnits(els: readonly CanvasElement[]): FillUnit[] {
+    const groups = new Map<string, CanvasElement[]>();
+    els.forEach(el => {
+        const key = el.groupId ? 'g:' + el.groupId : 'el:' + el.id;
+        const members = groups.get(key);
+        if (members) members.push(el);
+        else groups.set(key, [el]);
+    });
+    return Array.from(groups.values()).map(members => {
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        members.forEach(el => {
+            const b = getAABB(el);
+            left = Math.min(left, b.left); top = Math.min(top, b.top);
+            right = Math.max(right, b.right); bottom = Math.max(bottom, b.bottom);
+        });
+        const box: AABB = { left, top, right, bottom, w: right - left, h: bottom - top,
+            cx: (left + right) / 2, cy: (top + bottom) / 2 };
+        return { members, fillable: members.filter(isFillableShape), box };
+    }).filter(unit => unit.fillable.length > 0);
+}
+function unitGlobalStops(unit: FillUnit, provided?: readonly GradientStop[]): GradientStop[] {
+    if (provided && provided.length >= 2) return cloneStops([...provided]);
+    for (const el of unit.fillable) {
+        if (el.fill.groupStops && el.fill.groupStops.length >= 2) return cloneStops(el.fill.groupStops);
+        if (el.fill.stops && el.fill.stops.length >= 2) return cloneStops(el.fill.stops);
+    }
+    return [];
+}
+/** 把组级渐变映射到单个成员的本地 0–100%，使组合看起来是一整块渐变 */
+function localGradientStops(unit: FillUnit, el: CanvasElement, global: GradientStop[], mode: FillMode, angle: number): GradientStop[] {
+    if (unit.members.length <= 1 || mode !== 'linear') return cloneStops(global);
+    const b = getAABB(el);
+    const rad = angle * Math.PI / 180;
+    const sin = Math.sin(rad), cos = Math.cos(rad);
+    const dirX = sin, dirY = -cos;
+    const groupLen = Math.abs(unit.box.w * sin) + Math.abs(unit.box.h * cos);
+    const elLen = Math.abs(b.w * sin) + Math.abs(b.h * cos);
+    if (groupLen < 0.001 || elLen < 0.001) return cloneStops(global);
+    const proj = (b.cx - unit.box.cx) * dirX + (b.cy - unit.box.cy) * dirY;
+    const p0 = 50 + (proj - elLen / 2) / groupLen * 100;
+    const p1 = 50 + (proj + elLen / 2) / groupLen * 100;
+    if (p1 - p0 < 0.001) return cloneStops(global);
+    const out: GradientStop[] = [{ ...sampleGradientStop(global, p0), pos: 0 }];
+    global.forEach(s => {
+        if (s.pos > p0 + 0.001 && s.pos < p1 - 0.001) {
+            out.push({ ...s, pos: round2((s.pos - p0) / (p1 - p0) * 100) });
+        }
+    });
+    out.push({ ...sampleGradientStop(global, p1), pos: 100 });
+    return out;
+}
+function applyUnitGradient(unit: FillUnit, mode: FillMode, angle: number, posX: number, posY: number, global: GradientStop[]): void {
+    if (global.length < 2) return;
+    unit.fillable.forEach(el => {
+        const b = getAABB(el);
+        el.fill.enabled = true;
+        el.fill.mode = mode;
+        el.fill.angle = angle;
+        if (unit.members.length > 1 && (mode === 'radial' || mode === 'conic')) {
+            el.fill.posX = clamp((unit.box.cx - b.left) / Math.max(1, b.w) * 100, 0, 100);
+            el.fill.posY = clamp((unit.box.cy - b.top) / Math.max(1, b.h) * 100, 0, 100);
+        } else {
+            el.fill.posX = posX;
+            el.fill.posY = posY;
+        }
+        el.fill.stops = localGradientStops(unit, el, global, mode, angle);
+        el.fill.start = el.fill.stops[0].color;
+        el.fill.end = el.fill.stops[el.fill.stops.length - 1].color;
+        if (unit.members.length > 1) el.fill.groupStops = cloneStops(global);
+        else delete el.fill.groupStops;
+        syncElement(el.id);
+    });
+}
 export function updateCanvasBg(source?: string): void {
     const c = state.model.canvas;
     const mode = $<HTMLSelectElement>('bgType').value as FillMode;
@@ -39,38 +117,35 @@ export function toggleBgMode(): void {
 }
 
 export function updateElementBackground(source?: string): void {
-    const els = selectedEls().filter(e => !e.locked && e.type !== 'text' && e.type !== 'line' && e.type !== 'curve');
     if (source === 'slider') $<HTMLInputElement>('elGradAngleInput').value = $<HTMLInputElement>('elGradAngle').value;
     if (source === 'number') $<HTMLInputElement>('elGradAngle').value = $<HTMLInputElement>('elGradAngleInput').value;
     const mode = $<HTMLSelectElement>('elBgType').value as FillMode;
     const angle = clamp(finite($<HTMLInputElement>('elGradAngleInput').value, 90), 0, 360);
     const posX = clamp(finite($<HTMLInputElement>('elGradPosX').value, 50), 0, 100);
     const posY = clamp(finite($<HTMLInputElement>('elGradPosY').value, 50), 0, 100);
-    els.forEach(e => {
-        e.fill.enabled = true;
-        e.fill.mode = mode;
-        e.fill.angle = angle;
-        e.fill.posX = posX;
-        e.fill.posY = posY;
-        if (!e.fill.stops || e.fill.stops.length < 2) {
-            e.fill.stops = [{ color: e.fill.start, pos: 0 }, { color: e.fill.end, pos: 100 }];
+    fillUnits(selectedEls()).forEach(unit => {
+        if (mode === 'solid') {
+            unit.fillable.forEach(e => {
+                e.fill.enabled = true;
+                e.fill.mode = mode;
+                e.fill.angle = angle;
+                e.fill.posX = posX;
+                e.fill.posY = posY;
+                delete e.fill.groupStops;
+                syncElement(e.id);
+            });
+            return;
         }
-        e.fill.start = e.fill.stops[0].color;
-        e.fill.end = e.fill.stops[e.fill.stops.length - 1].color;
-        syncElement(e.id);
+        applyUnitGradient(unit, mode, angle, posX, posY, unitGlobalStops(unit));
     });
     scheduleCommit();
 }
-/** 渐变色标编辑：写入全部选中普通形状，保留各自模式与透明度 */
+/** 渐变色标编辑：按组合整体映射，未组合物件各自写入 */
 export function updateElementGradientStops(stops: GradientStop[]): void {
-    const els = selectedEls().filter(e => !e.locked && e.type !== 'text' && e.type !== 'line' && e.type !== 'curve');
-    if (!els.length || stops.length < 2) return;
-    els.forEach(e => {
-        e.fill.enabled = true;
-        e.fill.stops = cloneStops(stops);
-        e.fill.start = stops[0].color;
-        e.fill.end = stops[stops.length - 1].color;
-        syncElement(e.id);
+    if (stops.length < 2) return;
+    fillUnits(selectedEls()).forEach(unit => {
+        const source = unit.fillable[0];
+        applyUnitGradient(unit, source.fill.mode, source.fill.angle, source.fill.posX, source.fill.posY, cloneStops(stops));
     });
     scheduleCommit(120);
 }

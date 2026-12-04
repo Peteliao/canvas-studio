@@ -26,7 +26,7 @@ export function makeFill(raw: unknown): Fill {
         { color: validColor(o.start, '#ffffff'), pos: 0 },
         { color: validColor(o.end, '#dddddd'), pos: 100 }
     ];
-    return {
+    const fill: Fill = {
         enabled: o.enabled !== false,
         mode: enumOf(FILL_MODES, o.mode, 'solid'),
         color: validColor(o.color, '#cccccc'),
@@ -38,6 +38,9 @@ export function makeFill(raw: unknown): Fill {
         posY: clamp(finite(o.posY, 50), 0, 100),
         alpha: clamp(finite(o.alpha, 1), 0, 1)
     };
+    const groupStops = normalizeStops(o.groupStops);
+    if (groupStops) fill.groupStops = groupStops;
+    return fill;
 }
 export function makeTransparency(raw: unknown): TransparencyGradient | null {
     if (!raw || typeof raw !== 'object') return null;

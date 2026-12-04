@@ -41,12 +41,13 @@ export function syncBackgroundControls(): void {
     setIcon(btn, state.canvasRatioLocked ? 'link' : 'unlink');
 }
 export function syncElBackgroundControls(f: Fill): void {
+    const viewFill = f.groupStops && f.groupStops.length >= 2 ? { ...f, stops: f.groupStops } : f;
     $<HTMLSelectElement>('elBgType').value = f.mode;
     $<HTMLInputElement>('elColorInput').value = f.color;
     $<HTMLInputElement>('elColorHex').value = f.color.toUpperCase();
     $<HTMLInputElement>('elAlphaInput').value = String(Math.round(clamp(finite(f.alpha, 1), 0, 1) * 100));
     $('elAlphaVal').textContent = $<HTMLInputElement>('elAlphaInput').value + '%';
-    setFillGradientStops(fillStops(f));
+    setFillGradientStops(fillStops(viewFill));
     $<HTMLInputElement>('elGradAngle').value = String(f.angle);
     $<HTMLInputElement>('elGradAngleInput').value = String(f.angle);
     $<HTMLInputElement>('elGradPosX').value = String(f.posX);

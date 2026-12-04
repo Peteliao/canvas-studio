@@ -43,29 +43,31 @@ export function fillStops(f: Fill): GradientStop[] {
 function cssStopList(stops: GradientStop[], alpha: number): string {
     return stops.map(s => `${hexToRgba(s.color, clamp(alpha * finite(s.alpha, 1), 0, 1))} ${round2(s.pos)}%`).join(', ');
 }
+/** 按位置采样渐变色标（颜色与 alpha 线性插值） */
+export function sampleGradientStop(stops: GradientStop[], pos: number): GradientStop {
+    const sorted = stops.slice().sort((a, b) => a.pos - b.pos);
+    if (!sorted.length) return { color: '#000000', pos, alpha: 1 };
+    if (pos <= sorted[0].pos) return { ...sorted[0], pos };
+    for (let i = 1; i < sorted.length; i++) {
+        const a = sorted[i - 1], b = sorted[i];
+        if (pos <= b.pos) {
+            const span = b.pos - a.pos;
+            const t = span <= 0 ? 1 : (pos - a.pos) / span;
+            return {
+                color: mixHex(a.color, b.color, t),
+                pos,
+                alpha: finite(a.alpha, 1) + (finite(b.alpha, 1) - finite(a.alpha, 1)) * t
+            };
+        }
+    }
+    return { ...sorted[sorted.length - 1], pos };
+}
 /** 在 0–100% 范围采样渐变，用于 Canvas/SVG 无法直接接收范围外色标时 */
 export function clampGradientStops(stops: GradientStop[], lo = 0, hi = 100): GradientStop[] {
     const sorted = stops.slice().sort((a, b) => a.pos - b.pos);
-    const sample = (pos: number): GradientStop => {
-        if (!sorted.length) return { color: '#000000', pos, alpha: 1 };
-        if (pos <= sorted[0].pos) return { ...sorted[0], pos };
-        for (let i = 1; i < sorted.length; i++) {
-            const a = sorted[i - 1], b = sorted[i];
-            if (pos <= b.pos) {
-                const span = b.pos - a.pos;
-                const t = span <= 0 ? 1 : (pos - a.pos) / span;
-                return {
-                    color: mixHex(a.color, b.color, t),
-                    pos,
-                    alpha: finite(a.alpha, 1) + (finite(b.alpha, 1) - finite(a.alpha, 1)) * t
-                };
-            }
-        }
-        return { ...sorted[sorted.length - 1], pos };
-    };
-    const out: GradientStop[] = [sample(lo)];
+    const out: GradientStop[] = [sampleGradientStop(sorted, lo)];
     sorted.forEach(s => { if (s.pos > lo + 0.001 && s.pos < hi - 0.001) out.push({ ...s }); });
-    out.push(sample(hi));
+    out.push(sampleGradientStop(sorted, hi));
     return out.filter((s, i) => i === 0 || Math.abs(s.pos - out[i - 1].pos) > 0.001
         || s.color !== out[i - 1].color || finite(s.alpha, 1) !== finite(out[i - 1].alpha, 1));
 }
