@@ -2,7 +2,7 @@ import { EXPORT_BLEND, MAX_EXPORT_PIXELS } from './constants';
 import { state } from './state';
 import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
-import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
+import { canvasGradient, fillStops, hexToRgba, lineHeightFor, sampleGradientStop, wavyDashSpec, wavyGeom } from './style';
 import { capShaftInset, drawLineCaps, lineCapPaint } from './linecaps';
 import { canvasTextWidth, repairTextFit, measureTextDom } from './render';
 import { textLineBaseline, textLineHeight } from './text-baseline';
@@ -85,11 +85,24 @@ export function layoutText(el: CanvasElement, maxW: number, measure: (run: TextR
 
 type TextPaintMode = 'fill' | 'stroke' | 'mask';
 
-function textPaintStyle(ctx: CanvasRenderingContext2D, el: CanvasElement, color: string): string | CanvasGradient {
+function textPaintStyle(ctx: CanvasRenderingContext2D, el: CanvasElement, color: string, paint: TextPaintMode): string | CanvasGradient {
+    const f = el.fill;
+    const base = color || 'rgba(0,0,0,0)';
+    const hasFillGradient = paint === 'fill' && !color && f.enabled && f.mode !== 'solid' && f.stops && f.stops.length >= 2;
+    const fillGradient = hasFillGradient
+        ? canvasGradient(ctx, f.mode, f.angle, f.posX, f.posY, fillStops(f), finite(f.alpha, 1), el.w, el.h)
+        : null;
+    if (!hasFillGradient || !fillGradient) {
+        const t = el.transparency;
+        if (!t) return base;
+        const stops = transparencyStops(t).map(s => ({ ...s, color: base }));
+        return canvasGradient(ctx, t.mode, t.angle, t.posX, t.posY, stops, 1, el.w, el.h) || base;
+    }
     const t = el.transparency;
-    if (!t) return color;
-    const stops = transparencyStops(t).map(s => ({ ...s, color }));
-    return canvasGradient(ctx, t.mode, t.angle, t.posX, t.posY, stops, 1, el.w, el.h) || color;
+    if (!t) return fillGradient;
+    // 渐变填充 + 透明渐变：按透明色标位置采样填充色，再合成一层透明渐变
+    const stops = transparencyStops(t).map(s => ({ ...s, color: sampleGradientStop(fillStops(f), s.pos).color }));
+    return canvasGradient(ctx, t.mode, t.angle, t.posX, t.posY, stops, 1, el.w, el.h) || fillGradient;
 }
 
 function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill', maxW = el.w): void {
@@ -116,7 +129,10 @@ function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: Te
             const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || t.fontSize * 0.85;
             const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || t.fontSize * 0.15;
             const baseline = y + textLineBaseline(t.fontSize, t.lineHeight + t.lineSpacing / Math.max(1, t.fontSize), ascent, descent);
-            if (mode === 'fill') ctx.fillStyle = textPaintStyle(ctx, el, r.color || (el.fill.enabled ? el.fill.color : 'rgba(0,0,0,0)'));
+            if (mode === 'fill') {
+                const runColor = r.color || (el.fill.enabled && el.fill.mode === 'solid' ? el.fill.color : '');
+                ctx.fillStyle = textPaintStyle(ctx, el, runColor, mode);
+            }
             else if (mode === 'mask') ctx.fillStyle = '#000';
             // 逐字符绘制以支持字间距
             let cx = x;

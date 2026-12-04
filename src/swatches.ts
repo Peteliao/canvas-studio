@@ -257,6 +257,7 @@ export function applySwatch(color: string, copied = false): void {
         }
         else {
             e.fill.enabled = true;
+            if (e.type === 'text') e.fill.mode = 'solid';
             if (!applyEffectTint(e, color)) e.fill.color = color;
             if (e.type === 'text') e.text!.runs.forEach(r => { r.color = ''; });
         }

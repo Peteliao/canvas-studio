@@ -128,7 +128,20 @@ export function renderRuns(container: HTMLElement, el: CanvasElement): void {
     container.style.letterSpacing = t.letterSpacing + 'px';
     container.style.textAlign = t.align;
     container.style.textIndent = t.indent > 0 ? t.indent + 'px' : '0';
-    container.style.color = el.fill.enabled ? el.fill.color : 'transparent';
+    // 渐变填充：CSS 渐变裁剪到字形（background-clip:text），逐字 run 颜色仍可覆盖
+    container.style.background = '';
+    container.style.webkitBackgroundClip = '';
+    container.style.backgroundClip = '';
+    container.style.webkitTextFillColor = '';
+    if (el.fill.enabled && el.fill.mode !== 'solid') {
+        container.style.background = fillToCSS(el.fill);
+        container.style.webkitBackgroundClip = 'text';
+        container.style.backgroundClip = 'text';
+        container.style.color = 'transparent';
+        container.style.webkitTextFillColor = 'transparent';
+    } else {
+        container.style.color = el.fill.enabled ? el.fill.color : 'transparent';
+    }
     let para: HTMLElement = document.createElement('div');
     para.className = 'text-para';
     container.appendChild(para);

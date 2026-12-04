@@ -14,7 +14,8 @@ import type { AABB, CanvasElement, FillMode, GradientStop } from './types';
 
 interface FillUnit { members: CanvasElement[]; fillable: CanvasElement[]; box: AABB }
 function isFillableShape(el: CanvasElement): boolean {
-    return !el.locked && el.type !== 'text' && el.type !== 'line' && el.type !== 'curve';
+    // 文字的 fill 即字形填充，同样支持纯色 / 渐变
+    return !el.locked && el.type !== 'line' && el.type !== 'curve';
 }
 function fillUnits(els: readonly CanvasElement[]): FillUnit[] {
     const groups = new Map<string, CanvasElement[]>();
@@ -167,6 +168,7 @@ export function updateElementColor(): void {
     els.forEach(e => {
         if (e.type === 'text') {
             e.fill.enabled = true;
+            e.fill.mode = 'solid';
             e.fill.color = v;
             e.text!.runs.forEach(r => { r.color = ''; });
         } else if (e.type === 'line' || e.type === 'curve') {

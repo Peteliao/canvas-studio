@@ -371,6 +371,7 @@ export function applyBucketColor(el: CanvasElement | null, target: BucketSlot, c
     } else if (stroke && el.type === 'text') {
         if (none) return false;   // 文本没有描边概念
         el.fill.enabled = true;
+        el.fill.mode = 'solid';
         el.fill.color = color;
         el.text!.runs.forEach(r => { r.color = ''; });
     } else if (stroke) {
@@ -384,6 +385,7 @@ export function applyBucketColor(el: CanvasElement | null, target: BucketSlot, c
         if (none) el.fill.enabled = false;
         else {
             el.fill.enabled = true;
+            el.fill.mode = 'solid';
             el.fill.color = color;
             el.text!.runs.forEach(r => { r.color = ''; });
         }

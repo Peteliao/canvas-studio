@@ -114,7 +114,9 @@ export function buildSVG(opts: SVGExportOpts): string {
                 return out.join('');
             };
             const head = `<text font-family="${xmlEscape(t.fontFamily)}" font-size="${t.fontSize}" font-weight="${t.fontWeight}" letter-spacing="${t.letterSpacing}" dominant-baseline="text-before-edge"`;
-            const fill = ` fill="${el.fill.enabled ? hexToRgba(el.fill.color, finite(el.fill.alpha, 1)) : 'none'}"`;
+            const tf = fillDefs('tf' + i, el.fill);
+            if (tf.def) defs.push(tf.def);
+            const fill = ` fill="${tf.ref}"`;
             const st = el.stroke && el.stroke.width > 0 ? el.stroke : null;
             if (!st) {
                 inner = `${head}${fill}>${buildSpans(false)}</text>`;

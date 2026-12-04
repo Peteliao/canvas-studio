@@ -222,7 +222,8 @@ export function updatePropPanel(el: CanvasElement | null): void {
     const isLine = el.type === 'line', isCurve = el.type === 'curve', isText = el.type === 'text';
     $('appearanceBlock').style.display = 'block';
     syncCurveFillControls(el);
-    $<HTMLSelectElement>('elBgType').disabled = isLine || isCurve || isText;
+    // 文字填充支持渐变，只有线条 / 曲线没有填充概念
+    $<HTMLSelectElement>('elBgType').disabled = isLine || isCurve;
     $('lineSpecific').style.display = (isLine || isCurve) ? 'block' : 'none';
     $('textSpecific').style.display = isText ? 'block' : 'none';
     // 线条/曲线的颜色与粗细由专属面板控制，禁用这些通用控件避免“无效控件”；
