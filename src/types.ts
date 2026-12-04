@@ -6,6 +6,10 @@ export type ElementType = 'rect' | 'circle' | 'triangle' | 'star' | 'arrow' | 'l
     | 'semicircle' | 'heart' | 'cloud' | 'moon' | 'speech' | 'drop' | 'blob' | 'wave' | 'splash';
 export type FillMode = 'solid' | 'linear' | 'radial' | 'conic';
 export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'wavy';
+export type LineCapStyle = 'none' | 'arrow' | 'arrowSolid' | 'arrowWide' | 'chevronDouble'
+    | 'triangle' | 'triangleHollow' | 'bar'
+    | 'square' | 'squareHollow' | 'circle' | 'circleHollow' | 'diamond' | 'diamondHollow';
+export type LineCapSide = 'start' | 'end';
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
 export type StrokeAlign = 'outside' | 'center' | 'inside';
 export type ShadowType = 'drop' | 'glow';
@@ -79,6 +83,9 @@ export interface LineSpec {
     color: string;
     wavyAmp: number;
     dash: StrokeStyle;
+    /** 起点 / 终点装饰样式，none = 无装饰 */
+    startCap: LineCapStyle;
+    endCap: LineCapStyle;
 }
 /** 贝塞尔节点：锚点 + 入/出控制柄（元素宽高的比例坐标） */
 export interface CurveNode {

@@ -3,6 +3,7 @@ import { state } from './state';
 import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
+import { capShaftInset, drawLineCaps, lineCapPaint } from './linecaps';
 import { canvasTextWidth, repairTextFit, measureTextDom } from './render';
 import { textLineBaseline } from './text-baseline';
 import { getAABB } from './geometry';
@@ -193,6 +194,8 @@ function drawLineElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void
     // 描边渐变：与编辑器中线条的 CSS 渐变共用同一套角度 / 中心 / 色标
     const sg = el.stroke && el.stroke.gradient ? el.stroke.gradient : null;
     const grad = sg ? canvasGradient(ctx, sg.mode, sg.angle, sg.posX, sg.posY, sg.stops, 1, el.w, h) : null;
+    const startPaint = lineCapPaint(ln, sg, 'start');
+    const endPaint = lineCapPaint(ln, sg, 'end');
     ctx.strokeStyle = grad || ln.color;
     ctx.lineWidth = ln.width;
     ctx.lineCap = 'round';
@@ -211,13 +214,18 @@ function drawLineElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void
         }
         ctx.stroke();
         ctx.setLineDash([]); ctx.lineDashOffset = 0; ctx.lineCap = 'round';
+        drawLineCaps(ctx, ln, el.w, h, startPaint, endPaint);
         return;
     }
     if (ln.style === 'dashed') ctx.setLineDash([ln.width * 3, ln.width * 2]);
     else if (ln.style === 'dotted') ctx.setLineDash([ln.width, ln.width * 1.5]);
     else ctx.setLineDash([]);
-    ctx.beginPath(); ctx.moveTo(ln.width / 2, y); ctx.lineTo(el.w - ln.width / 2, y); ctx.stroke();
+    // 圆点 / 方块类端点让线身停在装饰轮廓处，圆头自然补足到内缩量
+    const x0 = capShaftInset(ln.startCap, ln) + ln.width / 2;
+    const x1 = el.w - capShaftInset(ln.endCap, ln) - ln.width / 2;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(Math.max(x0, x1), y); ctx.stroke();
     ctx.setLineDash([]);
+    drawLineCaps(ctx, ln, el.w, h, startPaint, endPaint);
 }
 
 function drawCurveElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void {

@@ -386,9 +386,9 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .canvas-element.editing .text-stroke-canvas { display: none !important; }
 .canvas-element.editing .text-content { pointer-events: auto; }
 /* 内容镜像：只翻转内容层，选框 / 手柄 / 徽标保持原方向；编辑文本时暂时取消镜像便于输入 */
-.canvas-element.flip-x > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas) { transform: scaleX(-1); }
-.canvas-element.flip-y > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas) { transform: scaleY(-1); }
-.canvas-element.flip-x.flip-y > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas) { transform: scale(-1); }
+.canvas-element.flip-x > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas, .line-caps) { transform: scaleX(-1); }
+.canvas-element.flip-y > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas, .line-caps) { transform: scaleY(-1); }
+.canvas-element.flip-x.flip-y > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas, .line-caps) { transform: scale(-1); }
 .canvas-element.editing > .text-content { transform: none; }
 .canvas-element.group-member:not(.active) { outline: 1px dashed var(--primary); outline-offset: 2px; }
 .canvas-element[data-locked="true"] { cursor: crosshair; }
@@ -531,6 +531,7 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 
 /* 曲线：路径 + 节点 + 控制柄 + 切线 */
 .curve-svg, .stroke-overlay { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.line-caps { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 /* 描边对齐高亮：蓝色流动虚线 = 物件边界，色带 = 描边实际落点（位于真实描边之下） */
 .align-boundary, .align-zone-layer { position: absolute; overflow: visible; pointer-events: none; }
 .align-boundary { z-index: 9996; }
@@ -637,6 +638,26 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .line-style-btn:hover { border-color: var(--border-strong); background: var(--bg-hover); color: var(--text); }
 .line-style-btn.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); box-shadow: 0 0 0 2px var(--primary-ring); }
 .ls-preview { width: 100%; max-width: 44px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.4; }
+
+/* 线条起点 / 终点样式 */
+.line-cap-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.line-cap-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.line-cap-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.line-cap-field > span { font-size: 10px; color: var(--text-3); }
+.line-cap-btn { height: 30px; display: flex; align-items: center; justify-content: center; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-surface-2); color: var(--text-1); transition: all var(--transition); }
+.line-cap-btn:hover { border-color: var(--primary-ring); color: var(--primary); background: var(--bg-hover); }
+.line-cap-btn.popover-open { border-color: var(--primary); color: var(--primary); box-shadow: 0 0 0 2px var(--primary-ring); }
+.line-cap-btn:disabled { opacity: .5; cursor: default; }
+.line-cap-preview { width: 100%; height: 22px; display: block; overflow: visible; }
+.cap-pop { position: fixed; z-index: 240; width: 274px; padding: 12px; background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 16px 40px rgba(16, 22, 40, .22); }
+.cap-pop[hidden] { display: none; }
+.cap-pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 12px; font-weight: 700; color: var(--text-1); }
+.cap-pop-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.cap-opt { height: 34px; padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface-2); color: var(--text-2); cursor: pointer; transition: all var(--transition); }
+.cap-opt svg { width: 100%; height: 26px; display: block; overflow: visible; }
+.cap-opt:hover { border-color: var(--primary-ring); color: var(--primary); background: var(--bg-hover); }
+.cap-opt.active { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary-ring); }
+.cap-pop-hint { margin: 8px 0 0; font-size: 10px; color: var(--text-3); }
 .pivot-label { display: flex; align-items: center; gap: 5px; }
 .pivot-label .ic { width: 11px; height: 11px; color: var(--warn); }
 

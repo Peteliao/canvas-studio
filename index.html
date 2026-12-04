@@ -447,6 +447,16 @@
       </div>
     </div>
 
+    <!-- 线条起点 / 终点样式选择 -->
+    <div class="cap-pop" id="lineCapPopover" role="dialog" aria-label="线条端点样式" hidden>
+      <div class="cap-pop-head">
+        <span id="lineCapPopTitle">起点样式</span>
+        <button class="paint-pop-close" id="lineCapPopClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="cap-pop-grid" id="lineCapPopGrid" role="radiogroup" aria-label="端点样式"></div>
+      <p class="cap-pop-hint">点击样式应用到所选线条</p>
+    </div>
+
     <!-- 右侧检查器 -->
     <aside class="inspector" id="inspector" aria-label="检查器">
       <div class="inspector-body">
@@ -771,6 +781,19 @@
                   <button class="line-style-btn" data-act="setWavyDash" data-arg="solid" role="radio" aria-checked="true" title="实线波浪"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6Q7 1 12 6T22 6T32 6T42 6"/></svg><span>实线</span></button>
                   <button class="line-style-btn" data-act="setWavyDash" data-arg="dashed" role="radio" aria-checked="false" title="虚线波浪"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6Q7 1 12 6T22 6T32 6T42 6" stroke-dasharray="6 4"/></svg><span>虚线</span></button>
                   <button class="line-style-btn" data-act="setWavyDash" data-arg="dotted" role="radio" aria-checked="false" title="点线波浪"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6Q7 1 12 6T22 6T32 6T42 6" stroke-dasharray="0.5 6" stroke-linecap="round"/></svg><span>点线</span></button>
+                </div>
+              </div>
+              <div class="line-cap-row" id="lineCapRow">
+                <span class="control-label">端点</span>
+                <div class="line-cap-fields">
+                  <div class="line-cap-field">
+                    <span>起点</span>
+                    <button type="button" class="line-cap-btn" id="lineCapStartBtn" aria-haspopup="dialog" aria-expanded="false" title="选择线条起点样式"></button>
+                  </div>
+                  <div class="line-cap-field">
+                    <span>终点</span>
+                    <button type="button" class="line-cap-btn" id="lineCapEndBtn" aria-haspopup="dialog" aria-expanded="false" title="选择线条终点样式"></button>
+                  </div>
                 </div>
               </div>
 

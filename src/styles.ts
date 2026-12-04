@@ -198,7 +198,7 @@ export function updateLineStyle(source?: string): void {
         dash: currentWavyDash()
     });
     selectedEls().filter(e => !e.locked && (e.type === 'line' || e.type === 'curve')).forEach(e => {
-        const next = Object.assign({}, ln);
+        const next = Object.assign({}, ln, { startCap: e.line!.startCap, endCap: e.line!.endCap });
         if (e.type === 'curve' && next.style === 'wavy') next.style = 'solid';
         e.line = next;
         syncElement(e.id);

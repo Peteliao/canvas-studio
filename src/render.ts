@@ -5,6 +5,7 @@ import { state, nodeMap } from './state';
 import { $, iconEl, round2 } from './utils';
 import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDashArray, curveNodeHasIn, curveNodeHasOut } from './model';
 import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor, gradientToFill, lineDashMask, lineDotMask, wavyGradientDataURI } from './style';
+import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { fillDefs } from './vector-export';
 import { fontForRun, layoutText, textStrokeLayers } from './exporter';
 import { finishTextEdit } from './richtext';
@@ -31,6 +32,12 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
         ov.setAttribute('class', 'stroke-overlay');
         ov.setAttribute('aria-hidden', 'true');
         d.appendChild(ov);
+    }
+    if (el.type === 'line') {
+        const caps = document.createElementNS(SVG_NS, 'svg');
+        caps.setAttribute('class', 'line-caps');
+        caps.setAttribute('aria-hidden', 'true');
+        d.appendChild(caps);
     }
     if (el.type === 'curve') {
         const cv = document.createElementNS(SVG_NS, 'svg');
@@ -368,6 +375,13 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
     if (el.type === 'line') {
         const ln = el.line!;
         const g = el.stroke && el.stroke.gradient ? el.stroke.gradient : null;
+        // 圆点 / 方块等以端点为中心的装饰，线身要让出轮廓，避免穿透空心款内部
+        const insetStart = capShaftInset(ln.startCap, ln);
+        const insetEnd = capShaftInset(ln.endCap, ln);
+        if (insetStart > 0 || insetEnd > 0) {
+            ss.left = insetStart + 'px';
+            ss.width = Math.max(1, el.w - insetStart - insetEnd) + 'px';
+        }
         if (g) {
             renderLineGradient(ss, ln, g, el.w, renderH);
         } else if (ln.style === 'wavy') {
@@ -381,6 +395,13 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
             ss.borderTop = `${ln.width}px ${ln.style} ${ln.color}`;
             ss.clipPath = 'none';
             ss.borderRadius = '0';
+        }
+        const caps = d.querySelector<SVGSVGElement>('.line-caps');
+        if (caps) {
+            caps.setAttribute('viewBox', `0 0 ${Math.max(1, el.w)} ${Math.max(1, renderH)}`);
+            const startPaint = lineCapPaint(ln, g, 'start');
+            const endPaint = lineCapPaint(ln, g, 'end');
+            caps.innerHTML = lineCapsMarkup(ln, el.w, renderH, startPaint, endPaint);
         }
     } else if (el.type === 'curve') {
         ss.background = 'transparent';

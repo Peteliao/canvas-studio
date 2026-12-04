@@ -15,6 +15,7 @@ import { syncShapeParamPanel } from './shapepanel';
 import { syncLinkTools } from './linked';
 import { renderComponentLibrary } from './components';
 import { defaultTransparency, drawTransparencyGuides, supportsTransparency } from './transparency';
+import { syncLineCapControls } from './linecap-ui';
 
 export function showOnly(mode: FillMode): void {
     $('bgSolidControls').style.display = mode === 'solid' ? 'flex' : 'none';
@@ -243,6 +244,9 @@ export function updatePropPanel(el: CanvasElement | null): void {
         syncWavyDashSeg(ln.dash);
         $<HTMLInputElement>('elColorInput').value = ln.color;
         $<HTMLInputElement>('elColorHex').value = ln.color.toUpperCase();
+        syncLineCapControls(isLine ? el : null);
+    } else {
+        syncLineCapControls(null);
     }
     updateCurveNodePanel(isCurve ? el : null);
     if (isText) {
@@ -313,6 +317,7 @@ export function updateUI(): void {
         // 多选时彻底隐藏单选专属面板，避免残留上一次的状态
         $('lineSpecific').style.display = 'none';
         $('textSpecific').style.display = 'none';
+        syncLineCapControls(null);
         $('appearanceBlock').style.display = 'block';
         $<HTMLSelectElement>('elBgType').disabled = false;
         syncShapeParamPanel(null);

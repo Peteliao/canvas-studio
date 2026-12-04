@@ -1,6 +1,6 @@
 /* 模型与 schema 校验：所有存档/历史/项目文件的统一入口 */
 import {
-    VERSION, COMPAT_VERSIONS, TYPES, FILL_MODES, LINE_STYLES, TEXT_ALIGNS, STROKE_STYLES, STROKE_ALIGNS,
+    VERSION, COMPAT_VERSIONS, TYPES, FILL_MODES, LINE_STYLES, LINE_CAP_STYLES, TEXT_ALIGNS, STROKE_STYLES, STROKE_ALIGNS,
     BLEND_MODES, SHADOW_TYPES, TYPE_LABELS, MAX_CANVAS_SIDE, MAX_CURVE_NODES, CURVE_NODE_TYPES, DATA_IMAGE_RE,
     VECTOR_SHAPE_TYPES, VECTOR_SHAPE_PRESETS
 } from './constants';
@@ -126,7 +126,9 @@ export function makeLine(raw: unknown): LineSpec {
         width: clamp(finite(o.width, 4), 1, 50),
         color: validColor(o.color, '#000000'),
         wavyAmp: clamp(finite(o.wavyAmp, 5), 1, 20),
-        dash: enumOf<StrokeStyle>(['solid', 'dashed', 'dotted'], o.dash, 'solid')
+        dash: enumOf<StrokeStyle>(['solid', 'dashed', 'dotted'], o.dash, 'solid'),
+        startCap: enumOf(LINE_CAP_STYLES, o.startCap, 'none'),
+        endCap: enumOf(LINE_CAP_STYLES, o.endCap, 'none')
     };
 }
 /** 贝塞尔路径：节点以元素宽高的比例存储，缩放元素时路径随之缩放

@@ -1,4 +1,4 @@
-import type { BlendMode, CurveNodeType, ElementType, FillMode, FontWeight, LineStyle, Shadow, ShadowType, StrokeAlign, StrokeStyle, TextAlign } from './types';
+import type { BlendMode, CurveNodeType, ElementType, FillMode, FontWeight, LineCapStyle, LineStyle, Shadow, ShadowType, StrokeAlign, StrokeStyle, TextAlign } from './types';
 import { blobPoints, splashPoints, wavePoints } from './fluid';
 
 export const VERSION = 4;
@@ -24,6 +24,13 @@ export const TYPES: ElementType[] = ['rect', 'circle', 'triangle', 'star', 'arro
     ...VECTOR_SHAPE_TYPES, ...FLUID_SHAPE_TYPES];
 export const FILL_MODES: FillMode[] = ['solid', 'linear', 'radial', 'conic'];
 export const LINE_STYLES: LineStyle[] = ['solid', 'dashed', 'dotted', 'wavy'];
+export const LINE_CAP_STYLES: LineCapStyle[] = ['none', 'arrow', 'arrowSolid', 'arrowWide', 'chevronDouble',
+    'triangle', 'triangleHollow', 'bar', 'square', 'squareHollow', 'circle', 'circleHollow', 'diamond', 'diamondHollow'];
+export const LINE_CAP_LABELS: Record<LineCapStyle, string> = {
+    none: '无', arrow: '开口箭头', arrowSolid: '实心箭头', arrowWide: '宽箭头', chevronDouble: '双箭头',
+    triangle: '实心三角', triangleHollow: '空心三角', bar: '端线', square: '实心方块', squareHollow: '空心方块',
+    circle: '实心圆点', circleHollow: '空心圆', diamond: '实心菱形', diamondHollow: '空心菱形'
+};
 export const TEXT_ALIGNS: TextAlign[] = ['left', 'center', 'right', 'justify'];
 export const STROKE_STYLES: StrokeStyle[] = ['solid', 'dashed', 'dotted'];
 export const STROKE_ALIGNS: StrokeAlign[] = ['outside', 'center', 'inside'];

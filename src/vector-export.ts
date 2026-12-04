@@ -3,6 +3,7 @@ import { shapePoints } from './shapes';
 import { finite, round2 } from './utils';
 import { curveFillOn, curvePathD, curveStrokeOn } from './model';
 import { fillStops, gradientDefMarkup, hexToRgba, lineHeightFor, strokeDefMarkup, wavyDashSpec, wavyGeom } from './style';
+import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { canvasTextWidth, textMeasureCtx } from './render';
 import { layoutText } from './exporter';
 import type { ExportBounds } from './export-bounds';
@@ -155,6 +156,7 @@ export function buildSVG(opts: SVGExportOpts): string {
                 defs.push(strokeDefMarkup('lg' + i, sg));
                 linePaint = `url(#lg${i})`;
             }
+            const capsMarkup = lineCapsMarkup(ln, el.w, h, lineCapPaint(ln, sg, 'start'), lineCapPaint(ln, sg, 'end'));
             if (ln.style === 'wavy') {
                 const { amp, period } = wavyGeom(ln);
                 const spec = wavyDashSpec(ln);
@@ -166,10 +168,12 @@ export function buildSVG(opts: SVGExportOpts): string {
                 const cap = ln.dash === 'dashed' ? 'butt' : 'round';
                 // 与编辑器/PNG 一致：波形超出元素宽度的部分裁掉
                 defs.push(`<clipPath id="lc${i}"><rect x="0" y="0" width="${el.w}" height="${h}"/></clipPath>`);
-                inner = `<g clip-path="url(#lc${i})"><path d="${d}" fill="none" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="${cap}"${dash}/></g>`;
+                inner = `<g clip-path="url(#lc${i})"><path d="${d}" fill="none" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="${cap}"${dash}/></g>${capsMarkup}`;
             } else {
                 const dash = ln.style === 'dashed' ? ' stroke-dasharray="10 6"' : ln.style === 'dotted' ? ' stroke-dasharray="2 4"' : '';
-                inner = `<line x1="0" y1="${y}" x2="${el.w}" y2="${y}" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="round"${dash}/>`;
+                const x0 = capShaftInset(ln.startCap, ln);
+                const x1 = Math.max(x0, el.w - capShaftInset(ln.endCap, ln));
+                inner = `<line x1="${round2(x0)}" y1="${y}" x2="${round2(x1)}" y2="${y}" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="round"${dash}/>${capsMarkup}`;
             }
         } else if (el.type === 'curve') {
             const ln = el.line!;

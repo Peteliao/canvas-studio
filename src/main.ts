@@ -29,6 +29,7 @@ import { initGradientEditors } from './gradeditor';
 import { updateElementGradientStops } from './styles';
 import { updateCurveStrokeGradientStops } from './panel';
 import { upgradeEditableSvgs } from './svg-edit';
+import { bindLineCapControls } from './linecap-ui';
 
 async function boot(): Promise<void> {
     state.settings = loadSettings();
@@ -71,6 +72,7 @@ async function boot(): Promise<void> {
     initCropInteraction();
     bindSelectionTools();
     bindDelegates();
+    bindLineCapControls();
     initRail();
     bindHotkeys();
     bindDropImport();
