@@ -14,3 +14,9 @@ export const AUTO_TEXT_MAX_WIDTH = 600;
 export function autoTextCap(canvasW: number): number {
     return Math.max(120, Math.min(AUTO_TEXT_MAX_WIDTH, canvasW - 40));
 }
+
+/** 行尾规范化：CRLF / CR 统一为 LF；最后一段去掉末尾换行，避免多出空行 */
+export function normalizeRunText(text: string, isLast: boolean): string {
+    const s = text.replace(/\r\n?/g, '\n');
+    return isLast ? s.replace(/\n+$/, '') : s;
+}

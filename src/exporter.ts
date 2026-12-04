@@ -5,7 +5,7 @@ import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, sampleGradientStop, wavyDashSpec, wavyGeom } from './style';
 import { capShaftInset, drawLineCaps, lineCapPaint } from './linecaps';
 import { canvasTextWidth, repairTextFit, measureTextDom } from './render';
-import { textLineBaseline, textLineHeight } from './text-baseline';
+import { textLineBaseline, textLineHeight, normalizeRunText } from './text-baseline';
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
 import { buildPDF, buildSVG } from './vector-export';
@@ -56,10 +56,11 @@ export function layoutText(el: CanvasElement, maxW: number, measure: (run: TextR
         cur = 0;
     };
     const cap = (): number => Math.max(1, maxW - (lines[lines.length - 1].paraStart ? el.text!.indent : 0));
-    el.text!.runs.forEach(run => {
-        run.text.split('\n').forEach((part, pi) => {
+    el.text!.runs.forEach((run, ri) => {
+        const isLast = ri === el.text!.runs.length - 1;
+        normalizeRunText(run.text, isLast).split('\n').forEach((part, pi) => {
             if (pi > 0) newline(true);
-            if (!part || !part.trim()) return;
+            if (!part) return;
             (part.match(TEXT_ATOM_RE) || []).forEach(atom => {
                 const w = measure(run, atom);
                 if (cur + w > cap() + 0.5 && cur > 0) {

@@ -7,7 +7,7 @@ import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDash
 import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor, gradientToFill, lineDashMask, lineDotMask, wavyGradientDataURI } from './style';
 import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { fillDefs } from './vector-export';
-import { autoTextCap, textLineHeight } from './text-baseline';
+import { autoTextCap, textLineHeight, normalizeRunText } from './text-baseline';
 import { fontForRun, layoutText, textStrokeLayers } from './exporter';
 import { finishTextEdit } from './richtext';
 import { scheduleCommit } from './history';
@@ -151,8 +151,9 @@ export function renderRuns(container: HTMLElement, el: CanvasElement): void {
         if (t.paraSpacing > 0) para.style.paddingTop = t.paraSpacing + 'px';
         container.appendChild(para);
     };
-    t.runs.forEach(run => {
-        run.text.split('\n').forEach((part, pi) => {
+    t.runs.forEach((run, ri) => {
+        const isLast = ri === t.runs.length - 1;
+        normalizeRunText(run.text, isLast).split('\n').forEach((part, pi) => {
             if (pi > 0) newPara();
             if (!part) return;
             const span = document.createElement('span');

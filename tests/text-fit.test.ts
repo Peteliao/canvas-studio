@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 // utils / model / state 存在循环依赖，以 state 为入口先加载
 import '../src/state';
 import { makeText } from '../src/model';
-import { autoTextCap, AUTO_TEXT_MAX_WIDTH, textLineHeight } from '../src/text-baseline';
+import { autoTextCap, AUTO_TEXT_MAX_WIDTH, textLineHeight, normalizeRunText } from '../src/text-baseline';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -37,6 +37,14 @@ describe('文本框不再自动撑得过大', () => {
         const richtext = read('../src/richtext.ts');
         expect(richtext).toContain('applyAutoSize(el, true);');
     });
+
+    it('CRLF 末尾换行不产生多余空行', () => {
+        expect(normalizeRunText('一颗开启轻盈感\r\n', true)).toBe('一颗开启轻盈感');
+        expect(normalizeRunText('a\r\nb', true)).toBe('a\nb');
+        expect(normalizeRunText('a\n', false)).toBe('a\n');
+        expect(read('../src/render.ts')).toContain('normalizeRunText(run.text, isLast)');
+        expect(read('../src/exporter.ts')).toContain('normalizeRunText(run.text, isLast)');
+    });
 });
 
 describe('段落文本行间距调整功能', () => {
@@ -63,3 +71,4 @@ describe('段落文本行间距调整功能', () => {
         expect(read('../src/selectiontools.ts')).toContain('t.lineSpacing = s.lineSpacing;');
     });
 });
+
