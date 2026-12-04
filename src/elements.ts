@@ -54,6 +54,26 @@ export function duplicateSelected(): void {
     renderAll(); setSelection(clones.map(c => c.id)); commit();
 }
 
+/** 在原地复制选中物件（移动工具拖动中右键留一份）：不偏移坐标、不改变当前选区与正在进行的拖动 */
+export function duplicateSelectedInPlace(): number {
+    const src = selectedEls();
+    if (!src.length) return 0;
+    const clones = src.map(e => {
+        const c = deepCopy(e);
+        c.id = uid('el');
+        // 与原件完全重合，zIndex 提到最上层方便随后单独选取
+        c.zIndex = nextZIndex();
+        c.locked = false;
+        c.groupId = null; c.linkId = null;
+        c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null;
+        return validateElement(c);
+    });
+    state.model.elements.push(...clones);
+    renderAll();
+    commit();
+    return clones.length;
+}
+
 export function copyToClipboard(): void {
     if (!state.selection.length) return;
     state.clipboard = selectedEls().map(deepCopy);

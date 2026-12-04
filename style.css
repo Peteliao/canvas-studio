@@ -584,6 +584,22 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .viewport.tool-transparency, .viewport.tool-transparency .canvas-element, .viewport.tool-transparency .canvas-element * { cursor: crosshair !important; }
 .viewport.tool-eyedropper, .viewport.tool-eyedropper .canvas-element, .viewport.tool-eyedropper .canvas-element * { cursor: crosshair !important; }
 
+/* 移动工具：只显示物件本身，隐藏选取外框 / 手柄 / 浮层标注 */
+.viewport.tool-move .canvas-element,
+.viewport.tool-move .canvas-element.group-member,
+.viewport.tool-move .canvas-element.linked { outline: none !important; box-shadow: none !important; }
+.viewport.tool-move .canvas-element .resizer,
+.viewport.tool-move .canvas-element .rotator,
+.viewport.tool-move .canvas-element .rotator-line,
+.viewport.tool-move .canvas-element .pivot-handle,
+.viewport.tool-move .canvas-element .lock-badge,
+.viewport.tool-move .canvas-element .link-badge { display: none !important; }
+.viewport.tool-move #selectionTools,
+.viewport.tool-move #measureLayer,
+.viewport.tool-move #rotateMarksLayer,
+.viewport.tool-move #anchorsLayer { display: none !important; }
+.viewport.tool-move .canvas-element { cursor: move !important; }
+
 /* 吸管取色预览：圆镜 + 色值标签整体跟随指针 */
 .eyedropper-loupe { position: fixed; z-index: 81; display: none; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
 .eyedropper-loupe.on { display: flex; }

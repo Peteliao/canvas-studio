@@ -121,6 +121,7 @@ export function bindHotkeys(): void {
         if (!ctrl && !e.altKey && e.key === '?') { e.preventDefault(); showShortcuts(); return; }
         if (!ctrl && !e.altKey && (e.key === 'v' || e.key === 'V')) { setTool('select'); return; }
         if (!ctrl && !e.altKey && (e.key === 'h' || e.key === 'H')) { setTool('pan'); return; }
+        if (!ctrl && !e.altKey && (e.key === 'm' || e.key === 'M')) { setTool('move'); return; }
         if (!ctrl && !e.altKey && (e.key === 't' || e.key === 'T')) {
             setTool(e.shiftKey ? 'paragraphText' : 'text'); return;
         }

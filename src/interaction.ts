@@ -18,7 +18,7 @@ import { setSelection, deselectAll, toggleSelection, setTransformMode } from './
 import { updateUI, updatePropPanel, syncCurveFillControls } from './panel';
 import { saveSettings } from './db';
 import { startTextEdit, finishTextEdit } from './richtext';
-import { resetPivot } from './elements';
+import { resetPivot, duplicateSelectedInPlace } from './elements';
 import { endRelLayer, handleLayerPick } from './layers';
 import { openCropModal } from './cropper';
 import { bucketHitElement, bucketDetectTarget, applyBucketColor, bucketColor, setBucketColor, bucketSlotLabel, updateBucketHover, elementSlotColor } from './bucket';
@@ -283,6 +283,12 @@ function drawRotateGuide(it: RotateInteraction, clientX: number, clientY: number
 /** 鼠标右键：确认并结算当前命令 */
 function confirmCurrentCommand(): boolean {
     if (confirmStyleCommand()) return true;
+    // 移动中右键：在当前位置留一份副本，保持左键拖动继续进行
+    if (state.tool === 'move' && state.interaction && state.interaction.kind === 'drag') {
+        const n = duplicateSelectedInPlace();
+        if (n) toast(`已在当前位置复制 ${n} 个物件`, 'success');
+        return true;
+    }
     if (state.tool === 'eyedropper') { setTool('select'); return true; }
     if (state.pen) { finishPen(false); return true; }
     if (state.isTextEditing) { finishTextEdit(); commit(); return true; }
@@ -566,6 +572,24 @@ function onPointerDown(e: PointerEvent): void {
     if (state.spaceDown || state.tool === 'pan') {
         state.interaction = { kind: 'pan', lastX: e.clientX, lastY: e.clientY };
         $('viewport').classList.add('panning');
+        e.preventDefault(); return;
+    }
+    // 移动工具：隐藏选取框，按住左键拖动物件（复用拖动交互，支持吸附与多选）
+    if (state.tool === 'move') {
+        if (state.isTextEditing) finishTextEdit();
+        const node = target.closest<HTMLElement>('.canvas-element');
+        const hit = node ? getEl(node.getAttribute('data-id') || '') : null;
+        if (!hit || hit.locked) { e.preventDefault(); return; }
+        if (!state.selection.includes(hit.id)) setSelection([hit.id]);
+        const movable = selectedEls().filter(x => !x.locked);
+        if (!movable.length) { e.preventDefault(); return; }
+        state.interaction = {
+            kind: 'drag', startX: e.clientX, startY: e.clientY,
+            startBox: selectionAABB(),
+            items: movable.map(x => ({ id: x.id, x: x.x, y: x.y }))
+        };
+        markInteracting(state.selection);
+        setInteractionCursor('move');
         e.preventDefault(); return;
     }
     if (state.stylePickSource && state.tool === 'select') {
@@ -1158,6 +1182,8 @@ function onPointerMove(e: PointerEvent | null): void {
 export function endInteraction(e?: PointerEvent): void {
     const it = state.interaction;
     if (!it || it.kind === 'crop') return;   // 裁剪框交互由裁剪器自行收尾，不提交画布历史
+    // 移动工具右键只用于原地复制：右键抬起不应结束仍在进行的左键拖动
+    if (state.tool === 'move' && it.kind === 'drag' && e && e.button !== 0) return;
     if (it.kind === 'drag' && it.pendingNodeClick && e?.type === 'pointerup') {
         const p = it.pendingNodeClick;
         const el = getEl(p.id);
