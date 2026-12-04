@@ -1,4 +1,4 @@
-/* Canvas Studio — 视觉体系（浅色 / 深色 / 高对比度），完全离线 */
+﻿/* Canvas Studio — 视觉体系（浅色 / 深色 / 高对比度），完全离线 */
 :root {
     --primary: #4f6bff;
     --primary-hover: #3d57e8;
@@ -377,6 +377,8 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .canvas-element.editing { cursor: text; user-select: text; outline: calc(2px * var(--ui-scale, 1)) dashed var(--primary); background: rgba(255, 255, 255, .92); }
 .canvas.isolating .canvas-element:not(.active) { visibility: hidden; }
 .text-element { white-space: pre-wrap; word-break: break-word; line-height: 1.2; }
+/* 自动宽高只按显式换行排版，避免亚像素误差导致末字掉行 */
+.canvas-element.text-auto-wh .text-content, .canvas-element.text-auto-wh .text-content .text-para { white-space: pre; }
 .text-content { width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
 .text-content:focus, .text-content:focus-visible { outline: none; }
 .canvas-element.text-element.active, .canvas-element.text-element.editing { outline-offset: calc(-1px * var(--ui-scale, 1)); }
@@ -996,3 +998,4 @@ select:focus { border-color: var(--primary); }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+

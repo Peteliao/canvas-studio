@@ -9,6 +9,9 @@ import { syncGeoInputs } from './interaction';
 import type { CanvasElement, FontWeight, TextAlign, TextRun, TextSizeMode } from './types';
 
 const WEIGHTS: readonly number[] = [100, 300, 400, 500, 700, 900];
+// 进入编辑时的内容与尺寸快照：未改内容直接退出时不写回模型、不重算尺寸
+let editStartRuns = '';
+let editStartFit: { w: number; h: number; mode: TextSizeMode } | null = null;
 
 export function startTextEdit(el: CanvasElement): void {
     const d = nodeMap.get(el.id);
@@ -16,6 +19,9 @@ export function startTextEdit(el: CanvasElement): void {
     finishTextEdit();
     const tc = d.querySelector<HTMLElement>('.text-content');
     if (!tc) return;
+    // 记录进入编辑前的规范化内容与尺寸，退出时用于判断是否真的发生过修改
+    editStartRuns = JSON.stringify(el.text!.runs);
+    editStartFit = { w: el.w, h: el.h, mode: el.text!.sizeMode };
     state.isTextEditing = true;
     state.editingId = el.id;
     d.classList.add('editing');
@@ -36,7 +42,8 @@ export function parseRuns(root: HTMLElement): TextRun[] {
     const base = { bold: false, italic: false, underline: false, color: '' };
     function walk(node: Node, style: typeof base): void {
         if (node.nodeType === Node.TEXT_NODE) {
-            if (node.nodeValue) runs.push(Object.assign({ text: node.nodeValue }, style));
+            const value = (node.nodeValue || '').replace(/\u200B/g, '');
+            if (value) runs.push(Object.assign({ text: value }, style));
             return;
         }
         if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -71,7 +78,7 @@ export function parseRuns(root: HTMLElement): TextRun[] {
         else merged.push(Object.assign({}, r));
     });
     // 统一行尾并去掉编辑过程产生的首尾空行，避免每次编辑都累加高度
-    merged.forEach(r => { r.text = r.text.replace(/\r\n?/g, '\n'); });
+    merged.forEach(r => { r.text = r.text.replace(/\r\n?/g, '\n').replace(/\u200B/g, ''); });
     if (merged.length) {
         merged[0].text = merged[0].text.replace(/^\n+/, '');
         merged[merged.length - 1].text = merged[merged.length - 1].text.replace(/\n+$/, '');
@@ -96,22 +103,37 @@ export function finishTextEdit(): void {
             tc.removeAttribute('contenteditable');
             // 空文本框离开编辑即删除，避免留下不可见的空元素
             if (!(tc.textContent || '').trim()) {
+                editStartRuns = '';
+                editStartFit = null;
                 state.model.elements = state.model.elements.filter(x => x.id !== id);
                 state.selection = state.selection.filter(x => x !== id);
                 renderAll(); updateUI(); commit();
                 return;
             }
-            el.text!.runs = parseRuns(tc);
-            delete el.legacyTextLayoutPreserved;
-            // 编辑结束时收回固定框多余高度，避免删减文字后留下遮挡其它物件的大空框
-            applyAutoSize(el, true);
+            const nextRuns = parseRuns(tc);
+            const changed = JSON.stringify(nextRuns) !== editStartRuns;
+            if (changed) {
+                el.text!.runs = nextRuns;
+                delete el.legacyTextLayoutPreserved;
+                // 只有内容真的改变时才重算尺寸，选中 / 取消选择 / 未改内容退出都不动 W/H
+                applyAutoSize(el, true);
+            } else if (editStartFit) {
+                el.text!.sizeMode = editStartFit.mode;
+                el.w = editStartFit.w;
+                el.h = editStartFit.h;
+            }
+            editStartRuns = '';
+            editStartFit = null;
             renderRuns(tc, el);
+            d.classList.remove('editing');
+            syncElement(el.id);
+            updateTextStats(el);
+            if (state.selection.length === 1) syncGeoInputs(el);
+            if (changed) refitTextAfterFonts(el);
+        } else {
+            editStartRuns = '';
+            editStartFit = null;
         }
-        d.classList.remove('editing');
-        syncElement(el.id);
-        updateTextStats(el);
-        if (state.selection.length === 1) syncGeoInputs(el);
-        refitTextAfterFonts(el);
     }
     scheduleCommit(60);
 }

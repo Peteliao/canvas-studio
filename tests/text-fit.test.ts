@@ -45,6 +45,11 @@ describe('文本框不再自动撑得过大', () => {
         const t = makeText({ runs: [{ text: '一颗开启轻盈感\r\n', bold: false, italic: false, underline: false, color: '' }] });
         expect(t.runs[0].text).toBe('一颗开启轻盈感');
         expect(makeText({ runs: [{ text: '\n两颗', bold: false, italic: false, underline: false, color: '' }] }).runs[0].text).toBe('两颗');
+        const richtext = read('../src/richtext.ts');
+        expect(richtext).toContain('editStartRuns');
+        expect(richtext).toContain('JSON.stringify(nextRuns) !== editStartRuns');
+        expect(richtext).toContain("replace(/\\u200B/g, '')");
+        expect(read('../style.css')).toContain('.canvas-element.text-auto-wh');
         expect(read('../src/render.ts')).toContain('normalizeRunText(run.text, isLast)');
         expect(read('../src/exporter.ts')).toContain('normalizeRunText(run.text, isLast)');
     });

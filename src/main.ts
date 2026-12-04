@@ -30,6 +30,7 @@ import { updateElementGradientStops } from './styles';
 import { updateCurveStrokeGradientStops } from './panel';
 import { upgradeEditableSvgs } from './svg-edit';
 import { bindLineCapControls } from './linecap-ui';
+import { initUpdateCheck } from './update';
 
 async function boot(): Promise<void> {
     state.settings = loadSettings();
@@ -95,6 +96,7 @@ async function boot(): Promise<void> {
     bindPasteImport();
     bindTouch();
     bindAccessibility();
+    initUpdateCheck();
     setTool('select');
     renderSwatches();
     renderAssetPresets();
