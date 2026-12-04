@@ -71,7 +71,9 @@ export function toggleSelection(id: string, additive: boolean): void {
 }
 /** 二次点击选中物件：进入 / 退出旋转与倾斜变换模式 */
 export function setTransformMode(on: boolean): void {
-    const next = on && state.selection.length > 0 && state.tool === 'select';
+    // 文字（含整组都是文字）不进入旋转 / 倾斜变换模式，避免选中框被手柄和角标撑大
+    const allText = state.selection.length > 0 && selectedEls().every(el => el.type === 'text');
+    const next = on && state.selection.length > 0 && state.tool === 'select' && !allText;
     if (state.transformMode === next) return;
     state.transformMode = next;
     applySelectionClasses();

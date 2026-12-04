@@ -1,13 +1,13 @@
 /* 启动入口 */
 import '@fontsource-variable/noto-sans-sc';
 import '@fontsource-variable/noto-serif-sc';
-import { LEGACY_KEY } from './constants';
+import { LEGACY_KEY, TEXT_LAYOUT_REV, TEXT_LAYOUT_REV_KEY } from './constants';
 import { state } from './state';
 import { $, toast } from './utils';
 import { openDB, loadSettings } from './db';
 import { defaultModel } from './model';
-import { loadAuto, resetHistory, resetHistoryWithSave, updateUndoRedoButtons } from './history';
-import { renderAll, syncCanvasSize, syncTransform, repairTextFit } from './render';
+import { loadAuto, resetHistory, resetHistoryWithSave, updateUndoRedoButtons, scheduleCommit } from './history';
+import { renderAll, syncCanvasSize, syncTransform, repairTextFit, refitAllTextAfterFonts } from './render';
 import { syncBackgroundControls, updateUI, updateCurveGradientStops } from './panel';
 import { applyTheme, applyViewSettings } from './theme';
 import { fitToScreen } from './view';
@@ -57,10 +57,26 @@ async function boot(): Promise<void> {
     syncBackgroundControls();
     applyTheme();
     applyViewSettings();
+    const allTextEls = (): typeof state.model.elements => [
+        ...state.model.elements,
+        ...(state.model.components || []).flatMap(c => c.elements)
+    ];
     renderAll();
+    // 文档排版修订：旧版本文档加载后自动强制重测全部文字并保存
+    const textRev = Number(localStorage.getItem(TEXT_LAYOUT_REV_KEY) || 0);
+    if (textRev < TEXT_LAYOUT_REV) {
+        if (repairTextFit(allTextEls(), true, true)) renderAll();
+        scheduleCommit(0);
+        try { localStorage.setItem(TEXT_LAYOUT_REV_KEY, String(TEXT_LAYOUT_REV)); } catch { /* ignore */ }
+    }
+    // 字体子集可能晚于首屏加载：对每个文字按实际字体重测，并自动保存修正后的尺寸
+    refitAllTextAfterFonts(allTextEls());
     if (typeof document.fonts !== 'undefined' && document.fonts.ready) {
-        // 内置字体异步加载后重测文本框，保证画布显示与导出排版一致
-        void document.fonts.ready.then(() => { if (repairTextFit(state.model.elements)) renderAll(); });
+        // 内置字体异步加载后强制重测文本框，避免回退字体测出的高度被缓存保留
+        void document.fonts.ready.then(() => {
+            if (repairTextFit(allTextEls(), true, true)) { renderAll(); scheduleCommit(0); }
+            refitAllTextAfterFonts(allTextEls());
+        });
     }
     fitToScreen();   // 首次打开自动适应屏幕，避免大画布被裁切
     initGradientEditors({ fill: updateElementGradientStops, curve: updateCurveGradientStops, stroke: applyStrokeGradientStops, curveStroke: updateCurveStrokeGradientStops });

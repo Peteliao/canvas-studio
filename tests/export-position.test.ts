@@ -13,7 +13,8 @@ describe('导出位置一致性', () => {
     });
 
     it('应用启动时字体加载完成后同步文本尺寸到画布', () => {
-        expect(main).toMatch(/document\.fonts\.ready[\s\S]{0,200}repairTextFit\(state\.model\.elements\)/);
+        expect(main).toMatch(/document\.fonts\.ready[\s\S]{0,200}repairTextFit\(allTextEls\(\), true, true\)/);
+        expect(main).toContain('TEXT_LAYOUT_REV');
     });
 
     it('SVG 导出前同样修复文本尺寸', () => {

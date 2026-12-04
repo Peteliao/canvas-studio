@@ -220,13 +220,13 @@ export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
     const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);
     const ctx = textMeasureCtx();
     if (mode === 'autoWH') {
-        const dom = measureTextDom(el, null);
         const lines = layoutText(el, 1e9, (run, text) => canvasTextWidth(ctx, t, run, text));
         const canvasW = lines.reduce((m, ln) => {
             const total = ln.reduce((a, tok) => a + tok.w, 0);
             return Math.max(m, total + (ln.paraStart ? t.indent : 0));
         }, 0);
-        const nw = round2(Math.max(20, dom.w, canvasW) + italicRightOverhang(t));
+        // 自动宽高以导出排版宽度为准，避免回退字体 / DOM 未加载字体时把宽度测大
+        const nw = round2(Math.max(20, canvasW) + italicRightOverhang(t));
         const cap = autoTextCap(state.model.canvas.w);
         if (nw > cap) {
             // 长文本：不再无限横向撑开，切换到定宽 + 自动高度并换行
@@ -238,7 +238,7 @@ export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
             el.w = cap;
         } else {
             const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
-            const needH = round2(Math.max(lh, dom.h, lines.length * lh + paraBreaks * t.paraSpacing));
+            const needH = round2(Math.max(lh, lines.length * lh + paraBreaks * t.paraSpacing));
             // 居中/右对齐时以对侧为锚补偿 x，自动紧贴不移动文字视觉位置
             if (nw !== el.w && (t.align === 'center' || t.align === 'right')) {
                 el.x = round2(el.x + (t.align === 'center' ? (el.w - nw) / 2 : el.w - nw));
@@ -250,10 +250,13 @@ export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
     }
     // 固定宽度下内容超出时增高；编辑文字时允许收回，避免删减内容后留下大空框
     const maxW = Math.max(1, el.w);
-    const dom = measureTextDom(el, maxW);
     const lines = layoutText(el, maxW, (run, text) => canvasTextWidth(ctx, t, run, text));
     const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
-    const needH = round2(Math.max(lh, dom.h, lines.length * lh + paraBreaks * t.paraSpacing));
+    // 自动高度按导出排版行数计算；固定尺寸才用 DOM 高度兜底，防止手动框裁切
+    const layoutH = lines.length * lh + paraBreaks * t.paraSpacing;
+    const needH = mode === 'fixed'
+        ? round2(Math.max(lh, measureTextDom(el, maxW).h, layoutH))
+        : round2(Math.max(lh, layoutH));
     if (mode === 'autoH' || needH > el.h || (shrinkFixed && needH < el.h)) el.h = needH;
 }
 
@@ -302,8 +305,8 @@ function textFitSignature(el: CanvasElement): string {
         t.letterSpacing, t.paraSpacing, t.indent, t.align, t.sizeMode,
         t.runs.map(r => [r.text, r.bold, r.italic, r.underline, r.color])]);
 }
-/** 批量修复外部 / 历史数据中的文本框；tightenFixed 会把旧文件中的固定框改成自动紧贴 */
-export function repairTextFit(els: readonly CanvasElement[], tightenFixed = false): number {
+/** 批量修复外部 / 历史数据中的文本框；tightenFixed 会把旧文件中的固定框改成自动紧贴；force 忽略缓存强制重测 */
+export function repairTextFit(els: readonly CanvasElement[], tightenFixed = false, force = false): number {
     let repaired = 0;
     els.forEach(el => {
         if (el.type !== 'text' || !el.text) return;
@@ -313,13 +316,41 @@ export function repairTextFit(els: readonly CanvasElement[], tightenFixed = fals
             el.text.sizeMode = 'autoWH';
         }
         const before = textFitSignature(el);
-        if (textFitCache.get(el) === before) return;
-        applyAutoSize(el, true);
+        if (!force && textFitCache.get(el) === before) return;
+        applyAutoSize(el, tightenFixed || force);
         const after = textFitSignature(el);
         textFitCache.set(el, after);
         if (after !== before) repaired++;
     });
     return repaired;
+}
+
+/** 字体子集异步加载后重测当前文字，避免用回退字体测量出的多余高度被保留 */
+export function refitTextAfterFonts(el: CanvasElement): void {
+    if (el.type !== 'text' || !el.text) return;
+    const t = el.text;
+    const run = (): void => {
+        if (state.isTextEditing && state.editingId === el.id) return;
+        const before = `${el.w}|${el.h}|${t.sizeMode}`;
+        applyAutoSize(el, true);
+        const after = `${el.w}|${el.h}|${t.sizeMode}`;
+        if (before === after) return;
+        syncElement(el.id);
+        scheduleCommit(120);
+    };
+    const fonts = typeof document !== 'undefined' ? document.fonts : null;
+    if (fonts && typeof fonts.load === 'function') {
+        const spec = `${t.fontWeight} ${t.fontSize}px ${t.fontFamily}`;
+        const text = t.runs.map(r => r.text).join('');
+        void fonts.load(spec, text).then(run).catch(() => { /* 字体加载失败时保持当前尺寸 */ });
+    } else {
+        run();
+    }
+}
+
+/** 载入 / 导入后对全部文字按实际字体子集重测，修复回退字体造成的多余行高 */
+export function refitAllTextAfterFonts(els: readonly CanvasElement[]): void {
+    els.forEach(el => { if (el.type === 'text' && el.text) refitTextAfterFonts(el); });
 }
 export function updateTextStats(el: CanvasElement | null): void {
     const n = $('textStats');
@@ -670,9 +701,10 @@ export function applySelectionClasses(): void {
     const solo = state.selection.length === 1 ? state.selection[0] : null;
     if (state.selection.length) state.guideSel = null;
     nodeMap.forEach((d, id) => {
+        const el = getEl(id);
         d.classList.toggle('active', set.has(id));
         d.classList.toggle('solo', id === solo);
-        d.classList.toggle('transform-mode', state.transformMode && set.has(id));
+        d.classList.toggle('transform-mode', state.transformMode && set.has(id) && !!el && el.type !== 'text');
     });
     refreshRotateMarks();
     drawTransparencyGuides();

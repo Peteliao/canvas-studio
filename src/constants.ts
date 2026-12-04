@@ -3,6 +3,9 @@ import { blobPoints, splashPoints, wavePoints } from './fluid';
 
 export const VERSION = 4;
 export const COMPAT_VERSIONS = [2, 3, 4];   // v2 旧格式 / v3 单段曲线 / v4 多节点贝塞尔
+/** 文本排版修订号：升级后自动强制重测已有文档，修复旧版本残留的空行 / 错误高度 */
+export const TEXT_LAYOUT_REV = 2;
+export const TEXT_LAYOUT_REV_KEY = 'canvas_text_layout_rev';
 export const STORAGE_KEY = 'canvas_autosave_v2';
 export const LEGACY_KEY = 'canvas_autosave_v1';
 export const SETTINGS_KEY = 'canvas_studio_settings_v3';

@@ -49,7 +49,8 @@ export function refreshRotateMarks(): void {
     const layer = $opt('rotateMarksLayer');
     if (!layer) return;
     const list = ensureMarks(layer);
-    const on = state.transformMode && state.tool === 'select' && state.selection.length > 0 && !state.isTextEditing;
+    const allText = state.selection.length > 0 && selectedEls().every(el => el.type === 'text');
+    const on = state.transformMode && state.tool === 'select' && state.selection.length > 0 && !state.isTextEditing && !allText;
     $('viewport').classList.toggle('transform-mode-active', on);
     layer.hidden = !on;
     if (!on) { list.forEach(m => m.classList.remove('dragging')); return; }

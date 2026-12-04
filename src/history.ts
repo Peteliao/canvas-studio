@@ -5,7 +5,7 @@ import { $, toast, uid } from './utils';
 import { syncModelComponents } from './component-core';
 import { validateProject, snapshotJSON, normalizeZ } from './model';
 import { dbAvailable, idbPut, idbAll } from './db';
-import { renderAll, syncCanvasSize, syncElement, repairTextFit } from './render';
+import { renderAll, syncCanvasSize, syncElement, repairTextFit, refitAllTextAfterFonts } from './render';
 import { syncBackgroundControls, updateUI } from './panel';
 import { queueProjectSave } from './projects';
 import { resetLinkSnapshots, syncLinkedOnCommit } from './linked';
@@ -96,6 +96,7 @@ export function applySnapshot(json: string, tightenText = true): boolean {
     if (commitTimer) { clearTimeout(commitTimer); commitTimer = undefined; }
     resetLinkSnapshots();
     renderAll();
+    refitAllTextAfterFonts([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)]);
     syncCanvasSize();
     syncBackgroundControls();
     updateUI();

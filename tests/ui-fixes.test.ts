@@ -23,7 +23,7 @@ describe('斜体文字不被裁切', () => {
         const css = read('../style.css');
         expect(render).toContain("container.classList.toggle('has-italic'");
         expect(render).toContain('actualBoundingBoxRight');
-        expect(render).toContain('Math.max(20, dom.w, canvasW) + italicRightOverhang(t)');
+        expect(render).toContain('Math.max(20, canvasW) + italicRightOverhang(t)');
         expect(richtext).toContain('delete el.legacyTextLayoutPreserved');
         expect(css).toContain('.text-content.has-italic');
         expect(css).toContain('padding-right: .14em');
