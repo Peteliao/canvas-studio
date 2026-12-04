@@ -313,7 +313,7 @@ export function repairTextFit(els: readonly CanvasElement[], tightenFixed = fals
         }
         const before = textFitSignature(el);
         if (textFitCache.get(el) === before) return;
-        applyAutoSize(el);
+        applyAutoSize(el, true);
         const after = textFitSignature(el);
         textFitCache.set(el, after);
         if (after !== before) repaired++;
