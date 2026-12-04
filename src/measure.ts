@@ -399,8 +399,11 @@ export function drawMeasure(): void {
             hA = normal(hA0, leftN, -1); hB = normal(hB0, leftN, -1);
         }
         sizeLine(measureDimSeg(wA.x, wA.y, wB.x, wB.y));
-        // 延伸线：把尺寸线端点接回物件角点，旋转后也能看清对应哪条边
-        sizeExt(`M ${round2(wA0.x)} ${round2(wA0.y)} L ${round2(wA.x)} ${round2(wA.y)} M ${round2(wB0.x)} ${round2(wB0.y)} L ${round2(wB.x)} ${round2(wB.y)}`);
+        // 延伸线：把尺寸线端点接回物件角点，旋转后也能看清对应哪条边；
+        // 文字元素易产生长斜线遮挡相邻物件，默认不画延伸线
+        if (single && single.type !== 'text') {
+            sizeExt(`M ${round2(wA0.x)} ${round2(wA0.y)} L ${round2(wA.x)} ${round2(wA.y)} M ${round2(wB0.x)} ${round2(wB0.y)} L ${round2(wB.x)} ${round2(wB.y)}`);
+        }
         const tW = rotated ? 0.28 : 0.5;
         const wTag = addTag('', d => {
             tagKey(d, 'W');
@@ -424,7 +427,9 @@ export function drawMeasure(): void {
         }
 
         sizeLine(measureDimSeg(hA.x, hA.y, hB.x, hB.y));
-        sizeExt(`M ${round2(hA0.x)} ${round2(hA0.y)} L ${round2(hA.x)} ${round2(hA.y)} M ${round2(hB0.x)} ${round2(hB0.y)} L ${round2(hB.x)} ${round2(hB.y)}`);
+        if (single && single.type !== 'text') {
+            sizeExt(`M ${round2(hA0.x)} ${round2(hA0.y)} L ${round2(hA.x)} ${round2(hA.y)} M ${round2(hB0.x)} ${round2(hB0.y)} L ${round2(hB.x)} ${round2(hB.y)}`);
+        }
         addTag('', d => {
             tagKey(d, 'H');
             if (single && single.type === 'line') {
