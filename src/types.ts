@@ -1,4 +1,5 @@
 /* 核心数据类型：结构化模型（唯一数据源） */
+import type { TextResizeBase } from './text-resize';
 
 export type ElementType = 'rect' | 'circle' | 'triangle' | 'star' | 'arrow' | 'line' | 'curve' | 'text' | 'image' | 'boolean'
     | 'hexagon' | 'pentagon' | 'diamond' | 'trapezoid' | 'parallelogram' | 'cross'
@@ -183,7 +184,11 @@ export interface Settings {
 
 /* -------------------- 交互状态 -------------------- */
 export interface DragItem { id: string; x: number; y: number; }
-export interface ResizeItem { id: string; x: number; y: number; w: number; h: number; }
+export interface ResizeItem {
+    id: string; x: number; y: number; w: number; h: number;
+    /** 文字元素：缩放开始时的字号度量基准，拖角点按比例还原 */
+    text?: TextResizeBase;
+}
 export interface RotateItem extends ResizeItem { rotation: number; pivotX: number; pivotY: number; }
 export interface SkewItem extends ResizeItem { rotation: number; pivotX: number; pivotY: number; skewX: number; skewY: number; }
 export interface MirrorItem { id: string; x: number; y: number; rotation: number; skewX: number; skewY: number; flipX: boolean; flipY: boolean; }

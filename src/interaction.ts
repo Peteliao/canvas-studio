@@ -8,7 +8,8 @@ import { marqueeContainsOnly } from './marquee';
 import { openCanvasContextMenu } from './contextmenu';
 import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox, curveFillOn } from './model';
 import { lineHeightFor } from './style';
-import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode } from './render';
+import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode, applyAutoSize } from './render';
+import { isCornerResize, scaleTextMetrics, textResizeScale } from './text-resize';
 import { commit } from './history';
 import { viewportRect, setZoom, showFitFloat } from './view';
 import { getAABB, pivotWorld, selectionAABB, setPivot, elementFrameToWorld, elementWorldToLocal } from './geometry';
@@ -725,7 +726,19 @@ function onPointerDown(e: PointerEvent): void {
         }
         state.interaction = {
             kind: 'resize', dir, startX: e.clientX, startY: e.clientY,
-            box, items: selectedEls().filter(x => !x.locked).map(x => ({ id: x.id, x: x.x, y: x.y, w: x.w, h: x.h }))
+            box, items: selectedEls().filter(x => !x.locked).map(x => ({
+                id: x.id, x: x.x, y: x.y, w: x.w, h: x.h,
+                // 文字记录缩放前的度量基准：拖角点时按比例换算，避免逐帧累乘漂移
+                ...(x.type === 'text' && x.text ? {
+                    text: {
+                        fontSize: x.text.fontSize,
+                        letterSpacing: x.text.letterSpacing,
+                        paraSpacing: x.text.paraSpacing,
+                        indent: x.text.indent,
+                        strokeWidth: x.stroke ? x.stroke.width : 0
+                    }
+                } : {})
+            }))
         };
         markInteracting(state.selection);
         setInteractionCursor(resizeCursor(dir));
@@ -962,6 +975,11 @@ function onPointerMove(e: PointerEvent | null): void {
         } else if (e.shiftKey) {
             const s = Math.max(sx, sy); sx = s; sy = s;
         }
+        // 文字角点缩放：单个文字按主方向等比放大缩小，字号随框同步；多选按面积几何平均
+        const corner = isCornerResize(it.dir);
+        const singleText = it.items.length === 1 && !!it.items[0].text;
+        const textScale = textResizeScale(corner, singleText, sx, sy);
+        if (corner && singleText) { sx = textScale; sy = textScale; }
         const ax = ratioLocked
             ? (it.dir.includes('w') ? b.right : it.dir.includes('e') ? b.left : (b.left + b.right) / 2)
             : (it.dir.includes('w') ? b.right : b.left);
@@ -974,6 +992,18 @@ function onPointerMove(e: PointerEvent | null): void {
             el.y = round2(ay + (o.y - ay) * sy);
             el.w = round2(Math.max(1, o.w * sx));
             el.h = round2(Math.max(1, o.h * sy));
+            // 角点缩放文字时同步字号（行高为比例值，保持倍数不变）
+            if (corner && o.text && el.type === 'text' && el.text) {
+                const m = scaleTextMetrics(o.text, textScale);
+                const t = el.text;
+                t.fontSize = m.fontSize;
+                t.letterSpacing = m.letterSpacing;
+                t.paraSpacing = m.paraSpacing;
+                t.indent = m.indent;
+                if (m.strokeWidth > 0 && el.stroke) el.stroke.width = m.strokeWidth;
+                // 自动尺寸模式按新字号重新紧贴内容
+                if (t.sizeMode && t.sizeMode !== 'fixed') applyAutoSize(el);
+            }
             syncElement(el.id);
         });
         if (it.items.length === 1) syncGeoInputs(getEl(it.items[0].id));
@@ -1169,14 +1199,17 @@ export function endInteraction(e?: PointerEvent): void {
         drawTransparencyGuides();
         commit();
     } else if (it.kind !== 'pan') {
-        // 手动缩放后文本退出自动尺寸，避免下一帧又被内容撑回去
+        // 手动缩放后文本退出自动尺寸，避免下一帧又被内容撑回去；
+        // 角点缩放是按字号等比缩放，文字仍紧贴内容，保留原自动尺寸模式
         if (it.kind === 'resize') {
-            selectedEls().forEach(x => {
-                if (x.type === 'text' && x.text!.sizeMode !== 'fixed') {
-                    rememberTextAutoMode(x);
-                    x.text!.sizeMode = 'fixed'; syncElement(x.id);
-                }
-            });
+            if (!isCornerResize(it.dir)) {
+                selectedEls().forEach(x => {
+                    if (x.type === 'text' && x.text!.sizeMode !== 'fixed') {
+                        rememberTextAutoMode(x);
+                        x.text!.sizeMode = 'fixed'; syncElement(x.id);
+                    }
+                });
+            }
             if (state.selection.length === 1) updatePropPanel(getEl(state.selection[0]));
         }
         if (it.kind === 'cnode' || it.kind === 'cctrl') updateCurveNodePanel(getEl(it.id));
