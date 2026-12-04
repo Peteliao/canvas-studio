@@ -126,6 +126,7 @@ export function bindHotkeys(): void {
         }
         if (!ctrl && !e.altKey && (e.key === 'p' || e.key === 'P')) { setTool(state.tool === 'pen' ? 'select' : 'pen'); return; }
         if (!ctrl && !e.altKey && (e.key === 'b' || e.key === 'B')) { setTool('bucket'); return; }
+        if (!ctrl && !e.altKey && (e.key === 'i' || e.key === 'I')) { setTool('eyedropper'); return; }
         if (!ctrl && !e.altKey && (e.key === 'y' || e.key === 'Y')) { setTool('transparency'); return; }
         if (!ctrl && !e.altKey && (e.key === 'r' || e.key === 'R')) { addShape('rect'); return; }
         if (state.pen) {
@@ -181,6 +182,7 @@ export function bindHotkeys(): void {
             const openModal = ['shortcutsModal', 'selftestModal', 'aboutModal', 'exportModal', 'cropModal']
                 .find(id => $(id).style.display === 'flex');
             if (openModal) closeModal(openModal);
+            else if (state.tool === 'eyedropper') setTool('select');
             else if (state.mirrorPending || (state.interaction && state.interaction.kind === 'mirroraxis')) cancelMirror();
             else if (state.stylePickSource) cancelStylePick();
             else if (state.isolating) exitIsolation();

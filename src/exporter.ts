@@ -19,6 +19,8 @@ export interface ExportOpts {
     elements?: CanvasElement[];
     bounds?: ExportBounds;
     opaqueBackground?: string | null;
+    /** 复用调用方提供的画布（如吸管取样画布），避免反复分配大画布 */
+    canvas?: HTMLCanvasElement;
 }
 
 export function paintFill(ctx: CanvasRenderingContext2D, fill: Fill, w: number, h: number): void {
@@ -349,7 +351,7 @@ export async function renderModelToCanvas(scale: number, opts?: ExportOpts): Pro
     // 字体加载后重新按最终字体测量文本，避免导出换行/尺寸与画布显示不一致
     repairTextFit(list);
     const bounds = o.bounds || { x: 0, y: 0, w: state.model.canvas.w, h: state.model.canvas.h };
-    const c = document.createElement('canvas');
+    const c = o.canvas || document.createElement('canvas');
     c.width = Math.max(1, Math.round(bounds.w * scale));
     c.height = Math.max(1, Math.round(bounds.h * scale));
     const ctx = c.getContext('2d');

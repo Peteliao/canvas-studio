@@ -24,6 +24,7 @@ import { bucketHitElement, bucketDetectTarget, applyBucketColor, bucketColor, se
 import { useColor } from './swatches';
 import { setTool, refreshStudioUI } from './tools';
 import { handleStylePickPointerDown, confirmStyleCommand } from './selectiontools';
+import { hideEyedropperHover, pickEyedropperAt, updateEyedropperHover } from './eyedropper';
 import { setToggleButton } from './theme';
 import { selectGuide, drawGuides, isOverRuler, deleteGuide, guideGeom } from './guides';
 import { drawMeasure } from './measure';
@@ -281,6 +282,7 @@ function drawRotateGuide(it: RotateInteraction, clientX: number, clientY: number
 /** 鼠标右键：确认并结算当前命令 */
 function confirmCurrentCommand(): boolean {
     if (confirmStyleCommand()) return true;
+    if (state.tool === 'eyedropper') { setTool('select'); return true; }
     if (state.pen) { finishPen(false); return true; }
     if (state.isTextEditing) { finishTextEdit(); commit(); return true; }
     if (state.layerPick) { endRelLayer(); return true; }
@@ -299,6 +301,8 @@ export function initCanvasInteraction(): void {
         const factor = Math.exp(-e.deltaY * unit * 0.0012);
         setZoom(state.zoom * factor, e.clientX, e.clientY);
         showFitFloat(e.clientX, e.clientY);
+        // 缩放后指针下的像素已变化，收起旧的取色预览，等下一次移动再刷新
+        if (state.tool === 'eyedropper') hideEyedropperHover();
     }, { passive: false });
     // 阻止中键触发浏览器自动滚动
     viewport.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
@@ -320,7 +324,7 @@ export function initCanvasInteraction(): void {
     };
     document.addEventListener('keydown', syncAnchorCursor);
     document.addEventListener('keyup', syncAnchorCursor);
-    window.addEventListener('blur', () => { viewport.classList.remove('anchor-ready'); clearAnchorHover(); });
+    window.addEventListener('blur', () => { viewport.classList.remove('anchor-ready'); clearAnchorHover(); hideEyedropperHover(); });
     // 从标尺拖出辅助线：上标尺→水平线，左标尺→垂直线；拖回标尺放弃/删除
     ([['rulerH', 0], ['rulerV', 90]] as [string, number][]).forEach(([id, angle]) => {
         $(id).addEventListener('pointerdown', e => {
@@ -350,6 +354,7 @@ export function initCanvasInteraction(): void {
         if (state.preview) return;
         const t = e.target as HTMLElement;
         if (state.tool === 'bucket') { e.preventDefault(); return; }
+        if (state.tool === 'eyedropper') { e.preventDefault(); return; }
         if (state.tool === 'pen' && state.pen) { finishPen(false); e.preventDefault(); return; }
         const gn = t.closest && t.closest('.guide-line');
         if (gn) {
@@ -571,6 +576,13 @@ function onPointerDown(e: PointerEvent): void {
         if (el && !el.locked) startTransparencyDrag(e, el);
         return;
     }
+    // 吸管：点击画布取色（不进入框选 / 拖动），缩放与平移仍由滚轮与空格保持可用
+    if (state.tool === 'eyedropper') {
+        if (state.isTextEditing) finishTextEdit();
+        void pickEyedropperAt(e);
+        e.preventDefault();
+        return;
+    }
     if (state.tool === 'bucket') {
         if (state.isTextEditing) finishTextEdit();
         const hit = bucketHitElement(e.clientX, e.clientY, e.target as HTMLElement);
@@ -778,6 +790,12 @@ function onPointerMove(e: PointerEvent | null): void {
             // 待命阶段悬停即可预览捕捉点；指针进入面板时收起，避免标记停留在画布上
             if (isChromeUI(e.target as HTMLElement)) { clearSnapGuides(); return; }
             previewMirrorSnap(e);
+            return;
+        }
+        if (state.tool === 'eyedropper') {
+            clearAnchorHover();
+            if (isChromeUI(e.target as HTMLElement)) hideEyedropperHover();
+            else updateEyedropperHover(e);
             return;
         }
         if (state.tool === 'bucket') { clearAnchorHover(); updateBucketHover(e); return; }

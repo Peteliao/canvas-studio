@@ -15,6 +15,7 @@ import { syncRailGroupForTool } from './rail';
 import { syncSelectionTools, exitIsolation } from './selectiontools';
 import { scheduleAlignHighlight } from './alignguide';
 import { drawTransparencyGuides } from './transparency';
+import { releaseEyedropper, warmEyedropper } from './eyedropper';
 import { finishTextEdit } from './richtext';
 import type { TabName, ToolName } from './types';
 
@@ -26,10 +27,10 @@ export function setTool(name: ToolName): void {
         state.transformMode = false;
         document.querySelectorAll('.canvas-element.transform-mode').forEach(n => n.classList.remove('transform-mode'));
     }
-    ['railSelect', 'railPan', 'railText', 'railLineGroup', 'railBucket', 'railTransparency'].forEach(id => { const n = $opt(id); if (n) n.classList.remove('active'); });
+    ['railSelect', 'railPan', 'railText', 'railLineGroup', 'railBucket', 'railTransparency', 'railEyedropper'].forEach(id => { const n = $opt(id); if (n) n.classList.remove('active'); });
     const railId = name === 'pan' ? 'railPan' : (name === 'text' || name === 'paragraphText') ? 'railText'
         : name === 'pen' ? 'railLineGroup' : name === 'bucket' ? 'railBucket'
-        : name === 'transparency' ? 'railTransparency' : 'railSelect';
+        : name === 'transparency' ? 'railTransparency' : name === 'eyedropper' ? 'railEyedropper' : 'railSelect';
     const btn = $opt(railId);
     if (btn) btn.classList.add('active');
     syncRailGroupForTool(name);
@@ -38,6 +39,8 @@ export function setTool(name: ToolName): void {
     $('viewport').classList.toggle('tool-pen', name === 'pen');
     $('viewport').classList.toggle('tool-bucket', name === 'bucket');
     $('viewport').classList.toggle('tool-transparency', name === 'transparency');
+    $('viewport').classList.toggle('tool-eyedropper', name === 'eyedropper');
+    if (name !== 'eyedropper') releaseEyedropper();
     drawTransparencyGuides();
     syncBucketSwatch();
     if (name !== 'bucket') hideBucketHover();
@@ -50,6 +53,9 @@ export function setTool(name: ToolName): void {
             + '；点内部改填充、点边缘改描边，Shift 强制描边，Alt+点击吸色', 'success');
     } else if (name === 'transparency') {
         toast('透明工具：在物件上拖拽即可创建由实到透的渐变；拖动导线端点调整位置，方形手柄旋转', 'success');
+    } else if (name === 'eyedropper') {
+        warmEyedropper();
+        toast('吸管：滚轮缩放、空格拖动平移来精确定位，点击画布吸取颜色；Esc 退出', 'success');
     }
     syncSelectionTools();
     drawMeasure();

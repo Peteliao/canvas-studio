@@ -35,6 +35,7 @@ import { pinchViewport } from './touch';
 import { updateElementColor, updateCanvasBg, toggleElBgMode, updateElementBackground, updateElementOpacity, updateElementRadius, updateLineStyle, toggleBgMode } from './styles';
 import { updateCurveFill, updateCurveStroke, updateUI, updateTransparency, clearSelectedTransparency } from './panel';
 import { openBucketPicker, hideBucketHover, bucketEditsSelection, commitBucketPicker, previewBucketPicker, bindPaintPopoverControls, setBucketColor } from './bucket';
+import { hideEyedropperHover, invalidateEyedropperCache } from './eyedropper';
 import { bindStrokeAlignPreview } from './railstroke';
 import { toggleBoundaryGuide } from './alignguide';
 import { addImage, handleImageUpload } from './image';
@@ -70,8 +71,9 @@ async function pickScreenColor(): Promise<void> {
 }
 
 export const ACTIONS: Record<string, ActionFn> = {
-    undo: () => undo(),
-    redo: () => redo(),
+    // 撤销/重做后画面已变，吸管取样缓存需要重建（取色时也会强制重渲染）
+    undo: () => { undo(); invalidateEyedropperCache(); },
+    redo: () => { redo(); invalidateEyedropperCache(); },
     zoom: arg => adjustZoom(Number(arg)),
     resetView: () => resetView(),
     fitToScreen: () => fitToScreen(),
@@ -368,7 +370,10 @@ export function bindDelegates(): void {
     }
     bindPaintPopoverControls();
     bindStrokeAlignPreview();
-    document.addEventListener('mouseleave', () => { if (state.tool === 'bucket') hideBucketHover(); });
+    document.addEventListener('mouseleave', () => {
+        if (state.tool === 'bucket') hideBucketHover();
+        if (state.tool === 'eyedropper') hideEyedropperHover();
+    });
 
     $('imageInput').addEventListener('change', e => { void handleImageUpload(e.target as HTMLInputElement); });
     $('cropFileInput').addEventListener('change', e => { void handleCropFile(e.target as HTMLInputElement); });
