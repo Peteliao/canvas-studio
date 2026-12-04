@@ -370,14 +370,16 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
    ::before 向四周扩出约 8 屏幕像素的透明命中垫（--lock-scale=1/zoom 补偿缩放） */
 .canvas-element.line-element::before { content: ""; position: absolute; inset: calc(-8px * var(--lock-scale, 1)); }
 .shape-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.canvas-element.active { outline: 2px solid var(--primary); outline-offset: 0; }
+/* 选中描边用 box-shadow 环：outline 宽度会被浏览器钳到至少 1 局部像素，高倍缩放下会变粗；
+   box-shadow 的扩散半径按 1/zoom 折算后能稳定保持约 2 屏幕像素 */
+.canvas-element.active { box-shadow: 0 0 0 calc(2px * var(--ui-scale, 1)) var(--primary); }
 .canvas-element.interacting, .canvas-element.editing { z-index: 999 !important; }
-.canvas-element.editing { cursor: text; user-select: text; outline: 2px dashed var(--primary); background: rgba(255, 255, 255, .92); }
+.canvas-element.editing { cursor: text; user-select: text; outline: calc(2px * var(--ui-scale, 1)) dashed var(--primary); background: rgba(255, 255, 255, .92); }
 .canvas.isolating .canvas-element:not(.active) { visibility: hidden; }
 .text-element { white-space: pre-wrap; word-break: break-word; line-height: 1.2; }
 .text-content { width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
 .text-content:focus, .text-content:focus-visible { outline: none; }
-.canvas-element.text-element.active, .canvas-element.text-element.editing { outline-offset: -1px; }
+.canvas-element.text-element.active, .canvas-element.text-element.editing { outline-offset: calc(-1px * var(--ui-scale, 1)); }
 .text-content.has-italic { width: calc(100% + .14em); padding-right: .14em; }
 .text-para { display: block; margin: 0; padding: 0; white-space: inherit; word-break: inherit; line-height: inherit; letter-spacing: inherit; text-align: inherit; }
 .text-stroke-canvas { position: absolute; display: none; pointer-events: none; }
@@ -390,7 +392,7 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .canvas-element.flip-y > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas, .line-caps) { transform: scaleY(-1); }
 .canvas-element.flip-x.flip-y > :is(.shape-layer, .stroke-overlay, .curve-svg, .curve-guides, .curve-nodes, .text-content, .text-stroke-canvas, .line-caps) { transform: scale(-1); }
 .canvas-element.editing > .text-content { transform: none; }
-.canvas-element.group-member:not(.active) { outline: 1px dashed var(--primary); outline-offset: 2px; }
+.canvas-element.group-member:not(.active) { outline: calc(1px * var(--ui-scale, 1)) dashed var(--primary); outline-offset: calc(2px * var(--ui-scale, 1)); }
 .canvas-element[data-locked="true"] { cursor: crosshair; }
 .canvas-element[data-locked="true"] .resizer,
 .canvas-element[data-locked="true"] .rotator,
@@ -403,25 +405,26 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .link-badge { position: absolute; right: -9px; bottom: -9px; width: 18px; height: 18px; display: none; align-items: center; justify-content: center; background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary); border-radius: 50%; box-shadow: var(--shadow-sm); z-index: 10001; pointer-events: none; }
 .link-badge .ic { width: 10px; height: 10px; stroke-width: 2.4; }
 .canvas-element.linked .link-badge { display: flex; }
-.canvas-element[data-export-visible="false"] { opacity: .5 !important; outline: 1px dashed var(--text-3); }
+.canvas-element[data-export-visible="false"] { opacity: .5 !important; outline: calc(1px * var(--ui-scale, 1)) dashed var(--text-3); }
 .canvas-element[data-visible="false"] { display: none; }
 
-.resizer { width: 9px; height: 9px; background: var(--bg-surface); border: 1.5px solid var(--primary); position: absolute; display: none; z-index: 10000; border-radius: 50%; box-shadow: var(--shadow-sm); }
+/* 手柄用 transform 缩放：边框宽于 1px 才不会被浏览器钳制，缩放后仍保持屏幕尺寸 */
+.resizer { width: 9px; height: 9px; background: var(--bg-surface); border: 1.5px solid var(--primary); position: absolute; display: none; z-index: 10000; border-radius: 50%; box-shadow: var(--shadow-sm); transform: scale(var(--ui-scale, 1)); transform-origin: center; }
 .canvas-element.active .resizer { display: block; }
 .viewport.anchor-ready .canvas-element.active .resizer { cursor: move; }
 .viewport.anchor-ready .canvas-element.active .resizer:hover { border-color: var(--warn); box-shadow: 0 0 0 4px rgba(247, 144, 9, .22), var(--shadow-sm); }
 .viewport.anchor-hot, .viewport.anchor-hot .canvas-element, .viewport.anchor-hot .canvas-element * { cursor: grab !important; }
 .viewport.anchor-drag, .viewport.anchor-drag .canvas-element, .viewport.anchor-drag .canvas-element * { cursor: grabbing !important; }
-.resizer-nw { top: -5px; left: -5px; cursor: nwse-resize; }
-.resizer-ne { top: -5px; right: -5px; cursor: nesw-resize; }
-.resizer-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
-.resizer-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
-.resizer-n { top: -5px; left: calc(50% - 4.5px); cursor: ns-resize; }
-.resizer-s { bottom: -5px; left: calc(50% - 4.5px); cursor: ns-resize; }
-.resizer-e { top: calc(50% - 4.5px); right: -5px; cursor: ew-resize; }
-.resizer-w { top: calc(50% - 4.5px); left: -5px; cursor: ew-resize; }
-.rotator { width: 11px; height: 11px; background: var(--bg-surface); border: 1.5px solid var(--primary); position: absolute; top: -27px; left: calc(50% - 5.5px); cursor: crosshair; display: none; z-index: 10000; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), var(--shadow-md); }
-.rotator-line { width: 1px; height: 16px; background: var(--primary); position: absolute; top: -16px; left: calc(50% - .5px); display: none; z-index: 9999; }
+.resizer-nw { top: -4.5px; left: -4.5px; cursor: nwse-resize; }
+.resizer-ne { top: -4.5px; right: -4.5px; cursor: nesw-resize; }
+.resizer-sw { bottom: -4.5px; left: -4.5px; cursor: nesw-resize; }
+.resizer-se { bottom: -4.5px; right: -4.5px; cursor: nwse-resize; }
+.resizer-n { top: -4.5px; left: calc(50% - 4.5px); cursor: ns-resize; }
+.resizer-s { bottom: -4.5px; left: calc(50% - 4.5px); cursor: ns-resize; }
+.resizer-e { top: calc(50% - 4.5px); right: -4.5px; cursor: ew-resize; }
+.resizer-w { top: calc(50% - 4.5px); left: -4.5px; cursor: ew-resize; }
+.rotator { width: 11px; height: 11px; background: var(--bg-surface); border: 1.5px solid var(--primary); position: absolute; top: calc(-5.5px - 21.5px * var(--ui-scale, 1)); left: calc(50% - 5.5px); cursor: crosshair; display: none; z-index: 10000; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), var(--shadow-md); transform: scale(var(--ui-scale, 1)); transform-origin: center; }
+.rotator-line { width: 1px; height: 16px; background: var(--primary); position: absolute; top: calc(-8px - 8px * var(--ui-scale, 1)); left: calc(50% - .5px); display: none; z-index: 9999; transform: scale(var(--ui-scale, 1)); transform-origin: center; }
 .canvas-element.active .rotator, .canvas-element.active .rotator-line { display: block; }
 
 /* 二次点击进入旋转 / 倾斜模式：角点显示旋转符号，边中点变为倾斜手柄 */
@@ -438,10 +441,10 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .canvas-element.transform-mode .resizer-w { border-color: var(--warn); background: var(--bg-surface); }
 /* 选中框四边命中条：透明、不遮挡手柄，沿边拖动即可缩放 */
 .resizer-edge { background: transparent; border: 0; border-radius: 0; box-shadow: none; z-index: 9998; }
-.resizer-edge-n { top: -4px; left: 0; right: 0; width: auto; height: 8px; cursor: ns-resize; }
-.resizer-edge-s { bottom: -4px; left: 0; right: 0; width: auto; height: 8px; cursor: ns-resize; }
-.resizer-edge-w { top: 0; bottom: 0; left: -4px; width: 8px; height: auto; cursor: ew-resize; }
-.resizer-edge-e { top: 0; bottom: 0; right: -4px; width: 8px; height: auto; cursor: ew-resize; }
+.resizer-edge-n { top: calc(-4px * var(--ui-scale, 1)); left: 0; right: 0; width: auto; height: calc(8px * var(--ui-scale, 1)); cursor: ns-resize; }
+.resizer-edge-s { bottom: calc(-4px * var(--ui-scale, 1)); left: 0; right: 0; width: auto; height: calc(8px * var(--ui-scale, 1)); cursor: ns-resize; }
+.resizer-edge-w { top: 0; bottom: 0; left: calc(-4px * var(--ui-scale, 1)); width: calc(8px * var(--ui-scale, 1)); height: auto; cursor: ew-resize; }
+.resizer-edge-e { top: 0; bottom: 0; right: calc(-4px * var(--ui-scale, 1)); width: calc(8px * var(--ui-scale, 1)); height: auto; cursor: ew-resize; }
 .canvas-element.transform-mode .resizer-edge { background: transparent; border: 0; border-radius: 0; box-shadow: none; }
 .viewport.anchor-ready .canvas-element.active .resizer-edge:hover { border: 0; box-shadow: none; }
 .canvas-element.editing .resizer-edge { display: none !important; }
@@ -453,8 +456,8 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .rotate-mark { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; display: grid; place-items: center; border: 1.5px solid var(--primary); border-radius: 50%; background: var(--bg-surface); color: var(--primary); font-size: 13px; font-weight: 700; line-height: 1; box-shadow: var(--shadow-md); cursor: grab; pointer-events: auto; user-select: none; transition: transform var(--transition), background var(--transition), color var(--transition); }
 .rotate-mark:hover { background: var(--primary-soft); transform: scale(1.16); }
 .rotate-mark.dragging { background: var(--primary); color: #fff; cursor: grabbing; transform: scale(1.1); }
-#selectionBox { position: absolute; border: 1px solid var(--primary); background: var(--primary-ring); pointer-events: none; z-index: 99999; display: none; border-radius: 2px; }
-#selectionBox.dashed { border-style: dashed; }
+#selectionBox { position: absolute; border: 0; box-shadow: 0 0 0 calc(1px * var(--ui-scale, 1)) var(--primary); background: var(--primary-ring); pointer-events: none; z-index: 99999; display: none; border-radius: 2px; }
+#selectionBox.dashed { box-shadow: none; outline: calc(1px * var(--ui-scale, 1)) dashed var(--primary); }
 
 /* 选中物件浮动工具条：隔离 / 样式刷 */
 .selection-tools { position: absolute; z-index: 20001; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-surface); box-shadow: var(--shadow-md); pointer-events: none; }
@@ -514,7 +517,7 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .align-hint-key { color: #4f6bff; font-weight: 700; }
 
 /* 旋转枢轴：琥珀色十字准星，与蓝色缩放手柄区分 */
-.pivot-handle { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; display: none; place-items: center; cursor: grab; z-index: 10002; border-radius: 50%; background: var(--bg-surface); border: 1.5px solid var(--warn); box-shadow: 0 0 0 3px rgba(247, 144, 9, .18), var(--shadow-sm); touch-action: none; }
+.pivot-handle { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; display: none; place-items: center; cursor: grab; z-index: 10002; border-radius: 50%; background: var(--bg-surface); border: 1.5px solid var(--warn); box-shadow: 0 0 0 3px rgba(247, 144, 9, .18), var(--shadow-sm); touch-action: none; transform: scale(var(--ui-scale, 1)); transform-origin: center; }
 .pivot-handle::before, .pivot-handle::after { content: ''; position: absolute; background: var(--warn); }
 .pivot-handle::before { width: 8px; height: 1.5px; }
 .pivot-handle::after { width: 1.5px; height: 8px; }
@@ -553,11 +556,11 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .curve-guides line.dim { opacity: .38; }
 .curve-nodes { position: absolute; inset: 0; display: none; pointer-events: none; }
 .canvas-element.active.solo .curve-nodes { display: block; }
-.curve-node { position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 2.5px; background: var(--bg-surface); border: 2px solid var(--primary); box-shadow: var(--shadow-sm); cursor: grab; z-index: 10003; touch-action: none; pointer-events: auto; }
+.curve-node { position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 2.5px; background: var(--bg-surface); border: 2px solid var(--primary); box-shadow: var(--shadow-sm); cursor: grab; z-index: 10003; touch-action: none; pointer-events: auto; transform: scale(var(--ui-scale, 1)); transform-origin: center; }
 .curve-node:hover { box-shadow: 0 0 0 4px var(--primary-ring), var(--shadow-sm); }
 .curve-node.sel { background: var(--primary); border-color: var(--bg-surface); box-shadow: 0 0 0 2px var(--primary-ring), var(--shadow-sm); }
 .curve-node.dragging { cursor: grabbing; }
-.curve-ctrl { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--bg-surface); border: 1.5px solid var(--warn); box-shadow: var(--shadow-sm); cursor: crosshair; z-index: 10002; touch-action: none; display: none; pointer-events: auto; }
+.curve-ctrl { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--bg-surface); border: 1.5px solid var(--warn); box-shadow: var(--shadow-sm); cursor: crosshair; z-index: 10002; touch-action: none; display: none; pointer-events: auto; transform: scale(var(--ui-scale, 1)); transform-origin: center; }
 .curve-ctrl.on { display: block; }
 .curve-ctrl:hover { box-shadow: 0 0 0 4px rgba(247, 144, 9, .24), var(--shadow-sm); }
 .curve-ctrl.dragging { cursor: grabbing; }

@@ -677,6 +677,8 @@ export function syncTransform(): void {
     layer.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px) scale(${state.zoom})`;
     const lockScale = 1 / state.zoom;
     layer.style.setProperty('--lock-scale', String(lockScale));
+    // 选中框 / 手柄按 1/zoom 折算，放大画布时保持屏幕恒定粗细与大小
+    layer.style.setProperty('--ui-scale', String(lockScale));
     layer.style.setProperty('--lock-offset', (13 * lockScale) + 'px');
     $('zoomDisplay').textContent = Math.round(state.zoom * 100) + '%';
     $('viewport').style.backgroundPosition = `${state.pan.x}px ${state.pan.y}px`;
