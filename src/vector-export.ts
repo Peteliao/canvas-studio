@@ -148,6 +148,13 @@ export function buildSVG(opts: SVGExportOpts): string {
             }
         } else if (el.type === 'line') {
             const ln = el.line!, y = h / 2;
+            // 线条渐变：写入 <defs>，描边用 url(#…) 引用
+            const sg = el.stroke && el.stroke.gradient ? el.stroke.gradient : null;
+            let linePaint = ln.color;
+            if (sg) {
+                defs.push(strokeDefMarkup('lg' + i, sg));
+                linePaint = `url(#lg${i})`;
+            }
             if (ln.style === 'wavy') {
                 const { amp, period } = wavyGeom(ln);
                 const spec = wavyDashSpec(ln);
@@ -159,10 +166,10 @@ export function buildSVG(opts: SVGExportOpts): string {
                 const cap = ln.dash === 'dashed' ? 'butt' : 'round';
                 // 与编辑器/PNG 一致：波形超出元素宽度的部分裁掉
                 defs.push(`<clipPath id="lc${i}"><rect x="0" y="0" width="${el.w}" height="${h}"/></clipPath>`);
-                inner = `<g clip-path="url(#lc${i})"><path d="${d}" fill="none" stroke="${ln.color}" stroke-width="${ln.width}" stroke-linecap="${cap}"${dash}/></g>`;
+                inner = `<g clip-path="url(#lc${i})"><path d="${d}" fill="none" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="${cap}"${dash}/></g>`;
             } else {
                 const dash = ln.style === 'dashed' ? ' stroke-dasharray="10 6"' : ln.style === 'dotted' ? ' stroke-dasharray="2 4"' : '';
-                inner = `<line x1="0" y1="${y}" x2="${el.w}" y2="${y}" stroke="${ln.color}" stroke-width="${ln.width}" stroke-linecap="round"${dash}/>`;
+                inner = `<line x1="0" y1="${y}" x2="${el.w}" y2="${y}" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="round"${dash}/>`;
             }
         } else if (el.type === 'curve') {
             const ln = el.line!;

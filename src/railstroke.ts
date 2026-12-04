@@ -158,9 +158,9 @@ export function applyPaintStrokeWidth(source: 'range' | 'number'): void {
         if (li) li.value = lw;
     } else {
         const sw = $opt<HTMLInputElement>('strokeWidth');
-        const swv = $opt('strokeWidthVal');
+        const swi = $opt<HTMLInputElement>('strokeWidthInput');
         if (sw) sw.value = String(first.stroke.width);
-        if (swv) swv.textContent = String(first.stroke.width);
+        if (swi) swi.value = String(first.stroke.width);
     }
     syncPaintStrokeWidth();
     scheduleCommit(120);

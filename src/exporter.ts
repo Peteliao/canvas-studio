@@ -188,7 +188,10 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void
 function drawLineElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void {
     const ln = el.line!;
     const h = lineHeightFor(el);
-    ctx.strokeStyle = ln.color;
+    // 描边渐变：与编辑器中线条的 CSS 渐变共用同一套角度 / 中心 / 色标
+    const sg = el.stroke && el.stroke.gradient ? el.stroke.gradient : null;
+    const grad = sg ? canvasGradient(ctx, sg.mode, sg.angle, sg.posX, sg.posY, sg.stops, 1, el.w, h) : null;
+    ctx.strokeStyle = grad || ln.color;
     ctx.lineWidth = ln.width;
     ctx.lineCap = 'round';
     const y = h / 2;

@@ -363,6 +363,9 @@ export function applyBucketColor(el: CanvasElement | null, target: BucketSlot, c
             if (el.type === 'curve') {
                 el.curve!.strokeOn = true;
                 el.stroke = makeStroke(Object.assign({}, el.stroke, { color, gradient: null }));
+            } else if (el.stroke && el.stroke.gradient) {
+                // 颜料桶涂纯色 = 取消线条渐变，让上色立即可见
+                el.stroke = makeStroke(Object.assign({}, el.stroke, { gradient: null }));
             }
         }
     } else if (stroke && el.type === 'text') {

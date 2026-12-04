@@ -171,6 +171,8 @@ export function updateElementColor(): void {
             e.text!.runs.forEach(r => { r.color = ''; });
         } else if (e.type === 'line' || e.type === 'curve') {
             e.line!.color = v;
+            // 给渐变线条涂纯色时回到实色，避免颜色输入框看似无效
+            if (e.type === 'line' && e.stroke) e.stroke.gradient = null;
         } else {
             e.fill.enabled = true;
             if (!applyEffectTint(e, v)) e.fill.color = v;

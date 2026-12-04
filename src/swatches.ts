@@ -53,8 +53,14 @@ export function syncStyleControls(): void {
     const el = selectedEls()[0];
     if (!el) return;
     const st = el.stroke || makeStroke(null), sh = el.shadow || makeShadow(null);
-    $<HTMLInputElement>('strokeColor').value = st.color; $<HTMLInputElement>('strokeWidth').value = String(st.width);
-    $('strokeWidthVal').textContent = String(st.width); $<HTMLSelectElement>('strokeStyle').value = st.style;
+    // 线条的描边色 / 粗细来自 line 规格（线条样式面板），渐变仍走这里的描边渐变
+    const isLine = el.type === 'line';
+    const strokeColor = isLine ? el.line!.color : st.color;
+    const strokeWidth = isLine ? el.line!.width : st.width;
+    $<HTMLInputElement>('strokeColor').value = strokeColor;
+    $<HTMLInputElement>('strokeWidth').value = String(strokeWidth);
+    $<HTMLInputElement>('strokeWidthInput').value = String(strokeWidth);
+    $<HTMLSelectElement>('strokeStyle').value = st.style;
     $<HTMLSelectElement>('strokePaintMode').value = st.gradient ? st.gradient.mode : 'solid';
     $('strokeGradientControls').style.display = st.gradient ? 'block' : 'none';
     const g = st.gradient;
@@ -62,7 +68,7 @@ export function syncStyleControls(): void {
     $<HTMLInputElement>('strokeGradAngleNum').value = String(g ? Math.round(g.angle) : 45);
     $<HTMLInputElement>('strokeGradPosX').value = String(g ? Math.round(g.posX) : 50);
     $<HTMLInputElement>('strokeGradPosY').value = String(g ? Math.round(g.posY) : 50);
-    setStrokeGradientStops(g ? g.stops : defaultStrokeStops(st.color));
+    setStrokeGradientStops(g ? g.stops : defaultStrokeStops(strokeColor));
     $<HTMLSelectElement>('blendMode').value = el.blendMode || 'normal';
     syncStrokeAlignControls();
     $<HTMLInputElement>('shadowEnabled').checked = !!sh.enabled; $<HTMLInputElement>('shadowColor').value = sh.color;
@@ -89,17 +95,35 @@ export function applyStyleChange(): void {
         color: $<HTMLInputElement>('shadowColor').value, x: $<HTMLInputElement>('shadowX').value, y: $<HTMLInputElement>('shadowY').value,
         blur: $<HTMLInputElement>('shadowBlur').value, opacity: Number($<HTMLInputElement>('shadowOpacity').value) / 100 });
     const blend = $<HTMLSelectElement>('blendMode').value as BlendMode;
-    $('strokeWidthVal').textContent = String(st.width);
+    $<HTMLInputElement>('strokeWidthInput').value = String(st.width);
     $('shadowXVal').textContent = String(sh.x); $('shadowYVal').textContent = String(sh.y); $('shadowBlurVal').textContent = String(sh.blur);
     $('shadowOpacityVal').textContent = Math.round(sh.opacity * 100) + '%';
     syncShadowOffsetRows(sh.type);
     els.forEach(e => {
         const gradient = grad ? Object.assign({}, grad, { stops: cloneStops(grad.stops) }) : null;
+        if (e.type === 'line') {
+            // 线条的颜色 / 粗细由「线条样式」面板控制，这里只写入描边渐变与效果
+            e.stroke = Object.assign({}, e.stroke || makeStroke(null), { gradient });
+            e.shadow = Object.assign({}, sh);
+            e.blendMode = blend;
+            syncElement(e.id);
+            return;
+        }
         e.stroke = Object.assign({}, st, { gradient }); e.shadow = Object.assign({}, sh); e.blendMode = blend;
         syncElement(e.id);
     });
     syncPaintStrokeWidth();
     scheduleCommit();
+}
+/** 描边粗细：滑块与数值框双向同步后应用（数值框可直接输入） */
+export function applyStrokeWidth(source: 'slider' | 'number'): void {
+    const range = $<HTMLInputElement>('strokeWidth'), num = $<HTMLInputElement>('strokeWidthInput');
+    const raw = source === 'slider' ? range.value : num.value;
+    if (String(raw).trim() === '') { num.value = range.value; return; }
+    const v = clamp(finite(raw, 0), 0, 30);
+    range.value = String(v);
+    num.value = String(Math.round(v * 100) / 100);
+    applyStyleChange();
 }
 /** 描边对齐：居外 / 居中 / 居内（曲线与线条使用专属样式面板，不参与） */
 export function setStrokeAlign(align: string): void {
@@ -123,7 +147,8 @@ export function applyStrokeGradientStops(stops: GradientStop[]): void {
     if (!els.length || stops.length < 2) return;
     els.forEach(e => {
         const prev = e.stroke || makeStroke(null);
-        const base: StrokeGradient = prev.gradient || { mode: 'linear', stops: defaultStrokeStops(prev.color), angle: 45, posX: 50, posY: 50 };
+        const baseColor = e.type === 'line' ? e.line!.color : prev.color;
+        const base: StrokeGradient = prev.gradient || { mode: 'linear', stops: defaultStrokeStops(baseColor), angle: 45, posX: 50, posY: 50 };
         e.stroke = Object.assign({}, prev, { gradient: Object.assign({}, base, { stops: cloneStops(stops) }) });
         syncElement(e.id);
     });
@@ -225,7 +250,11 @@ export function applySwatch(color: string, copied = false): void {
         return;
     }
     els.forEach(e => {
-        if (e.type === 'line' || e.type === 'curve') e.line!.color = color;
+        if (e.type === 'line' || e.type === 'curve') {
+            e.line!.color = color;
+            // 色板涂纯色 = 取消线条渐变
+            if (e.type === 'line' && e.stroke) e.stroke.gradient = null;
+        }
         else {
             e.fill.enabled = true;
             if (!applyEffectTint(e, color)) e.fill.color = color;

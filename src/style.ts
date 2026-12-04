@@ -252,6 +252,54 @@ export function wavyDashSpec(line: LineSpec): { dash: string; offset: number } |
     const gap = round2(L / n - 0.1);
     return { dash: `0.1 ${gap}`, offset: round2((0.1 + gap) / 2) };
 }
+/** 描边渐变 → 填充对象：线条复用填充的 CSS / 画布 / SVG 渐变管线 */
+export function gradientToFill(g: StrokeGradient, fallback: string): Fill {
+    const stops = g.stops && g.stops.length >= 2 ? g.stops : [{ color: fallback, pos: 0 }, { color: fallback, pos: 100 }];
+    return {
+        enabled: true,
+        mode: g.mode,
+        color: stops[0].color,
+        start: stops[0].color,
+        end: stops[stops.length - 1].color,
+        stops,
+        angle: g.angle,
+        posX: g.posX,
+        posY: g.posY,
+        alpha: 1
+    };
+}
+/** 渐变线条的虚线遮罩（按线宽换算节距，与画布 / SVG 导出的虚线密度对应） */
+export function lineDashMask(line: LineSpec): string {
+    const w = Math.max(1, line.width);
+    return `repeating-linear-gradient(to right, #000 0 ${round2(w * 3)}px, transparent ${round2(w * 3)}px ${round2(w * 5)}px)`;
+}
+/** 渐变线条的点线遮罩：圆点尺寸与间距随线宽变化 */
+export function lineDotMask(line: LineSpec): { image: string; size: string } {
+    const w = Math.max(1, line.width);
+    const r = round2(w / 2);
+    return {
+        image: `radial-gradient(circle at 50% 50%, #000 ${r}px, transparent ${r}px)`,
+        size: `${round2(w * 2.2)}px 100%`
+    };
+}
+/** 波浪线渐变：整条线渲染成一张 SVG（渐变沿整条线铺开，避免平铺重复） */
+export function wavyGradientDataURI(line: LineSpec, g: StrokeGradient, w: number, h: number): string {
+    const stroke = line.width;
+    const { amp, period } = wavyGeom(line);
+    const cy = h / 2;
+    let d = `M 0 ${round2(cy)}`;
+    for (let x = 0; x < w; x += period / 2) {
+        d += ` Q ${round2(x + period / 4)} ${round2(cy + (Math.floor(x / (period / 2)) % 2 ? amp : -amp))} ${round2(x + period / 2)} ${round2(cy)}`;
+    }
+    const spec = wavyDashSpec(line);
+    const dash = spec ? ` stroke-dasharray="${spec.dash}" stroke-dashoffset="${spec.offset}"` : '';
+    const cap = line.dash === 'dashed' ? 'butt' : 'round';
+    const svg = `<svg xmlns="${SVG_NS}" width="${round2(Math.max(1, w))}" height="${round2(Math.max(1, h))}">`
+        + `<defs>${strokeDefMarkup('lwg', g)}</defs>`
+        + `<path d="${d}" fill="none" stroke="url(#lwg)" stroke-width="${stroke}" stroke-linecap="${cap}"${dash}/>`
+        + '</svg>';
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
 export function wavyDataURI(line: LineSpec): string {
     const stroke = line.width;
     const { amp, period } = wavyGeom(line);

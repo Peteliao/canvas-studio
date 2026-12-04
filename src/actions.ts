@@ -29,7 +29,7 @@ import { flipSelected, startMirrorPending } from './mirror';
 import { copyToClipboardSystem, pasteFromClipboardSystem } from './clipboard';
 import { newProject, createVersion } from './projects';
 import { runSelfTest } from './selftest';
-import { eyedropper, addSwatch, applyHexInput, useColor, applyStyleChange, applyFillAlpha, applyShadowPolar, applyShadowXY, applyShadowPreset, applyStrokePaintMode, applyStrokeGradientGeometry, setStrokeAlign } from './swatches';
+import { eyedropper, addSwatch, applyHexInput, useColor, applyStyleChange, applyStrokeWidth, applyFillAlpha, applyShadowPolar, applyShadowXY, applyShadowPreset, applyStrokePaintMode, applyStrokeGradientGeometry, setStrokeAlign } from './swatches';
 import { setLineStyle, setWavyDash, curveOp, clientToWorld, endInteraction, setInteractionCursor } from './interaction';
 import { pinchViewport } from './touch';
 import { updateElementColor, updateCanvasBg, toggleElBgMode, updateElementBackground, updateElementOpacity, updateElementRadius, updateLineStyle, toggleBgMode } from './styles';
@@ -295,7 +295,8 @@ export function bindDelegates(): void {
         textIndentInput: () => updateTextStyle('indent'),
         // V12 新增控件
         strokeColor: () => applyStyleChange(),
-        strokeWidth: () => applyStyleChange(),
+        strokeWidth: () => applyStrokeWidth('slider'),
+        strokeWidthInput: () => applyStrokeWidth('number'),
         strokeStyle: () => applyStyleChange(),
         strokePaintMode: () => applyStrokePaintMode(),
         strokeGradAngle: () => applyStrokeGradientGeometry('slider'),

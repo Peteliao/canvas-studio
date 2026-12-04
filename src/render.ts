@@ -1,10 +1,10 @@
 /* DOM 渲染层：模型 → 画布节点 */
 import { SVG_NS, STROKE_SVG_TYPES } from './constants';
-import type { CanvasElement, TextRun, TextStyle, TextSizeMode } from './types';
+import type { CanvasElement, LineSpec, StrokeGradient, TextRun, TextStyle, TextSizeMode } from './types';
 import { state, nodeMap } from './state';
 import { $, iconEl, round2 } from './utils';
 import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDashArray, curveNodeHasIn, curveNodeHasOut } from './model';
-import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor } from './style';
+import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor, gradientToFill, lineDashMask, lineDotMask, wavyGradientDataURI } from './style';
 import { fillDefs } from './vector-export';
 import { fontForRun, layoutText, textStrokeLayers } from './exporter';
 import { finishTextEdit } from './richtext';
@@ -328,6 +328,31 @@ export function syncNodeTransform(el: CanvasElement, d: HTMLDivElement): void {
     }
 }
 
+/** 线条渐变：实线用 CSS 渐变铺满线身，虚线/点线用遮罩裁形，波浪线用整条 SVG 渐变 */
+function renderLineGradient(ss: CSSStyleDeclaration, ln: LineSpec, g: StrokeGradient, w: number, h: number): void {
+    ss.clipPath = 'none';
+    ss.borderRadius = '0';
+    if (ln.style === 'wavy') {
+        ss.backgroundImage = `url("${wavyGradientDataURI(ln, g, w, h)}")`;
+        ss.backgroundRepeat = 'no-repeat';
+        ss.backgroundSize = '100% 100%';
+        return;
+    }
+    ss.background = fillToCSS(gradientToFill(g, ln.color));
+    if (ln.style === 'dashed') {
+        const mask = lineDashMask(ln);
+        ss.maskImage = mask; ss.webkitMaskImage = mask;
+        ss.maskSize = '100% 100%'; ss.webkitMaskSize = '100% 100%';
+        ss.maskRepeat = 'no-repeat'; ss.webkitMaskRepeat = 'no-repeat';
+    } else if (ln.style === 'dotted') {
+        const dot = lineDotMask(ln);
+        ss.maskImage = dot.image; ss.webkitMaskImage = dot.image;
+        ss.maskSize = dot.size; ss.webkitMaskSize = dot.size;
+        ss.maskRepeat = 'repeat-x'; ss.webkitMaskRepeat = 'repeat-x';
+        ss.maskPosition = '0 0'; ss.webkitMaskPosition = '0 0';
+    }
+}
+
 export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
     syncNodeTransform(el, d);
     const renderH = el.type === 'line' ? lineHeightFor(el) : el.h;
@@ -342,7 +367,10 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
 
     if (el.type === 'line') {
         const ln = el.line!;
-        if (ln.style === 'wavy') {
+        const g = el.stroke && el.stroke.gradient ? el.stroke.gradient : null;
+        if (g) {
+            renderLineGradient(ss, ln, g, el.w, renderH);
+        } else if (ln.style === 'wavy') {
             const uri = wavyDataURI(ln);
             ss.backgroundImage = `url("${uri}")`;
             ss.backgroundRepeat = 'repeat-x';

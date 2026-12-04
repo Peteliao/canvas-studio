@@ -224,8 +224,10 @@ export function updatePropPanel(el: CanvasElement | null): void {
     $<HTMLSelectElement>('elBgType').disabled = isLine || isCurve || isText;
     $('lineSpecific').style.display = (isLine || isCurve) ? 'block' : 'none';
     $('textSpecific').style.display = isText ? 'block' : 'none';
-    // 线条/曲线的描边由专属面板控制，禁用通用描边控件避免“无效控件”
-    ['strokeColor', 'strokeWidth', 'strokeStyle', 'strokePaintMode'].forEach(id => { $<HTMLInputElement>(id).disabled = isLine || isCurve; });
+    // 线条/曲线的颜色与粗细由专属面板控制，禁用这些通用控件避免“无效控件”；
+    // 线条的渐变写在通用描边渐变里（线条本身就是描边），因此 strokePaintMode 仅对曲线禁用
+    ['strokeColor', 'strokeWidth', 'strokeWidthInput', 'strokeStyle'].forEach(id => { $<HTMLInputElement>(id).disabled = isLine || isCurve; });
+    $<HTMLSelectElement>('strokePaintMode').disabled = isCurve;
 
     if (isLine || isCurve) {
         const ln = el.line!;
