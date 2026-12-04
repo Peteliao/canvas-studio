@@ -106,6 +106,10 @@ export function makeText(raw: unknown): TextStyle {
     const o = asRecord(raw);
     const runs: TextRun[] = Array.isArray(o.runs) ? (o.runs as unknown[]).slice(0, 2000).map(makeRun) : [];
     if (!runs.length) runs.push({ text: '双击输入文本', bold: false, italic: false, underline: false, color: '' });
+    // 老文件可能带 CRLF / 首尾换行，导入时清理，避免渲染出多余空行
+    runs.forEach(r => { r.text = r.text.replace(/\r\n?/g, '\n'); });
+    runs[0].text = runs[0].text.replace(/^\n+/, '');
+    runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/\n+$/, '');
     return {
         runs,
         fontSize: clamp(finite(o.fontSize, 30), 1, 500),

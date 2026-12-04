@@ -42,8 +42,11 @@ export function parseRuns(root: HTMLElement): TextRun[] {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
         const eln = node as HTMLElement;
         if (eln.tagName === 'BR') {
-            // 末尾空段落里的孤立 br 是 contenteditable 的占位符，不算换行
+            // 段尾 <br> 是 contenteditable 的占位符，不算换行；空段落里的 br 才代表空行
             const p = eln.parentNode;
+            const trailing = !!p && p.lastChild === eln;
+            const parentHasText = !!p && (p.textContent || '').trim() !== '';
+            if (trailing && parentHasText) return;
             const placeholder = p && p !== root && p.childNodes.length === 1 && p === root.lastElementChild;
             if (!placeholder) runs.push(Object.assign({ text: '\n' }, style));
             return;
@@ -67,7 +70,14 @@ export function parseRuns(root: HTMLElement): TextRun[] {
         if (last && last.bold === r.bold && last.italic === r.italic && last.underline === r.underline && last.color === r.color) last.text += r.text;
         else merged.push(Object.assign({}, r));
     });
-    return merged.length ? merged : [{ text: '文本', bold: false, italic: false, underline: false, color: '' }];
+    // 统一行尾并去掉编辑过程产生的首尾空行，避免每次编辑都累加高度
+    merged.forEach(r => { r.text = r.text.replace(/\r\n?/g, '\n'); });
+    if (merged.length) {
+        merged[0].text = merged[0].text.replace(/^\n+/, '');
+        merged[merged.length - 1].text = merged[merged.length - 1].text.replace(/\n+$/, '');
+    }
+    const nonEmpty = merged.filter(r => r.text);
+    return nonEmpty.length ? nonEmpty : [{ text: '文本', bold: false, italic: false, underline: false, color: '' }];
 }
 
 export function finishTextEdit(): void {

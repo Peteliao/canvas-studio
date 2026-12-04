@@ -42,6 +42,9 @@ describe('文本框不再自动撑得过大', () => {
         expect(normalizeRunText('一颗开启轻盈感\r\n', true)).toBe('一颗开启轻盈感');
         expect(normalizeRunText('a\r\nb', true)).toBe('a\nb');
         expect(normalizeRunText('a\n', false)).toBe('a\n');
+        const t = makeText({ runs: [{ text: '一颗开启轻盈感\r\n', bold: false, italic: false, underline: false, color: '' }] });
+        expect(t.runs[0].text).toBe('一颗开启轻盈感');
+        expect(makeText({ runs: [{ text: '\n两颗', bold: false, italic: false, underline: false, color: '' }] }).runs[0].text).toBe('两颗');
         expect(read('../src/render.ts')).toContain('normalizeRunText(run.text, isLast)');
         expect(read('../src/exporter.ts')).toContain('normalizeRunText(run.text, isLast)');
     });
