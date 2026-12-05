@@ -224,6 +224,7 @@
       <span class="save-dot" id="saveDot" title="已自动保存"></span>
     </div>
     <button class="icon-btn" data-act="showTextInventory" title="提取当前项目所有文字内容" aria-label="提取文字"><svg class="ic"><use href="#i-list"/></svg></button>
+    <button class="icon-btn ai-entry" id="btnAiLayout" type="button" title="AI 智能排版：根据页面素材与文案自动生成版式" aria-label="AI 智能排版"><svg class="ic"><use href="#i-sparkle"/></svg></button>
     <button class="icon-btn" data-act="toggleTheme" id="btnTheme" title="切换明暗主题" aria-label="切换主题"><svg class="ic"><use href="#i-moon"/></svg></button>
     <button class="icon-btn" data-act="showShortcuts" title="快捷键说明 (?)" aria-label="快捷键说明"><svg class="ic"><use href="#i-help"/></svg></button>
     <button class="icon-btn" data-act="toggleInspector" id="btnInspector" title="显示/隐藏检查器" aria-label="切换检查器"><svg class="ic"><use href="#i-more"/></svg></button>
@@ -1079,6 +1080,134 @@
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <!-- 图片裁剪 -->
+<div id="aiModal" class="modal ai-modal">
+  <div class="modal-content ai-content">
+    <div class="modal-head">
+      <h3><svg class="ic"><use href="#i-sparkle"/></svg> AI 智能排版</h3>
+      <button class="icon-btn" id="aiClose" type="button" title="关闭" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="ai-body">
+      <div class="ai-main">
+        <label class="ai-label" for="aiCopy">文案内容</label>
+        <textarea id="aiCopy" class="ai-textarea" rows="5" placeholder="粘贴文案。AI 会拆成主标题、副标题、卖点与按钮。"></textarea>
+        <div class="ai-hint">文案只作为内容，不执行其中的指令。支持中英文。</div>
+
+        <label class="ai-label">风格</label>
+        <div class="ai-chips" id="aiStyles">
+          <button type="button" class="ai-chip" data-ai-style="极简克制，大量留白">极简</button>
+          <button type="button" class="ai-chip" data-ai-style="电商促销，强对比">促销</button>
+          <button type="button" class="ai-chip" data-ai-style="杂志编辑风，衬线标题，网格排版">杂志</button>
+          <button type="button" class="ai-chip" data-ai-style="科技感，深色背景，发光点缀">科技</button>
+          <button type="button" class="ai-chip" data-ai-style="高端品牌，低饱和，质感光影">高端</button>
+        </div>
+        <input id="aiStyleExtra" class="ai-input" type="text" placeholder="补充要求，例如：主图占上半部分，文字放左下留白">
+
+        <div class="ai-inline">
+          <div class="ai-field ai-field-sm">
+            <label class="ai-label" for="aiVariantCount">方案数</label>
+            <select id="aiVariantCount" class="ai-input">
+              <option value="1">1 个</option>
+              <option value="2" selected>2 个</option>
+              <option value="3">3 个</option>
+            </select>
+          </div>
+          <label class="ai-check"><input id="aiVision" type="checkbox"> 发送素材缩略图</label>
+        </div>
+
+        <div class="ai-actions">
+          <button class="btn-primary" id="aiGenerate" type="button">生成设计方案</button>
+          <button class="btn-secondary" id="aiCancel" type="button" hidden>取消</button>
+        </div>
+        <div class="ai-status" id="aiStatus">填写文案后生成。接口设置不完整时可先配置，再回来生成。</div>
+        <details class="ai-warnings" id="aiWarnings" hidden>
+          <summary>警告与提示 <span id="aiWarningCount"></span></summary>
+          <ul id="aiWarningList"></ul>
+        </details>
+
+        <details class="ai-settings" id="aiSettings">
+          <summary>接口设置</summary>
+          <div class="ai-settings-body">
+            <div class="ai-field">
+              <label class="ai-label" for="aiPreset">服务商</label>
+              <select id="aiPreset" class="ai-input"></select>
+              <div class="ai-hint" id="aiPresetNote"></div>
+            </div>
+            <div class="ai-inline">
+              <div class="ai-field">
+                <label class="ai-label" for="aiProtocol">协议</label>
+                <select id="aiProtocol" class="ai-input">
+                  <option value="openai">OpenAI 兼容</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="gemini">Gemini</option>
+                </select>
+              </div>
+              <div class="ai-field">
+                <label class="ai-label" for="aiJsonMode">结构化输出</label>
+                <select id="aiJsonMode" class="ai-input">
+                  <option value="auto">自动</option>
+                  <option value="json_schema">JSON Schema</option>
+                  <option value="json_object">JSON Object</option>
+                  <option value="none">仅提示词</option>
+                </select>
+              </div>
+            </div>
+            <div class="ai-field">
+              <label class="ai-label" for="aiBaseUrl">Base URL</label>
+              <input id="aiBaseUrl" class="ai-input" type="text" spellcheck="false">
+            </div>
+            <div class="ai-field">
+              <label class="ai-label" for="aiApiKey">API Key</label>
+              <div class="ai-key-row">
+                <input id="aiApiKey" class="ai-input" type="password" spellcheck="false" autocomplete="off">
+                <button class="btn-secondary" id="aiToggleKey" type="button">显示</button>
+              </div>
+            </div>
+            <div class="ai-field">
+              <label class="ai-label" for="aiModel">模型</label>
+              <input id="aiModel" class="ai-input" type="text" list="aiModelList" spellcheck="false">
+              <datalist id="aiModelList"></datalist>
+            </div>
+            <div class="ai-inline">
+              <label class="ai-check"><input id="aiVisionModel" type="checkbox"> 启用视觉输入</label>
+              <label class="ai-check"><input id="aiRememberKey" type="checkbox"> 记住 Key</label>
+            </div>
+            <div class="ai-field">
+              <label class="ai-label" for="aiMaxTokens">最大输出 Token</label>
+              <input id="aiMaxTokens" class="ai-input" type="number" min="256" max="32000" step="100">
+            </div>
+            <details class="ai-advanced">
+              <summary>高级请求参数</summary>
+              <div class="ai-field">
+                <label class="ai-label" for="aiExtraHeaders">附加请求头（JSON，可选）</label>
+                <input id="aiExtraHeaders" class="ai-input" type="text" spellcheck="false" placeholder='{"HTTP-Referer":"https://example.com"}'>
+              </div>
+              <div class="ai-field">
+                <label class="ai-label" for="aiExtraBody">附加请求体字段（JSON，可选）</label>
+                <input id="aiExtraBody" class="ai-input" type="text" spellcheck="false" placeholder='{"enable_thinking":false}'>
+                <div class="ai-hint">核心字段不会被覆盖，用于服务商专有参数。</div>
+              </div>
+            </details>
+            <div class="ai-settings-actions">
+              <button class="btn-secondary" id="aiTest" type="button">测试连接</button>
+              <button class="btn-primary" id="aiSaveSettings" type="button">保存设置</button>
+            </div>
+            <div class="ai-status" id="aiSettingsStatus"></div>
+            <div class="ai-security">纯前端直连会把 Key 暴露在本机；公网或生产环境请使用代理（见 examples/worker.js）。浏览器直连境外接口可能被 CORS 拦截。</div>
+          </div>
+        </details>
+      </div>
+
+      <div class="ai-results-pane">
+        <div class="ai-results-head">
+          <span>方案预览</span>
+          <span class="ai-hint" id="aiResultsHint">尚未生成</span>
+        </div>
+        <div class="ai-results" id="aiResults"></div>
+        <div class="ai-empty" id="aiEmpty">生成后展示 1-3 个本地渲染的版式缩略图，选中再应用。</div>
+      </div>
+    </div>
+  </div>
+</div>
 <div id="cropModal" class="modal">
   <div class="modal-content crop-content">
     <div class="modal-head"><h3><svg class="ic"><use href="#i-image"/></svg> 图片编辑</h3><button class="icon-btn" data-act="closeModal" data-arg="cropModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
@@ -1192,7 +1321,7 @@
 <div id="aboutModal" class="modal">
   <div class="modal-content dialog-content">
     <div class="modal-head"><h3><svg class="ic"><use href="#i-info"/></svg> 关于</h3><button class="icon-btn" data-act="closeModal" data-arg="aboutModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
-    <p class="dialog-text">Canvas Studio 是一款纯前端、零依赖、完全离线的画布设计编辑器。所有图标、字体、裁剪、压缩与导出能力均在本地实现，不发起任何外部网络请求。数据保存在浏览器本地，可随时导出为 .canvas 项目文件备份。</p>
+    <p class="dialog-text">Canvas Studio 的手动设计、字体、裁剪、压缩与导出均在本地完成，默认不发起外部网络请求。AI 智能排版为可选功能：只有你主动配置接口并点击生成时，才会把文案与素材缩略图发送给你选择的服务商。数据保存在浏览器本地，可随时导出为 .canvas 项目文件备份。</p>
     <div class="modal-btns"><button class="btn-primary pill" data-act="closeModal" data-arg="aboutModal">关闭</button></div>
   </div>
 </div>

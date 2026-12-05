@@ -198,6 +198,16 @@ export async function createVersion(): Promise<void> {
     if (!ok) { toast('版本保存失败，请检查浏览器存储权限', 'error'); return; }
     renderVersionList(); toast('版本快照已创建', 'success');
 }
+/** AI 应用前自动备份：不弹窗，失败时仍可依赖撤销栈 */
+export async function backupVersion(name: string): Promise<boolean> {
+    await ensureProjectId();
+    const ok = await storePut(DB_VERSIONS, {
+        id: uid('ver'), projectId: state.projectId, name: name.slice(0, 80),
+        created: Date.now(), data: snapshotJSON()
+    });
+    if (!ok) toast('AI 设计前备份失败，请检查浏览器存储权限；本次仍可用撤销回退', 'error');
+    return ok;
+}
 export async function restoreVersion(id: string, name: string): Promise<void> {
     const ok = await appConfirm(`确定恢复到「${name}」吗？系统会先自动备份当前内容；恢复后仍可撤销。`, { title: '恢复版本' });
     if (!ok) return;

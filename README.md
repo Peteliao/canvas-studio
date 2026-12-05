@@ -276,3 +276,56 @@ npm run typecheck # 仅运行 TypeScript 严格类型检查
 ## 浏览器支持
 
 推荐使用最新版 Chrome / Edge，需要支持 localStorage、IndexedDB 与 Canvas 2D。触控设备支持双指缩放。
+---
+
+## AI 智能排版（新增）
+
+本版本在不改动原有手动编辑功能的前提下，新增「AI 智能排版」入口：右上角星形按钮。AI 只负责语义、构图与视觉决策，本地求解器负责真实文字测量、换行、防溢出、跨组避让、对比度保护与图层落位。
+
+### 使用
+
+1. 在画布中放入图片素材，或直接使用当前画布已有素材。
+2. 点右上角「AI 智能排版」。
+3. 填写文案，选择风格与方案数。
+4. 展开「接口设置」填写服务商、Base URL、API Key 与模型；可先「测试连接」。
+5. 点「生成设计方案」，本地渲染 1~3 个缩略图；选择方案应用。
+6. 应用前自动创建版本备份；整个应用过程是单次撤销事务，`Ctrl+Z` 可完整还原。原有手动设计、图层、导出、版本等功能不变。
+
+### 支持的接口
+
+- OpenAI 兼容：OpenAI、DeepSeek、通义千问、智谱 GLM、Moonshot、混元、星火、千帆、硅基流动、OpenRouter、Ollama、LM Studio、Azure OpenAI、自定义代理。
+- Anthropic Messages：Claude 系列，使用 `tool` 强制结构化输出。
+- Gemini `generateContent`：支持内联图片。
+
+模型选择、Base URL 与 Key 均可覆盖。服务商专有请求头可用 `extraHeaders`，专有 body 字段可用 `extraBody`（例如 `{"enable_thinking":false}`）。
+
+### 结构
+
+```
+src/ai/
+  types.ts          设计蓝图、上下文、Patch 类型
+  schema.ts         JSON Schema
+  providers.ts      国内外服务商预设
+  gateway.ts        多协议网关、重试、视觉输入、错误脱敏
+  blueprint.ts      防御性解析与字段归一化
+  prompts.ts        设计 / 微调 / 审查提示词
+  app-context.ts    从当前 Canvas Studio 文档提取素材与字体
+  app-measure.ts    复用编辑器离屏 DOM 排版做真实文字测量
+  app-resolve.ts    蓝图 → CanvasElement，裁切、缩放、避让、对比度
+  app-ui.ts         弹窗、设置、预览与应用
+examples/worker.js  Cloudflare Worker 代理示例
+```
+
+### 安全说明
+
+纯前端直连会把 API Key 暴露给本机，且浏览器直连多数境外接口可能被 CORS 拦截。公网或生产部署请使用代理，例如 `examples/worker.js`。未勾选「记住 Key」时 Key 仅保存在内存，不写入 localStorage。
+
+### 验证
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+新增测试覆盖：字体比例精度、缺失素材剔除、Patch 校验、OpenAI 兼容请求与响应解析。
