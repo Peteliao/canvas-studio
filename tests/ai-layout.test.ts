@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { parseDesignResponse, parsePatchResponse } from '../src/ai/blueprint';
 import { AiGateway } from '../src/ai/gateway';
 import { createProviderConfig } from '../src/ai/providers';
@@ -9,7 +9,7 @@ const context: DesignContext = {
     availableFonts: ['思源黑体', '思源宋体', '微软雅黑'],
     assets: [
         {
-            assetId: 'img_1', layerName: '产品图', kind: 'image',
+            assetId: 'img_1', elementId: 'el_img_1', layerName: '产品图', kind: 'image',
             width: 1200, height: 800, aspectRatio: 1.5, dominantColors: ['#0f172a'], avgBrightness: 0.2
         }
     ],
@@ -57,6 +57,54 @@ describe('AI layout integration', () => {
         expect(() => parsePatchResponse({ actions: [] })).toThrow();
     });
 
+
+    it('reuses existing text and images by elementId instead of inventing content', () => {
+        const existingContext: DesignContext = {
+            ...context,
+            reuseExisting: true,
+            textLayers: [{
+                elementId: 'el_text_1',
+                text: '现有原始标题',
+                layerName: '主标题',
+                box: { x: 20, y: 20, width: 300, height: 60 },
+                fontFamily: '思源黑体',
+                fontSize: 48,
+                fontWeight: 700,
+                color: '#111827',
+                align: 'left'
+            }]
+        };
+        const raw = blueprint();
+        raw.visualLayers = [{
+            kind: 'place_asset', elementId: 'el_img_1', assetId: 'wrong_asset',
+            boxPercent: { x: 0, y: 0, w: 1, h: 0.6 }, fit: 'cover', zRole: 'hero'
+        }];
+        raw.textStacks[0].items = [{
+            elementId: 'el_text_1', role: 'headline', text: 'AI 试图改写',
+            fontFamily: '思源黑体', fontWeight: 700, fontSizeRatio: 0.075,
+            lineHeight: 1.2, color: '#ffffff'
+        }];
+        const parsed = parseDesignResponse({ designs: [raw] }, existingContext);
+        expect(parsed.designs[0].textStacks[0].items[0].text).toBe('现有原始标题');
+        expect(parsed.designs[0].textStacks[0].items[0].elementId).toBe('el_text_1');
+        expect(parsed.designs[0].visualLayers[0]).toMatchObject({
+            elementId: 'el_img_1', assetId: 'img_1'
+        });
+    });
+
+    it('drops text items without elementId in existing-layer mode', () => {
+        const existingContext: DesignContext = {
+            ...context,
+            reuseExisting: true,
+            textLayers: [{
+                elementId: 'el_text_1', text: '原有文字', layerName: '文字',
+                box: { x: 0, y: 0, width: 100, height: 40 }, fontFamily: '思源黑体',
+                fontSize: 24, fontWeight: 400, color: '#000000', align: 'left'
+            }]
+        };
+        const raw = blueprint();
+        expect(() => parseDesignResponse({ designs: [raw] }, existingContext)).toThrow();
+    });
     it('calls an OpenAI-compatible endpoint and parses a fenced blueprint', async () => {
         const calls: Array<{ url: string; body: string; headers: Record<string, string> }> = [];
         const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {

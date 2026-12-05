@@ -23,6 +23,8 @@ export interface CardStyle {
 
 export interface StackItemBlueprint {
   role: StackRole;
+  /** Existing Canvas Studio text layer to adjust. Preferred when textLayers are present. */
+  elementId?: string;
   text: string;
   fontFamily: string;
   fontWeight: number;
@@ -47,6 +49,8 @@ export interface TextStackBlueprint {
 
 export interface PlaceAssetBlueprint {
   kind: "place_asset";
+  /** Existing Canvas Studio image layer to move/resize/crop. */
+  elementId?: string;
   assetId: string;
   boxPercent: BoxPercent;
   fit: "cover" | "contain";
@@ -88,6 +92,8 @@ export interface AiDesignBlueprint {
 
 export interface ContextAsset {
   assetId: string;
+  /** Existing image element that owns this asset, if any. */
+  elementId?: string;
   layerName: string;
   kind: "image" | "vector" | "group";
   width: number;
@@ -101,6 +107,19 @@ export interface ContextAsset {
   thumbnailDataUrl?: string;
 }
 
+export interface ContextTextLayer {
+  elementId: string;
+  text: string;
+  layerName: string;
+  box: { x: number; y: number; width: number; height: number };
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  color: string;
+  align: "left" | "center" | "right" | "justify";
+  roleHint?: string;
+}
+
 export interface DesignContext {
   canvas: {
     width: number;
@@ -109,6 +128,10 @@ export interface DesignContext {
   };
   availableFonts: string[];
   assets: ContextAsset[];
+  /** Existing text layers. AI should move/restyle these instead of inventing new copy. */
+  textLayers?: ContextTextLayer[];
+  /** True when the current operation must adjust existing layers. */
+  reuseExisting?: boolean;
   userCopy: string;
   stylePrompt?: string;
   brandName?: string;

@@ -2,7 +2,7 @@ import type { CanvasElement, Fill } from '../types';
 import { buildElement, makeFill, makeShadow } from '../model';
 import { putAsset } from '../db';
 import { state } from '../state';
-import { loadImage, round2, uid } from '../utils';
+import { deepCopy, loadImage, round2, uid } from '../utils';
 import type {
     AiDesignBlueprint,
     DesignContext,
@@ -29,6 +29,8 @@ export interface AppResolveOptions {
     blueprint: AiDesignBlueprint;
     context: DesignContext;
     measurer: TextMeasurer;
+    sourceElements?: CanvasElement[];
+    reuseExisting?: boolean;
     archiveUnused?: boolean;
     minFontSizePx?: number;
 }
@@ -116,7 +118,7 @@ async function croppedAsset(sourceId: string, dataUrl: string, naturalW: number,
 async function buildImageElement(
     visual: PlaceAssetBlueprint,
     context: DesignContext,
-    zoom: number
+    existing?: CanvasElement
 ): Promise<{ element: CanvasElement; assetId: string } | null> {
     const asset = context.assets.find(item => item.assetId === visual.assetId);
     const dataUrl = asset ? state.assets[asset.assetId] : undefined;
@@ -128,10 +130,11 @@ async function buildImageElement(
     const w = clamp(visual.boxPercent.w * cw, 1, cw - x);
     const h = clamp(visual.boxPercent.h * ch, 1, ch - y);
     let boxX = x, boxY = y, boxW = w, boxH = h;
-    let image = { assetId: asset.assetId, originalAssetId: asset.assetId, crop: null as null | { x: number; y: number; w: number; h: number } };
+    const originalAssetId = existing?.image?.originalAssetId || asset.assetId;
+    let image = { assetId: asset.assetId, originalAssetId, crop: null as null | { x: number; y: number; w: number; h: number } };
     if (visual.fit === 'cover') {
-        const cropped = await croppedAsset(asset.assetId, dataUrl, asset.width, asset.height, w, h * zoom);
-        image = { assetId: cropped.assetId, originalAssetId: cropped.originalAssetId, crop: cropped.crop };
+        const cropped = await croppedAsset(asset.assetId, dataUrl, asset.width, asset.height, w, h);
+        image = { assetId: cropped.assetId, originalAssetId, crop: cropped.crop };
     } else {
         const ratio = asset.width / asset.height;
         if (w / h > ratio) {
@@ -142,13 +145,22 @@ async function buildImageElement(
             boxY = y + (h - boxH) / 2;
         }
     }
-    const el = buildElement('image', round2(boxX), round2(boxY));
+    const el = existing ?? buildElement('image', round2(boxX), round2(boxY));
+    el.x = round2(boxX);
+    el.y = round2(boxY);
     el.w = round2(boxW);
     el.h = round2(boxH);
+    el.visible = true;
+    el.rotation = 0;
+    el.skewX = 0;
+    el.skewY = 0;
+    el.flipX = false;
+    el.flipY = false;
     el.opacity = clamp(visual.opacity ?? 1, 0, 1);
     el.borderRadius = clamp(visual.borderRadius ?? 0, 0, Math.min(boxW, boxH) / 2);
     el.image = image;
-    el.name = asset.layerName.slice(0, 60) || 'AI 图片';
+    if (existing && visual.fit === 'cover') el.svgEditable = false;
+    if (!existing) el.name = asset.layerName.slice(0, 60) || 'AI 图片';
     return { element: el, assetId: asset.assetId };
 }
 
@@ -343,7 +355,10 @@ const buildStackElements = (
     blueprint: AiDesignBlueprint,
     meta: Map<string, GeneratedLayerMeta>,
     warnings: string[],
-    counters: { contrast: number }
+    counters: { contrast: number },
+    sourceById: Map<string, CanvasElement>,
+    usedExisting: Set<string>,
+    reuseExisting: boolean
 ): CanvasElement[] => {
     const out: CanvasElement[] = [];
     const stack = planned.blueprint;
@@ -397,12 +412,39 @@ const buildStackElements = (
             pill.name = `AI 胶囊 · ${ROLE_LABELS[source.role] || source.role}`;
             out.push(pill);
         }
-        const text = buildElement('text', round2(planned.left + (source.pillBackground ? item.pillX + item.padX : 0)), round2(top + (source.pillBackground ? item.padY : 0)));
+        const existing = source.elementId ? sourceById.get(source.elementId) : undefined;
+        let text: CanvasElement;
+        if (existing && existing.type === 'text' && existing.text) {
+            if (usedExisting.has(existing.id)) {
+                warnings.push(`图层 ${existing.id} 被重复引用，已忽略后续项`);
+                return;
+            }
+            usedExisting.add(existing.id);
+            text = deepCopy(existing);
+            text.visible = true;
+            text.rotation = 0;
+            text.skewX = 0;
+            text.skewY = 0;
+            text.flipX = false;
+            text.flipY = false;
+        } else if (reuseExisting) {
+            warnings.push(`文案「${source.text.slice(0, 20)}」没有对应的现有图层，已跳过`);
+            return;
+        } else {
+            text = buildElement('text', 0, 0);
+            text.name = `AI 文案 · ${ROLE_LABELS[source.role] || source.role}`;
+        }
+        text.x = round2(planned.left + (source.pillBackground ? item.pillX + item.padX : 0));
+        text.y = round2(top + (source.pillBackground ? item.padY : 0));
         text.w = round2(source.pillBackground ? item.width : item.measureWidth);
         text.h = round2(item.height);
         text.fill = fillSolid(color);
+        const runs = existing && existing.text
+            ? existing.text.runs
+            : [{ text: source.text, bold: source.fontWeight >= 700, italic: false, underline: false, color: '' }];
         text.text = {
-            runs: [{ text: source.text, bold: source.fontWeight >= 700, italic: false, underline: false, color: '' }],
+            ...(existing?.text ?? {}),
+            runs,
             fontSize: item.fontSize,
             fontFamily: cssFontFamily(source.fontFamily),
             fontWeight: appFontWeight(source.fontWeight),
@@ -414,7 +456,6 @@ const buildStackElements = (
             align: source.pillBackground ? 'left' : stack.align,
             sizeMode: 'fixed'
         };
-        text.name = `AI 文案 · ${ROLE_LABELS[source.role] || source.role}`;
         if (source.shadow || fix) {
             text.shadow = makeShadow({ enabled: true, type: 'drop', color: '#000000', x: 0, y: Math.max(2, item.fontSize * 0.04), blur: Math.max(8, item.fontSize * 0.18), opacity: 0.5 });
         }
@@ -442,6 +483,10 @@ export async function resolveForApp(options: AppResolveOptions): Promise<AppReso
     }
     const meta = new Map<string, GeneratedLayerMeta>();
     const used = new Set<string>();
+    const sourceElements = options.sourceElements ?? [];
+    const sourceById = new Map(sourceElements.map(element => [element.id, element]));
+    const reuseExisting = options.reuseExisting === true || context.reuseExisting === true;
+    const usedExisting = new Set<string>();
     const cw = context.canvas.width;
     const ch = context.canvas.height;
 
@@ -466,12 +511,28 @@ export async function resolveForApp(options: AppResolveOptions): Promise<AppReso
 
     for (const visual of sorted) {
         if (visual.kind === 'place_asset') {
-            const built = await buildImageElement(visual, context, 1);
+            const sourceImage = visual.elementId ? sourceById.get(visual.elementId) : undefined;
+            const existing = sourceImage ? deepCopy(sourceImage) : undefined;
+            if (existing && usedExisting.has(existing.id)) {
+                warnings.push(`图片图层 ${existing.id} 被重复引用，已忽略后续项`);
+                continue;
+            }
+            if (!existing && reuseExisting) {
+                warnings.push(`图片「${visual.elementId || visual.assetId}」没有对应的现有图层，已跳过`);
+                continue;
+            }
+            if (existing && existing.type !== 'image') {
+                warnings.push(`图层 ${existing.id} 不是图片，已跳过`);
+                continue;
+            }
+            const built = await buildImageElement(visual, context, existing);
             if (!built) {
                 warnings.push(`素材 ${visual.assetId} 不存在，已跳过`);
                 continue;
             }
+            if (existing) usedExisting.add(existing.id);
             used.add(built.assetId);
+            meta.set(built.element.id, { assetId: built.assetId, role: visual.zRole });
             visualElements.push(built.element);
         } else {
             visualElements.push(buildShapeElement(visual, context));
@@ -502,11 +563,19 @@ export async function resolveForApp(options: AppResolveOptions): Promise<AppReso
         placeStack(planned, context, warnings);
         avoidCollision(planned, placedStacks, context, warnings);
         placedStacks.push({ x: planned.left, y: planned.top, w: planned.width, h: planned.totalHeight });
-        visualElements.push(...buildStackElements(planned, visualElements, context, blueprint, meta, warnings, counters));
+        visualElements.push(...buildStackElements(planned, visualElements, context, blueprint, meta, warnings, counters, sourceById, usedExisting, reuseExisting));
     }
 
     const unused = context.assets.map(asset => asset.assetId).filter(assetId => !used.has(assetId));
-    if (options.archiveUnused !== false) {
+    if (reuseExisting) {
+        // 未引用的原图层先隐藏保留，用户可随时恢复；不删除手动内容。
+        for (const element of sourceElements) {
+            if (usedExisting.has(element.id)) continue;
+            const clone = deepCopy(element);
+            clone.visible = false;
+            visualElements.push(clone);
+        }
+    } else if (options.archiveUnused !== false) {
         const groupId = uid('ai_archive');
         for (const assetId of unused) {
             const asset = context.assets.find(item => item.assetId === assetId);

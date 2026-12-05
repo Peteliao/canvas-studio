@@ -1228,3 +1228,14 @@ select:focus { border-color: var(--primary); }
     color: var(--text-2);
 }
 .ai-advanced .ai-field:last-child { margin-bottom: 10px; }
+.ai-mode-check {
+    padding: 9px 10px;
+    margin: 0 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    font-weight: 600;
+    color: var(--text);
+}
+.ai-mode-check input { accent-color: var(--primary); }
+#aiExistingInfo { margin: -4px 0 12px; color: var(--text-2); }

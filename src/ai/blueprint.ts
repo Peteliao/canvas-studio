@@ -171,29 +171,51 @@ const normalizeItem = (
 ): StackItemBlueprint | null => {
   const item = isRecord(raw) ? raw : {};
   const path = `${stackPath}.items[${index}]`;
+  const elementId = asString(item.elementId).trim();
+  const existing = elementId
+    ? context.textLayers?.find(layer => layer.elementId === elementId)
+    : undefined;
+  if (elementId && !existing) {
+    warnings.push(`${path} 引用了不存在的文字图层「${elementId}」，已忽略`);
+    return null;
+  }
+  if (!elementId && context.reuseExisting && (context.textLayers?.length || 0) > 0) {
+    warnings.push(`${path} 未引用现有文字图层，已忽略，避免凭空新增文案`);
+    return null;
+  }
   const role = ROLES.includes(item.role as StackRole) ? (item.role as StackRole) : "body";
-  const text = sanitizeText(item.text, 500, warnings, `${path}.text`);
+  const text = existing
+    ? existing.text
+    : sanitizeText(item.text, 500, warnings, `${path}.text`);
   if (!text) {
     warnings.push(`${path} 文案为空，已忽略`);
     return null;
   }
-  const defaultColor =
-    role === "cta" ? "#ffffff" : role === "body" ? palette.textMuted : palette.textMain;
-  const fontFamily = normalizeFont(item.fontFamily, context, warnings, `${path}.fontFamily`);
-  const fontWeightRaw = asNumber(item.fontWeight, role === "headline" ? 700 : 400);
+  const defaultColor = existing?.color
+    ?? (role === "cta" ? "#ffffff" : role === "body" ? palette.textMuted : palette.textMain);
+  const fontFamily = normalizeFont(
+    existing?.fontFamily ?? item.fontFamily,
+    context,
+    warnings,
+    `${path}.fontFamily`,
+  );
+  const fontWeightRaw = asNumber(item.fontWeight, existing?.fontWeight ?? (role === "headline" ? 700 : 400));
   const fontWeight = Math.round(clamp(fontWeightRaw, 100, 900) / 100) * 100;
+  const shortEdge = Math.max(1, Math.min(context.canvas.width, context.canvas.height));
+  const existingRatio = existing ? existing.fontSize / shortEdge : undefined;
   const fontSizeRatio =
     role === "headline"
-      ? safeRatio(item.fontSizeRatio, 0.075, 0.012, 0.18)
+      ? safeRatio(item.fontSizeRatio, existingRatio ?? 0.075, 0.012, 0.18)
       : role === "subhead"
-        ? safeRatio(item.fontSizeRatio, 0.04, 0.012, 0.18)
+        ? safeRatio(item.fontSizeRatio, existingRatio ?? 0.04, 0.012, 0.18)
         : role === "cta"
-          ? safeRatio(item.fontSizeRatio, 0.032, 0.012, 0.18)
+          ? safeRatio(item.fontSizeRatio, existingRatio ?? 0.032, 0.012, 0.18)
           : role === "tag"
-            ? safeRatio(item.fontSizeRatio, 0.022, 0.012, 0.18)
-            : safeRatio(item.fontSizeRatio, 0.028, 0.012, 0.18);
+            ? safeRatio(item.fontSizeRatio, existingRatio ?? 0.022, 0.012, 0.18)
+            : safeRatio(item.fontSizeRatio, existingRatio ?? 0.028, 0.012, 0.18);
 
   return {
+    elementId: existing?.elementId,
     role,
     text,
     fontFamily,
@@ -281,7 +303,21 @@ const normalizeVisual = (
     return decor;
   }
 
-  const assetId = asString(raw.assetId).trim();
+  const elementId = asString(raw.elementId).trim();
+  const existing = elementId
+    ? context.assets.find(asset => asset.elementId === elementId)
+    : undefined;
+  if (elementId && !existing) {
+    warnings.push(`${path} 引用了不存在的图片图层「${elementId}」，已移除`);
+    return null;
+  }
+  let assetId = asString(raw.assetId).trim() || existing?.assetId || "";
+  if (existing) {
+    if (assetId && assetId !== existing.assetId) {
+      warnings.push(`${path} 的 assetId 与现有图层不一致，已按现有图层修正`);
+    }
+    assetId = existing.assetId;
+  }
   if (!assetId || !context.assets.some((asset) => asset.assetId === assetId)) {
     warnings.push(`${path} 引用了不存在的素材「${assetId || "空"}」，已移除`);
     return null;
@@ -291,6 +327,7 @@ const normalizeVisual = (
     : "hero";
   const placement: VisualLayerBlueprint = {
     kind: "place_asset",
+    elementId: existing?.elementId,
     assetId,
     boxPercent,
     fit: raw.fit === "contain" ? "contain" : "cover",

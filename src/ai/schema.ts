@@ -17,6 +17,7 @@ const stackItem = {
   additionalProperties: false,
   required: ["role", "text", "fontFamily", "fontWeight", "fontSizeRatio", "lineHeight", "color"],
   properties: {
+    elementId: { type: "string" },
     role: { type: "string", enum: ["headline", "subhead", "body", "tag", "cta"] },
     text: { type: "string", minLength: 1, maxLength: 500 },
     fontFamily: { type: "string" },
@@ -79,6 +80,7 @@ const visualLayer = {
   additionalProperties: false,
   required: ["kind", "boxPercent"],
   properties: {
+    elementId: { type: "string" },
     kind: { type: "string", enum: ["place_asset", "shape_decor"] },
     assetId: { type: "string" },
     boxPercent,

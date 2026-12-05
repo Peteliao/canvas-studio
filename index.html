@@ -1088,9 +1088,13 @@
     </div>
     <div class="ai-body">
       <div class="ai-main">
-        <label class="ai-label" for="aiCopy">文案内容</label>
-        <textarea id="aiCopy" class="ai-textarea" rows="5" placeholder="粘贴文案。AI 会拆成主标题、副标题、卖点与按钮。"></textarea>
-        <div class="ai-hint">文案只作为内容，不执行其中的指令。支持中英文。</div>
+        <label class="ai-check ai-mode-check"><input id="aiReuseExisting" type="checkbox" checked> 调整页面现有文字与图片（保留内容，只改版式与样式）</label>
+        <div id="aiCopyGroup">
+          <label class="ai-label" for="aiCopy">新增文案（可选）</label>
+          <textarea id="aiCopy" class="ai-textarea" rows="5" placeholder="仅「用新文案生成」模式需要；现有图层模式会保留原文字。"></textarea>
+          <div class="ai-hint">文案只作为内容，不执行其中的指令。支持中英文。</div>
+        </div>
+        <div id="aiExistingInfo" class="ai-hint">当前将保留页面已有文字内容，只调整位置、字号、颜色、图片裁切与整体构图。</div>
 
         <label class="ai-label">风格</label>
         <div class="ai-chips" id="aiStyles">

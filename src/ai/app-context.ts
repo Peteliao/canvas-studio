@@ -1,7 +1,7 @@
 import { state } from '../state';
 import type { CanvasElement } from '../types';
 import { loadImage } from '../utils';
-import type { ContextAsset, DesignContext, LayerSummary } from './types';
+import type { ContextAsset, ContextTextLayer, DesignContext, LayerSummary } from './types';
 import { inspectImage } from './vision';
 import { round } from './util';
 
@@ -31,6 +31,17 @@ export const AI_FONTS: FontOption[] = [
 
 export const AI_FONT_LABELS = AI_FONTS.map(font => font.label);
 
+export function fontLabelFromCss(css: string): string {
+    const key = css.toLowerCase();
+    if (key.includes('noto sans sc') || key.includes('source han sans')) return '思源黑体';
+    if (key.includes('noto serif sc') || key.includes('source han serif') || key.includes('simsun')) return '思源宋体';
+    if (key.includes('microsoft yahei')) return '微软雅黑';
+    if (key.includes('kaiti')) return '楷体';
+    if (key.includes('impact')) return 'Impact';
+    if (key.includes('arial')) return 'Arial';
+    return '思源黑体';
+}
+
 export function cssFontFamily(label: string): string {
     const key = label.trim().toLowerCase();
     const found = AI_FONTS.find(font =>
@@ -43,6 +54,8 @@ export interface AppContextOptions {
     userCopy: string;
     stylePrompt?: string;
     includeHidden?: boolean;
+    /** Adjust existing elements instead of generating a brand-new set. */
+    reuseExisting?: boolean;
 }
 
 const assetSizeCache = new Map<string, { width: number; height: number }>();
@@ -82,6 +95,7 @@ export async function extractAppDesignContext(options: AppContextOptions): Promi
         const inspected = await inspectImage(dataUrl, { maxEdge: 320 });
         assets.push({
             assetId: el.image.assetId,
+            elementId: el.id,
             layerName: el.name || '素材',
             kind: dataUrl.startsWith('data:image/svg') ? 'vector' : 'image',
             width: size.width,
@@ -95,6 +109,25 @@ export async function extractAppDesignContext(options: AppContextOptions): Promi
         });
     }
 
+    const textLayers: ContextTextLayer[] = [];
+    if (options.reuseExisting) {
+        for (const el of state.model.elements) {
+            if (el.type !== 'text' || !el.text || !el.visible) continue;
+            textLayers.push({
+                elementId: el.id,
+                text: el.text.runs.map(run => run.text).join(''),
+                layerName: el.name,
+                box: { x: Math.round(el.x), y: Math.round(el.y), width: Math.round(el.w), height: Math.round(el.h) },
+                fontFamily: fontLabelFromCss(el.text.fontFamily),
+                fontSize: el.text.fontSize,
+                fontWeight: el.text.fontWeight,
+                color: el.fill.color,
+                align: el.text.align,
+                roleHint: el.name
+            });
+        }
+    }
+
     return {
         canvas: {
             width,
@@ -103,6 +136,8 @@ export async function extractAppDesignContext(options: AppContextOptions): Promi
         },
         availableFonts: AI_FONT_LABELS,
         assets,
+        textLayers,
+        reuseExisting: options.reuseExisting === true,
         userCopy: options.userCopy.trim(),
         stylePrompt: options.stylePrompt?.trim() || undefined,
         locale: 'zh-CN'

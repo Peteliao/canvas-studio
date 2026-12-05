@@ -1,6 +1,6 @@
 import type { CanvasElement } from '../types';
 import { state } from '../state';
-import { $, toast } from '../utils';
+import { $, deepCopy, toast } from '../utils';
 import { renderAll } from '../render';
 import { commit } from '../history';
 import { refreshStudioPanels } from '../tools';
@@ -40,6 +40,9 @@ const selectedStyles = new Set<string>();
 const measurer = new AppTextMeasurer();
 const extraHeadersInput = $<HTMLInputElement>('aiExtraHeaders');
 const extraBodyInput = $<HTMLInputElement>('aiExtraBody');
+const reuseExistingInput = $<HTMLInputElement>('aiReuseExisting');
+const copyGroup = $('aiCopyGroup');
+const existingInfo = $('aiExistingInfo');
 
 const setStatus = (target: HTMLElement | null, message: string, tone: 'normal' | 'working' | 'success' | 'error' = 'normal'): void => {
     if (!target) return;
@@ -91,6 +94,7 @@ const openModal = (): void => {
     const modal = $('aiModal');
     fillSettingsForm();
     modal.style.display = 'flex';
+    syncModeUi();
     $<HTMLDetailsElement>('aiSettings').open = !settings.config.apiKey.trim();
     if (!$<HTMLInputElement>('aiCopy').value.trim()) {
         const existing = state.model.elements
@@ -100,7 +104,7 @@ const openModal = (): void => {
             .trim();
         if (existing) $<HTMLInputElement>('aiCopy').value = existing.slice(0, 1800);
     }
-    $<HTMLTextAreaElement>('aiCopy').focus();
+    if (!reuseExistingInput.checked) $<HTMLTextAreaElement>('aiCopy').focus();
 };
 
 const closeModal = (): void => {
@@ -245,14 +249,10 @@ const testConnection = async (): Promise<void> => {
     }
 };
 
-const validateCopy = (): string | null => {
-    const copy = $<HTMLTextAreaElement>('aiCopy').value.trim();
-    if (!copy) {
-        setStatus($('aiStatus'), '请先填写文案内容。', 'error');
-        $<HTMLTextAreaElement>('aiCopy').focus();
-        return null;
-    }
-    return copy;
+const syncModeUi = (): void => {
+    const reuse = reuseExistingInput.checked;
+    copyGroup.style.display = reuse ? 'none' : 'block';
+    existingInfo.style.display = reuse ? 'block' : 'none';
 };
 
 const requireConfig = (): boolean => {
@@ -322,8 +322,14 @@ const renderResults = async (): Promise<void> => {
 
 const generate = async (): Promise<void> => {
     if (busy) return;
-    const copy = validateCopy();
-    if (!copy || !requireConfig()) return;
+    const reuseExisting = reuseExistingInput.checked;
+    const copy = $<HTMLTextAreaElement>('aiCopy').value.trim();
+    if (!reuseExisting && !copy) {
+        setStatus($('aiStatus'), '请先填写新增文案，或勾选「调整页面现有文字与图片」。', 'error');
+        $<HTMLTextAreaElement>('aiCopy').focus();
+        return;
+    }
+    if (!requireConfig()) return;
     controller = new AbortController();
     setBusy(true, '分析素材');
     showWarnings([]);
@@ -331,9 +337,15 @@ const generate = async (): Promise<void> => {
     try {
         if (typeof document.fonts !== 'undefined' && document.fonts.ready) await document.fonts.ready;
         const context = await extractAppDesignContext({
-            userCopy: copy,
-            stylePrompt: stylePrompt()
+            userCopy: reuseExisting ? '' : copy,
+            stylePrompt: stylePrompt(),
+            reuseExisting
         });
+        if (reuseExisting && !(context.textLayers?.length) && !copy) {
+            setStatus($('aiStatus'), '画布上没有文字图层。请取消「调整现有图层」，或填写新增文案后再生成。', 'error');
+            return;
+        }
+        const sourceElements = deepCopy(state.model.elements);
         const warnings: string[] = [];
         if (!context.assets.length) warnings.push('画布上没有可用图片素材，本次将生成纯文字版式。');
         setStatus($('aiStatus'), '正在请求模型并校验设计蓝图…', 'working');
@@ -354,10 +366,10 @@ const generate = async (): Promise<void> => {
         for (const [index, blueprint] of envelope.designs.entries()) {
             try {
                 // 首次解析会触发字体子集加载；等待字体与布局刷新后再解析一次，确保行高准确。
-                await resolveForApp({ blueprint, context, measurer });
+                await resolveForApp({ blueprint, context, measurer, sourceElements, reuseExisting });
                 if (typeof document !== 'undefined' && document.fonts?.ready) await document.fonts.ready;
                 await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-                const resolved = await resolveForApp({ blueprint, context, measurer });
+                const resolved = await resolveForApp({ blueprint, context, measurer, sourceElements, reuseExisting });
                 resolvedVariants.push({
                     blueprint,
                     resolved,
@@ -445,6 +457,7 @@ const bindEvents = (): void => {
     $('aiVision').addEventListener('change', () => {
         $<HTMLInputElement>('aiVisionModel').checked = $<HTMLInputElement>('aiVision').checked;
     });
+    reuseExistingInput.addEventListener('change', syncModeUi);
     document.querySelectorAll<HTMLButtonElement>('[data-ai-style]').forEach(chip => {
         chip.addEventListener('click', () => {
             const style = chip.dataset.aiStyle || '';
@@ -465,6 +478,7 @@ export function initAiLayout(): void {
     fillPresetOptions();
     fillSettingsForm();
     bindEvents();
+    syncModeUi();
     setStatus($('aiStatus'), '填写文案后生成。接口未配置时，可先展开「接口设置」。');
     setStatus($('aiSettingsStatus'), settings.config.apiKey ? `当前 Key：${maskKey(settings.config.apiKey)}` : '填写 Base URL、Key 与模型后可测试连接。');
     // 清理旧版本中可能残留的未记住 Key 的提示
