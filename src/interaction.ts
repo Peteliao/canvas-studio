@@ -584,25 +584,6 @@ function onPointerDown(e: PointerEvent): void {
         $('viewport').classList.add('panning');
         e.preventDefault(); return;
     }
-    // 移动工具：与主流一致——显示选框，拖动物件，空白处框选，Alt+拖动复制
-    if (state.tool === 'move') {
-        if (state.isTextEditing) finishTextEdit();
-        const node = target.closest<HTMLElement>('.canvas-element');
-        const hit = node ? getEl(node.getAttribute('data-id') || '') : null;
-        if (!hit || hit.locked) { startBoxSelection(e); return; }
-        if (!state.selection.includes(hit.id)) setSelection([hit.id]);
-        const movable = selectedEls().filter(x => !x.locked);
-        if (!movable.length) { e.preventDefault(); return; }
-        if (startAltDuplicateDrag(e)) return;
-        state.interaction = {
-            kind: 'drag', startX: e.clientX, startY: e.clientY,
-            startBox: selectionAABB(),
-            items: movable.map(x => ({ id: x.id, x: x.x, y: x.y }))
-        };
-        markInteracting(state.selection);
-        setInteractionCursor('move');
-        e.preventDefault(); return;
-    }
     if (state.stylePickSource && state.tool === 'select') {
         if (handleStylePickPointerDown(e)) return;
     }

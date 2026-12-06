@@ -586,8 +586,6 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .viewport.tool-transparency, .viewport.tool-transparency .canvas-element, .viewport.tool-transparency .canvas-element * { cursor: crosshair !important; }
 .viewport.tool-eyedropper, .viewport.tool-eyedropper .canvas-element, .viewport.tool-eyedropper .canvas-element * { cursor: crosshair !important; }
 
-/* 移动工具：与主流设计软件一致，保留选框 / 手柄 / 标注，仅光标用 move */
-.viewport.tool-move .canvas-element { cursor: move !important; }
 
 /* 吸管取色预览：圆镜 + 色值标签整体跟随指针 */
 .eyedropper-loupe { position: fixed; z-index: 81; display: none; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }

@@ -27,15 +27,14 @@ export function setTool(name: ToolName): void {
         state.transformMode = false;
         document.querySelectorAll('.canvas-element.transform-mode').forEach(n => n.classList.remove('transform-mode'));
     }
-    ['railSelect', 'railPan', 'railMove', 'railText', 'railLineGroup', 'railBucket', 'railTransparency', 'railEyedropper'].forEach(id => { const n = $opt(id); if (n) n.classList.remove('active'); });
-    const railId = name === 'pan' ? 'railPan' : name === 'move' ? 'railMove' : (name === 'text' || name === 'paragraphText') ? 'railText'
+    ['railSelect', 'railPan', 'railText', 'railLineGroup', 'railBucket', 'railTransparency', 'railEyedropper'].forEach(id => { const n = $opt(id); if (n) n.classList.remove('active'); });
+    const railId = name === 'pan' ? 'railPan' : (name === 'text' || name === 'paragraphText') ? 'railText'
         : name === 'pen' ? 'railLineGroup' : name === 'bucket' ? 'railBucket'
         : name === 'transparency' ? 'railTransparency' : name === 'eyedropper' ? 'railEyedropper' : 'railSelect';
     const btn = $opt(railId);
     if (btn) btn.classList.add('active');
     syncRailGroupForTool(name);
     $('viewport').classList.toggle('tool-pan', name === 'pan');
-    $('viewport').classList.toggle('tool-move', name === 'move');
     $('viewport').classList.toggle('tool-text', name === 'text' || name === 'paragraphText');
     $('viewport').classList.toggle('tool-pen', name === 'pen');
     $('viewport').classList.toggle('tool-bucket', name === 'bucket');
@@ -45,9 +44,7 @@ export function setTool(name: ToolName): void {
     drawTransparencyGuides();
     syncBucketSwatch();
     if (name !== 'bucket') hideBucketHover();
-    if (name === 'move') {
-        toast('移动工具：拖动物件移动，空白处拖拽框选；Alt+拖动复制一份；右键为上下文菜单，Esc 退出', 'success');
-    } else if (name === 'pen') {
+    if (name === 'pen') {
         toast('钢笔：单击加角点，拖拽出曲线；Alt+点击锚点或 Alt+落新点可让下一段变直线；Enter 完成', 'success');
     } else if (name === 'paragraphText') {
         toast('段落文本：按住左键拖出文本框，输入或粘贴内容后按框宽自动换行', 'success');
