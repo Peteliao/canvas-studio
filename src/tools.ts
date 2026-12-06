@@ -46,7 +46,7 @@ export function setTool(name: ToolName): void {
     syncBucketSwatch();
     if (name !== 'bucket') hideBucketHover();
     if (name === 'move') {
-        toast('移动工具：按住左键拖动物件，不显示选取框；拖动中点击右键可在当前位置复制一份；Esc 退出', 'success');
+        toast('移动工具：拖动物件移动，空白处拖拽框选；Alt+拖动复制一份；右键为上下文菜单，Esc 退出', 'success');
     } else if (name === 'pen') {
         toast('钢笔：单击加角点，拖拽出曲线；Alt+点击锚点或 Alt+落新点可让下一段变直线；Enter 完成', 'success');
     } else if (name === 'paragraphText') {

@@ -1,5 +1,5 @@
 import { MAX_CANVAS_SIDE } from './constants';
-import type { ElementType } from './types';
+import type { CanvasElement, ElementType } from './types';
 import { state } from './state';
 import { $, clamp, deepCopy, finite, round2, toast, uid } from './utils';
 import { buildElement, getEl, nextZIndex, selectedEls, validateElement } from './model';
@@ -54,10 +54,10 @@ export function duplicateSelected(): void {
     renderAll(); setSelection(clones.map(c => c.id)); commit();
 }
 
-/** 在原地复制选中物件（移动工具拖动中右键留一份）：不偏移坐标、不改变当前选区与正在进行的拖动 */
-export function duplicateSelectedInPlace(): number {
+/** Alt+拖动时先复制一份再拖副本：与原件同坐标，返回副本供拖动交互使用 */
+export function cloneSelectedInPlace(): CanvasElement[] {
     const src = selectedEls();
-    if (!src.length) return 0;
+    if (!src.length) return [];
     const clones = src.map(e => {
         const c = deepCopy(e);
         c.id = uid('el');
@@ -71,7 +71,7 @@ export function duplicateSelectedInPlace(): number {
     state.model.elements.push(...clones);
     renderAll();
     commit();
-    return clones.length;
+    return clones;
 }
 
 export function copyToClipboard(): void {
