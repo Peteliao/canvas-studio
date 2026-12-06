@@ -25,7 +25,7 @@ Canvas Studio 是一个运行在浏览器里的画布编辑器：无需联网，
 
 **在线版（推荐）**
 
-直接打开 <https://peteliao.github.io/canvas-studio/>。
+直接打开 <https://peteliao.github.io/canvas-studio/>。首次联网打开后会自动缓存整个应用（含内置字体），之后断网时直接打开同一网址即可继续使用；文档仍保存在当前浏览器中。
 
 **本地开发**
 

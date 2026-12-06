@@ -32,7 +32,20 @@ import { upgradeEditableSvgs } from './svg-edit';
 import { bindLineCapControls } from './linecap-ui';
 import { initUpdateCheck } from './update';
 
+function registerOffline(): void {
+    if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+    const register = (): void => {
+        void navigator.serviceWorker.register('./sw.js').then(reg => {
+            // 检测到新版本时立即让等待中的 Service Worker 接管
+            if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }).catch(() => { /* 离线或不支持时静默降级为普通网页 */ });
+    };
+    if (document.readyState === 'complete') register();
+    else window.addEventListener('load', register, { once: true });
+}
+
 async function boot(): Promise<void> {
+    registerOffline();
     state.settings = loadSettings();
     await openDB();
     const hadLegacy = !!localStorage.getItem(LEGACY_KEY);

@@ -14,6 +14,13 @@ function idle(): boolean {
     return !state.isTextEditing && !state.interaction;
 }
 
+function activateWaitingWorker(): void {
+    if (!('serviceWorker' in navigator)) return;
+    void navigator.serviceWorker.getRegistration().then(reg => {
+        if (reg?.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    }).catch(() => { /* ignore */ });
+}
+
 async function check(): Promise<void> {
     if (!BUILD_ID || typeof navigator === 'undefined' || !navigator.onLine) return;
     if (typeof location === 'undefined' || location.protocol === 'file:') return;
@@ -24,6 +31,7 @@ async function check(): Promise<void> {
         const data = await res.json() as { buildId?: string };
         if (data.buildId && data.buildId !== BUILD_ID && !pending) {
             pending = true;
+            activateWaitingWorker();
             toast('检测到新版本，完成当前编辑后将自动更新', 'success');
         }
     } catch { /* 离线或开发环境没有清单时忽略 */ }
