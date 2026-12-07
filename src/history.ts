@@ -4,7 +4,7 @@ import { state } from './state';
 import { $, toast, uid } from './utils';
 import { syncModelComponents } from './component-core';
 import { validateProject, snapshotJSON, normalizeZ } from './model';
-import { dbAvailable, idbPut, idbAll } from './db';
+import { loadAllAssets, putAsset } from './db';
 import { renderAll, syncCanvasSize, syncElement, repairTextFit, refitAllTextAfterFonts } from './render';
 import { syncBackgroundControls, updateUI } from './panel';
 import { queueProjectSave } from './projects';
@@ -31,7 +31,7 @@ export function saveAuto(json: string): boolean {
         localStorage.setItem(STORAGE_KEY, json);
         return true;
     } catch {
-        toast('本地存储空间不足，请立即用「保存项目」导出 .canvas 文件，以免内容丢失', 'error');
+        toast('本地存储空间不足，请立即用「导出项目包」备份，以免内容丢失', 'error');
         return false;
     }
 }
@@ -72,12 +72,12 @@ export function commit(): void {
     const dot = $('saveDot'); if (dot) dot.classList.remove('dirty');
 }
 export async function flushAssets(): Promise<void> {
-    if (!dbAvailable || !state.hiddenAssetsDirty.size) return;
-    const complete = await flushAssetSet(state.hiddenAssetsDirty, state.assets, idbPut);
+    if (!state.hiddenAssetsDirty.size) return;
+    const complete = await flushAssetSet(state.hiddenAssetsDirty, state.assets, (id, data) => putAsset(id, data));
     if (complete) { assetFlushWarningShown = false; return; }
     if (!assetFlushWarningShown) {
         assetFlushWarningShown = true;
-        toast('部分图片资源尚未保存，请保持页面打开并检查浏览器存储权限', 'error');
+        toast('部分图片资源尚未保存，请保持页面打开并立即导出项目包备份', 'error');
     }
 }
 /** 载入快照；tightenText 仅用于外部 / 老数据，撤销重做等内部历史需保留显式固定文本框 */
@@ -125,7 +125,7 @@ export async function loadAuto(): Promise<boolean> {
     if (!raw) return false;
     try {
         const parsed = validateProject(JSON.parse(raw));
-        const stored = await idbAll();
+        const stored = await loadAllAssets();
         state.assets = Object.assign({}, stored, parsed.assets || {});
         state.model = { version: VERSION, name: parsed.name || state.projectName || '未命名设计', canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
         repairLoadedTextFit(true);

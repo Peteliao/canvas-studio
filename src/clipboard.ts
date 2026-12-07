@@ -147,7 +147,7 @@ export function bindDropImport(): void {
             if (files.length) {
                 for (const f of files) {
                     if (isImageFile(f)) { await insertImageFileAt(f, e.clientX, e.clientY); continue; }
-                    if (/\.(canvas|json)$/i.test(f.name) || f.type === 'application/json') { await importProjectFile(f); continue; }
+                    if (/\.(canvas|json|cstudio|zip)$/i.test(f.name) || f.type === 'application/json' || f.type === 'application/zip') { await importProjectFile(f); continue; }
                     if (/^text\//.test(f.type) || /\.txt$/i.test(f.name)) {
                         insertTextAt(await f.text(), e.clientX, e.clientY); continue;
                     }

@@ -155,8 +155,10 @@
         <button class="menu-trigger" data-menu="file">文件 <svg class="ic ic-sm"><use href="#i-chevron"/></svg></button>
         <div class="menu-pop" data-pop="file">
           <button data-act="newProject"><svg class="ic"><use href="#i-file"/></svg>新建项目 <kbd>Ctrl+Alt+N</kbd></button>
-          <button data-act="exportConfig"><svg class="ic"><use href="#i-save"/></svg>保存项目 <kbd>Ctrl+S</kbd></button>
-          <button data-act="importConfig"><svg class="ic"><use href="#i-upload"/></svg>载入项目</button>
+          <button data-act="exportConfig"><svg class="ic"><use href="#i-save"/></svg>保存项目 (.canvas) <kbd>Ctrl+S</kbd></button>
+          <button data-act="exportPackage"><svg class="ic"><use href="#i-download"/></svg>导出项目包 (.cstudio)</button>
+          <button data-act="exportPackageZip"><svg class="ic"><use href="#i-download"/></svg>导出项目包 (.zip)</button>
+          <button data-act="importConfig"><svg class="ic"><use href="#i-upload"/></svg>载入项目 / 项目包</button>
           <div class="menu-sep"></div>
           <button data-act="showExportModal"><svg class="ic"><use href="#i-download"/></svg>导出图片</button>
           <button data-act="createVersion"><svg class="ic"><use href="#i-snapshot"/></svg>创建版本快照</button>
@@ -937,6 +939,7 @@
             <div class="card-head"><span><svg class="ic"><use href="#i-save"/></svg> 数据与导出</span></div>
             <div class="row-gap">
               <button class="btn-secondary" data-act="exportConfig"><svg class="ic"><use href="#i-save"/></svg> 保存项目</button>
+              <button class="btn-secondary" data-act="exportPackage"><svg class="ic"><use href="#i-download"/></svg> 项目包</button>
               <button class="btn-secondary" data-act="importConfig"><svg class="ic"><use href="#i-upload"/></svg> 载入</button>
             </div>
             <button class="btn-primary" data-act="showExportModal" style="margin-top:8px;"><svg class="ic"><use href="#i-download"/></svg> 导出图片</button>

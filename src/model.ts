@@ -11,7 +11,6 @@ import type {
 } from './types';
 import { state, nodeMap } from './state';
 import { sanitizeShapeParams } from './shapes';
-import { dbAvailable } from './db';
 import { clamp, finite, normalizeStops, validColor, round2, round3, uid } from './utils';
 import { makeImage } from './image-ref';
 
@@ -480,6 +479,7 @@ export function normalizeZ(): void {
 export function sortedElements(): CanvasElement[] {
     return state.model.elements.slice().sort((a, b) => a.zIndex - b.zIndex);
 }
+/** 自动保存/历史只存结构，图片等大资源由 IndexedDB 按内容哈希单独存储，快照内只保留 ID 引用 */
 export function snapshotJSON(): string {
     return JSON.stringify({
         version: VERSION,
@@ -487,9 +487,7 @@ export function snapshotJSON(): string {
         canvas: state.model.canvas,
         elements: state.model.elements,
         guides: state.model.guides || [],
-        components: state.model.components,
-        // IndexedDB 不可用时降级为内联资源，保证数据不静默丢失
-        assets: dbAvailable ? undefined : state.assets
+        components: state.model.components
     });
 }
 export function buildElement(type: ElementType, x: number, y: number): CanvasElement {

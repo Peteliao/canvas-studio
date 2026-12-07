@@ -114,6 +114,23 @@ export function runSelfTest(): void {
         assert(applyStyleToElement(src, text, 'stroke') && text.stroke.align === 'outside', '文本未复制描边对齐');
         return '填充/描边/粗细 · 目标能力过滤 · 文本描边对齐';
     });
+    check('样式刷清除无到有属性', () => {
+        const src = buildElement('rect', 0, 0);
+        src.fill = makeFill({ enabled: false, color: '#ffffff' });
+        src.stroke = makeStroke({ width: 0, color: '#000000' });
+        const dst = buildElement('rect', 10, 10);
+        dst.fill = makeFill({ enabled: true, color: '#ff0000' });
+        dst.stroke = makeStroke({ width: 4, color: '#0000ff' });
+        assert(styleOptionEnabled(src, dst, 'clearStroke'), '源无描边时应允许清除目标描边');
+        assert(applyStyleToElement(src, dst, 'clearStroke') && dst.stroke.width === 0, '清除描边失败');
+        assert(styleOptionEnabled(src, dst, 'clearFill'), '源无填充时应允许清除目标填充');
+        assert(applyStyleToElement(src, dst, 'clearFill') && dst.fill.enabled === false, '清除填充失败');
+        dst.fill = makeFill({ enabled: true, color: '#ff0000' });
+        dst.stroke = makeStroke({ width: 4, color: '#0000ff' });
+        assert(styleOptionEnabled(src, dst, 'all') && applyStyleToElement(src, dst, 'all'), '全部样式应镜像缺失属性');
+        assert(dst.fill.enabled === false && dst.stroke.width === 0, '全部样式未清除目标多余属性');
+        return '清除描边 / 清除填充 / 全部样式镜像';
+    });
     check('样式刷复制文字排版', () => {
         const src = buildElement('text', 0, 0);
         src.text = makeText({ fontSize: 42, fontFamily: 'serif', fontWeight: 700, lineHeight: 1.6,

@@ -6,22 +6,18 @@ import { applySnapshot, resetHistoryWithSave } from './history';
 import { idbClear, putAsset, saveSettings } from './db';
 import { ensureProjectId, persistCurrentProject, renderProjectPanels } from './projects';
 import { remapProjectAssets } from './project-binding';
-import type { Settings } from './types';
+import { collectUsedAssetIds } from './project-assets';
+import { buildProjectPackage, readProjectPackage } from './project-package';
+import { isZipBytes } from './zip';
+import type { Model, Settings } from './types';
 
 export async function exportConfig(): Promise<void> {
     const name = await appPrompt('请输入保存的项目名称：', '设计项目', { title: '保存项目' });
     if (!name) return;
     normalizeZ();
     // 仅打包仍被引用的资源，避免历史图片让项目文件持续膨胀
-    const used = new Set<string>();
-    const collectAssets = (elements: typeof state.model.elements): void => elements.forEach(e => {
-        if (e.image) { used.add(e.image.assetId); used.add(e.image.originalAssetId); }
-        if (e.maskAssetId) used.add(e.maskAssetId);
-    });
-    collectAssets(state.model.elements);
-    state.model.components?.forEach(component => collectAssets(component.elements));
     const assets: Record<string, string> = {};
-    used.forEach(id => { if (state.assets[id]) assets[id] = state.assets[id]; });
+    collectUsedAssetIds(state.model).forEach(id => { if (state.assets[id]) assets[id] = state.assets[id]; });
     const payload = {
         version: VERSION,
         name: state.projectName || state.model.name || '未命名设计',
@@ -33,19 +29,39 @@ export async function exportConfig(): Promise<void> {
     };
     const safeName = name.replace(/[\\/:*?"<>|]/g, '_');
     downloadBlob(new Blob([JSON.stringify(payload)], { type: 'application/json' }), safeName + '.canvas');
-    toast('项目已保存（离线 JSON 格式）', 'success');
+    toast('已保存为 .canvas JSON（图片内联，跨设备迁移建议导出项目包）', 'success');
+}
+
+/** 自包含项目包：结构 JSON + 原始图片二进制，资源 ID 复用内容哈希可跨项目去重 */
+export async function exportProjectPackage(ext: 'cstudio' | 'zip'): Promise<void> {
+    const name = await appPrompt('请输入项目名称：', state.projectName || '设计项目', { title: '导出项目包' });
+    if (!name) return;
+    normalizeZ();
+    const safeName = name.replace(/[\\/:*?"<>|]/g, '_');
+    const bytes = buildProjectPackage(state.model, state.assets, name.trim());
+    downloadBlob(new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+        { type: 'application/zip' }), `${safeName}.${ext}`);
+    const count = collectUsedAssetIds(state.model).filter(id => !!state.assets[id]).length;
+    toast(`项目包已导出（.${ext}，含 ${count} 个资源）`, 'success');
 }
 
 export function importConfig(): void {
     $<HTMLInputElement>('imageInput').value = '';
-    pickFile('.canvas,.json').then(file => file && importProjectFile(file));
+    pickFile('.canvas,.json,.cstudio,.zip').then(file => file && importProjectFile(file));
 }
 
 export async function importProjectFile(file: File): Promise<void> {
     try {
-        const text = await file.text();
-        const parsed = validateProject(JSON.parse(text));
-        const imported = remapProjectAssets(parsed, () => uid('img'));
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let imported: Model;
+        if (isZipBytes(bytes)) {
+            const pkg = readProjectPackage(bytes);
+            imported = pkg.model;
+            imported.assets = pkg.assets;
+        } else {
+            const parsed = validateProject(new TextDecoder().decode(bytes));
+            imported = remapProjectAssets(parsed, () => uid('img'));
+        }
         imported.name = imported.name || file.name.replace(/\.[^.]+$/, '') || '未命名设计';
         await ensureProjectId();
         const sourceProjectId = state.projectId;

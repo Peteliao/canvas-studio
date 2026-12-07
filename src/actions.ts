@@ -14,7 +14,7 @@ import { alignElements, distributeElements, layerAction, startRelLayer } from '.
 import { performBoolean } from './boolean';
 import { addShape, toggleLock, duplicateSelected, centerOnCanvas, deleteSelected, resetPivot, resizeCanvasSize, updateGeo, updatePivotInput, toggleExportVisibility } from './elements';
 import { updateTextStyle, updateTextAlign, updateTextSizeMode } from './richtext';
-import { exportConfig, importConfig, resetToDefault } from './project';
+import { exportConfig, exportProjectPackage, importConfig, resetToDefault } from './project';
 import { showExportModal, doExport, exportBoundsFor, renderModelToCanvas, canvasToBlob } from './exporter';
 import { buildSVG, buildPDF } from './vector-export';
 import { exportInkPadding, padExportBounds, rasterExportScale } from './export-bounds';
@@ -110,6 +110,8 @@ export const ACTIONS: Record<string, ActionFn> = {
     layer: arg => layerAction(arg!),
     relLayer: arg => startRelLayer(arg as 'under' | 'above'),
     exportConfig: () => { void exportConfig(); },
+    exportPackage: () => { void exportProjectPackage('cstudio'); },
+    exportPackageZip: () => { void exportProjectPackage('zip'); },
     importConfig: () => importConfig(),
     showExportModal: () => showExportModal(),
     doExport: () => { void doExport(); },

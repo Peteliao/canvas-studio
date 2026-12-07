@@ -3,22 +3,25 @@ import type { CanvasElement, ElementType, StrokeAlign, StrokeGradient } from './
 import { TYPE_LABELS, VECTOR_SHAPE_TYPES, FLUID_SHAPE_TYPES, SHAPE_MENU_BASIC } from './constants';
 import { state, nodeMap } from './state';
 import { $, $opt, clamp, deepCopy, elementIconEl, iconEl, toast } from './utils';
-import { getEl, selectedEls, curveFillOn, curveStrokeOn, makeStroke } from './model';
+import { getEl, selectedEls, curveStrokeOn, makeStroke } from './model';
+import { elementHasFill, elementHasStroke, clearElementFill, clearElementStroke } from './style-clear';
 import { selectionAABB } from './geometry';
 import { rotateHandleSeedRects } from './rotatemarks';
 import { renderAll, syncElement, syncNode, applyAutoSize } from './render';
 import { updateUI } from './panel';
 import { commit } from './history';
 
-export type StyleMode = 'all' | 'fill' | 'strokeWidth' | 'stroke' | 'width'
+export type StyleMode = 'all' | 'fill' | 'clearFill' | 'strokeWidth' | 'stroke' | 'clearStroke' | 'width'
     | 'textAll' | 'textFont' | 'textSize' | 'textWeight' | 'textSpacing' | 'textAlign';
 interface SourceStroke { color: string; width: number; gradient: StrokeGradient | null; align: StrokeAlign; }
 
 const STYLE_OPTIONS: { mode: StyleMode; icon: string; label: string; short: string; cls?: string; sepBefore?: boolean }[] = [
     { mode: 'all', icon: 'style-all', label: '全部样式：填充 + 描边 + 粗细（文字含排版）', short: '全部样式', cls: 'style-all' },
     { mode: 'fill', icon: 'style-fill', label: '应用填充', short: '填充', sepBefore: true },
+    { mode: 'clearFill', icon: 'style-fill', label: '清除填充（把源物件的无填充复制给目标）', short: '清除填充' },
     { mode: 'strokeWidth', icon: 'style-stroke-width', label: '应用描边和粗细', short: '描边和粗细' },
     { mode: 'stroke', icon: 'style-stroke', label: '应用描边', short: '描边' },
+    { mode: 'clearStroke', icon: 'style-stroke', label: '清除描边（把源物件的无描边复制给目标）', short: '清除描边' },
     { mode: 'width', icon: 'style-width', label: '应用描边粗细', short: '粗细' },
     { mode: 'textAll', icon: 'style-all', label: '全部文字排版：字体 + 字号 + 字重 + 间距 + 对齐', short: '全部文字样式', cls: 'style-all', sepBefore: true },
     { mode: 'textFont', icon: 'font', label: '应用字体', short: '字体' },
@@ -126,24 +129,20 @@ export function setSelectionToolsMeasureRefresh(fn: () => void): void {
 }
 export function refreshMeasure(): void { measureRefresh?.(); }
 
-function sourceHasFill(el: CanvasElement): boolean {
-    if (el.type === 'line') return false;
-    if (el.type === 'curve') return curveFillOn(el);
-    return !!el.fill.enabled;
-}
-
 function sourceStroke(el: CanvasElement): SourceStroke | null {
     if (el.type === 'line') {
-        return { color: el.line?.color || '#000000', width: Math.max(0, el.line?.width || 0), gradient: null, align: 'center' };
+        const width = Math.max(0, el.line?.width || 0);
+        return width > 0 ? { color: el.line?.color || '#000000', width, gradient: null, align: 'center' } : null;
     }
     if (el.type === 'curve') {
         if (!curveStrokeOn(el)) return null;
-        return {
+        const width = Math.max(0, el.line?.width || 0);
+        return width > 0 ? {
             color: el.line?.color || '#000000',
-            width: Math.max(0, el.line?.width || 0),
+            width,
             gradient: el.stroke?.gradient ? deepCopy(el.stroke.gradient) : null,
             align: 'center'
-        };
+        } : null;
     }
     if (!el.stroke || !(el.stroke.width > 0)) return null;
     return {
@@ -155,7 +154,7 @@ function sourceStroke(el: CanvasElement): SourceStroke | null {
 }
 
 function targetSupports(target: CanvasElement, mode: StyleMode): boolean {
-    if (mode === 'fill') return target.type !== 'line' && !(target.type === 'curve' && !target.curve?.closed);
+    if (mode === 'fill' || mode === 'clearFill') return target.type !== 'line' && !(target.type === 'curve' && !target.curve?.closed);
     return true;
 }
 
@@ -166,13 +165,18 @@ function isTextMode(mode: StyleMode): boolean {
 
 export function styleOptionEnabled(source: CanvasElement, target: CanvasElement, mode: StyleMode): boolean {
     if (isTextMode(mode)) return source.type === 'text' && target.type === 'text';
-    const fill = sourceHasFill(source);
+    const fill = elementHasFill(source);
     const stroke = sourceStroke(source);
     if (mode === 'fill') return fill && targetSupports(target, 'fill');
+    if (mode === 'clearFill') return !fill && elementHasFill(target) && targetSupports(target, 'clearFill');
     if (mode === 'stroke') return !!stroke && targetSupports(target, 'stroke');
+    if (mode === 'clearStroke') return !stroke && elementHasStroke(target) && targetSupports(target, 'clearStroke');
     if (mode === 'width') return !!stroke && stroke.width > 0 && targetSupports(target, 'width');
     if (mode === 'strokeWidth') return !!stroke && stroke.width > 0 && targetSupports(target, 'strokeWidth');
-    return fill && !!stroke && stroke.width > 0 && targetSupports(target, 'fill') && targetSupports(target, 'stroke');
+    // 全部样式：源没有的属性会清除目标对应属性，实现真正的「所见即所得」
+    if (!fill && !stroke && !elementHasFill(target) && !elementHasStroke(target)) return false;
+    if (fill && !targetSupports(target, 'fill')) return false;
+    return true;
 }
 
 function applyStroke(target: CanvasElement, stroke: SourceStroke): void {
@@ -229,13 +233,21 @@ function applyTextStyleFrom(source: CanvasElement, target: CanvasElement, mode: 
 /** 纯模型操作：供交互与自检复用 */
 export function applyStyleToElement(source: CanvasElement, target: CanvasElement, mode: StyleMode): boolean {
     if (!styleOptionEnabled(source, target, mode)) return false;
-    if (mode === 'fill' || mode === 'all') {
-        target.fill = deepCopy(source.fill);
-        if (target.type === 'text') target.text!.runs.forEach(r => { r.color = ''; });
-        if (target.type === 'curve') target.curve!.filled = true;
-    }
+    const fill = elementHasFill(source);
     const stroke = sourceStroke(source);
-    if ((mode === 'stroke' || mode === 'strokeWidth' || mode === 'all') && stroke) applyStroke(target, stroke);
+    if (mode === 'fill' || mode === 'all') {
+        if (fill) {
+            target.fill = deepCopy(source.fill);
+            if (target.type === 'text') target.text!.runs.forEach(r => { r.color = ''; });
+            if (target.type === 'curve') target.curve!.filled = true;
+        } else if (mode === 'all') clearElementFill(target);
+    }
+    if (mode === 'clearFill') clearElementFill(target);
+    if (mode === 'stroke' || mode === 'strokeWidth' || mode === 'all') {
+        if (stroke) applyStroke(target, stroke);
+        else if (mode === 'all') clearElementStroke(target);
+    }
+    if (mode === 'clearStroke') clearElementStroke(target);
     if ((mode === 'width' || mode === 'strokeWidth' || mode === 'all') && stroke) applyWidth(target, stroke.width);
     if (isTextMode(mode) || (mode === 'all' && source.type === 'text' && target.type === 'text')) {
         applyTextStyleFrom(source, target, mode);
@@ -295,7 +307,7 @@ function openStyleMenu(target: CanvasElement, clientX: number, clientY: number):
         b.setAttribute('aria-label', opt.label);
         b.appendChild(iconEl(opt.icon));
         b.disabled = !styleOptionEnabled(source, target, opt.mode);
-        if (b.disabled) b.title = opt.label + '（源物件缺少该项或目标不支持）';
+        if (b.disabled) b.title = opt.label + '（当前源与目标的组合不支持）';
         b.addEventListener('pointerenter', () => {
             if (b.disabled) clearStylePreview();
             else previewStyleOption(target, opt.mode);
