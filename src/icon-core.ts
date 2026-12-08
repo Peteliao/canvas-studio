@@ -40,7 +40,15 @@ export const LIBRARY_ICONS: LibraryIcon[] = [
     { id: 'gift', name: '礼物', keywords: 'gift present 礼品', paths: P('M4 9h16v4H4zM5 14h14v7H5z') + P('M10 4a2.5 2.5 0 0 0-2 4h4V6a2 2 0 0 0-2-2zm4 0a2 2 0 0 0-2 2v2h4a2.5 2.5 0 0 0-2-4z') },
     { id: 'cart', name: '购物车', keywords: 'cart shop 购物 电商', paths: P('M3 3h2l2.6 12.2A2 2 0 0 0 9.6 17H18a2 2 0 0 0 2-1.6L21.6 8H6.2l-.4-2H3V3z') + P('M9 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm9 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z') },
     { id: 'shield', name: '盾牌', keywords: 'shield safe 安全', paths: P('M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z') },
-    { id: 'flag', name: '旗帜', keywords: 'flag 标记 里程碑', paths: P('M5 3h2v18H5zM7 4h11l-2.5 4L18 12H7V4z') }
+    { id: 'flag', name: '旗帜', keywords: 'flag 标记 里程碑', paths: P('M5 3h2v18H5zM7 4h11l-2.5 4L18 12H7V4z') },
+    { id: 'sparkle', name: '星光', keywords: 'sparkle ✦ star ai 闪烁 智能 装饰', paths: P('M12 2Q13.2 10.8 22 12Q13.2 13.2 12 22Q10.8 13.2 2 12Q10.8 10.8 12 2z') },
+    { id: 'edit', name: '编辑', keywords: 'edit pencil 铅笔 修改 书写', paths: P('M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z') },
+    { id: 'share', name: '分享', keywords: 'share 转发 共享 发送', paths: P('M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z') },
+    { id: 'link', name: '链接', keywords: 'link chain url 网址 超链接', paths: P('M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z') },
+    { id: 'bookmark', name: '书签', keywords: 'bookmark 收藏 标记 夹书', paths: P('M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z') },
+    { id: 'tag', name: '标签', keywords: 'tag label 价格 吊牌', paths: P('M21.41 11.58l-9-9C12.05 2.22 11.55 2 11 2H4c-1.1 0-2 .9-2 2v7c0 .55.22 1.05.59 1.42l9 9c.36.36.86.58 1.41.58.55 0 1.05-.22 1.41-.59l7-7c.37-.36.59-.86.59-1.41 0-.55-.23-1.06-.59-1.42zM5.5 7C4.67 7 4 6.33 4 5.5S4.67 4 5.5 4 7 4.67 7 5.5 6.33 7 5.5 7z', true) },
+    { id: 'copy', name: '复制', keywords: 'copy duplicate 拷贝 副本', paths: P('M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zM19 5H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2z') },
+    { id: 'chart', name: '图表', keywords: 'chart bar graph 数据 统计 柱状图', paths: P('M4 13h4v7H4zm6-9h4v16h-4zm6 5h4v11h-4z') }
 ];
 
 export function buildIconSvgDataURL(icon: LibraryIcon, color = '#1c2230'): string {
