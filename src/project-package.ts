@@ -2,9 +2,10 @@
 import { VERSION } from './constants';
 import type { Model } from './types';
 import { validateProject } from './model';
+import { remapProjectAssets } from './project-binding';
 import { collectUsedAssetIds } from './project-assets';
 import { assetExtension, decodeDataURL, encodeDataURL, extensionMime } from './asset-core';
-import { createZip, readZip } from './zip';
+import { createZip, isZipBytes, readZip } from './zip';
 
 export const PROJECT_FORMAT = 'canvas-studio-project';
 
@@ -38,6 +39,17 @@ export function buildProjectPackage(model: Model, assets: Record<string, string>
     manifest.missingAssetIds = missing;
     entries[0].data = new TextEncoder().encode(JSON.stringify(manifest));
     return createZip(entries);
+}
+
+/** 解析项目文件字节：zip 项目包直接读取，.canvas JSON 先解析再迁移资源 ID */
+export function parseProjectBytes(bytes: Uint8Array, createId: () => string): Model {
+    if (isZipBytes(bytes)) {
+        const pkg = readProjectPackage(bytes);
+        const model = pkg.model;
+        model.assets = pkg.assets;
+        return model;
+    }
+    return remapProjectAssets(validateProject(JSON.parse(new TextDecoder().decode(bytes))), createId);
 }
 
 export function readProjectPackage(bytes: Uint8Array): ProjectPackage {

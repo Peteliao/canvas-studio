@@ -1,15 +1,13 @@
 import { LEGACY_KEY, STORAGE_KEY, VERSION } from './constants';
 import { state } from './state';
 import { $, appConfirm, appPrompt, downloadBlob, pickFile, toast, uid } from './utils';
-import { normalizeZ, snapshotJSON, validateProject } from './model';
+import { normalizeZ, snapshotJSON } from './model';
 import { applySnapshot, resetHistoryWithSave } from './history';
 import { idbClear, putAsset, saveSettings } from './db';
 import { ensureProjectId, persistCurrentProject, renderProjectPanels } from './projects';
-import { remapProjectAssets } from './project-binding';
 import { collectUsedAssetIds } from './project-assets';
-import { buildProjectPackage, readProjectPackage } from './project-package';
-import { isZipBytes } from './zip';
-import type { Model, Settings } from './types';
+import { buildProjectPackage, parseProjectBytes } from './project-package';
+import type { Settings } from './types';
 
 export async function exportConfig(): Promise<void> {
     const name = await appPrompt('请输入保存的项目名称：', '设计项目', { title: '保存项目' });
@@ -53,15 +51,7 @@ export function importConfig(): void {
 export async function importProjectFile(file: File): Promise<void> {
     try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        let imported: Model;
-        if (isZipBytes(bytes)) {
-            const pkg = readProjectPackage(bytes);
-            imported = pkg.model;
-            imported.assets = pkg.assets;
-        } else {
-            const parsed = validateProject(new TextDecoder().decode(bytes));
-            imported = remapProjectAssets(parsed, () => uid('img'));
-        }
+        const imported = parseProjectBytes(bytes, () => uid('img'));
         imported.name = imported.name || file.name.replace(/\.[^.]+$/, '') || '未命名设计';
         await ensureProjectId();
         const sourceProjectId = state.projectId;
