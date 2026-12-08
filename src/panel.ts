@@ -16,6 +16,7 @@ import { syncLinkTools } from './linked';
 import { renderComponentLibrary } from './components';
 import { defaultTransparency, drawTransparencyGuides, supportsTransparency } from './transparency';
 import { syncLineCapControls } from './linecap-ui';
+import { imageFitOf } from './image-fit';
 
 export function showOnly(mode: FillMode): void {
     $('bgSolidControls').style.display = mode === 'solid' ? 'flex' : 'none';
@@ -220,6 +221,13 @@ export function updatePropPanel(el: CanvasElement | null): void {
     syncElBackgroundControls(el.fill);
 
     const isLine = el.type === 'line', isCurve = el.type === 'curve', isText = el.type === 'text';
+    const isImage = el.type === 'image' && !!el.image;
+    $('imageSpecific').style.display = isImage ? 'block' : 'none';
+    if (isImage) {
+        const sel = $<HTMLSelectElement>('imageFitSelect');
+        sel.value = imageFitOf(el.image);
+        sel.disabled = !!el.locked;
+    }
     $('appearanceBlock').style.display = 'block';
     syncCurveFillControls(el);
     // 文字填充支持渐变，只有线条 / 曲线没有填充概念
@@ -319,6 +327,7 @@ export function updateUI(): void {
         // 多选时彻底隐藏单选专属面板，避免残留上一次的状态
         $('lineSpecific').style.display = 'none';
         $('textSpecific').style.display = 'none';
+        $('imageSpecific').style.display = 'none';
         syncLineCapControls(null);
         $('appearanceBlock').style.display = 'block';
         $<HTMLSelectElement>('elBgType').disabled = false;

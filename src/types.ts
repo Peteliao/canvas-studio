@@ -98,7 +98,9 @@ export interface CurveNode {
 }
 export interface Curve { nodes: CurveNode[]; closed: boolean; filled: boolean; strokeOn: boolean; }
 export interface CropRect { x: number; y: number; w: number; h: number; }
-export interface ImageRef { assetId: string; originalAssetId: string; crop: CropRect | null; }
+/** 图片填充方式：fill = 拉伸铺满（默认），contain = 完整显示，cover = 裁切铺满 */
+export type ImageFit = 'fill' | 'contain' | 'cover';
+export interface ImageRef { assetId: string; originalAssetId: string; crop: CropRect | null; fit?: ImageFit; }
 
 /** 导出排版：行模型（编辑器自动尺寸与 PNG/SVG 导出共用） */
 export interface TextToken { run: TextRun; text: string; w: number; }
@@ -145,6 +147,8 @@ export interface CanvasElement {
     componentSourceId: string | null;
     /** 老版本文本已升级但保留原始版式，用户主动编辑前不再自动缩框 */
     legacyTextLayoutPreserved?: boolean;
+    /** 剪切蒙版：引用作为蒙版轮廓的物件 id；null / 缺省 = 无剪切 */
+    clipId?: string | null;
 }
 
 export interface ComponentDefinition {

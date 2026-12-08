@@ -2,7 +2,7 @@ import { MAX_CANVAS_SIDE } from './constants';
 import type { CanvasElement, ElementType } from './types';
 import { state } from './state';
 import { $, clamp, deepCopy, finite, round2, toast, uid } from './utils';
-import { buildElement, getEl, nextZIndex, selectedEls, validateElement } from './model';
+import { buildElement, getEl, nextZIndex, sanitizeClipLinks, selectedEls, validateElement } from './model';
 import { lineHeightFor } from './style';
 import { renderAll, syncCanvasSize, syncElement, syncElementTransform, syncElementsTransform, updateTextStats, rememberTextAutoMode, repairTextFit } from './render';
 import { commit, scheduleCommit } from './history';
@@ -12,6 +12,18 @@ import { setSelection } from './selection';
 import { updatePropPanel, updateUI } from './panel';
 import { syncGeoInputs, syncPivotInputs } from './interaction';
 import { drawMeasure } from './measure';
+import { canConvertToCurve, convertShapeToCurve } from './convert-curve';
+
+export function convertSelectedToCurve(): void {
+    const els = selectedEls().filter(e => !e.locked && canConvertToCurve(e));
+    if (!els.length) { toast('所选元素不支持转换为曲线', 'error'); return; }
+    const done = els.filter(e => convertShapeToCurve(e));
+    if (!done.length) { toast('形状轮廓无法转换为曲线', 'error'); return; }
+    done.forEach(e => syncElement(e.id));
+    state.nodeSel = null;
+    renderAll(); updateUI(); commit();
+    toast(`已转换 ${done.length} 个形状为曲线，可编辑节点`, 'success');
+}
 
 export function addShape(type: ElementType): void {
     const proto = buildElement(type, 0, 0);
@@ -32,6 +44,7 @@ export function deleteSelected(): void {
         return;
     }
     state.model.elements = state.model.elements.filter(e => !removable.includes(e.id));
+    sanitizeClipLinks(state.model.elements);
     state.selection = [];
     renderAll(); updateUI();
     commit();
@@ -41,16 +54,23 @@ export function deleteSelected(): void {
 export function duplicateSelected(): void {
     const src = selectedEls();
     if (!src.length) return;
+    const idMap = new Map(src.map(e => [e.id, uid('el')]));
     const clones = src.map(e => {
         const c = deepCopy(e);
-        c.id = uid('el'); c.x = round2(c.x + 20); c.y = round2(c.y + 20);
+        c.id = idMap.get(e.id)!; c.x = round2(c.x + 20); c.y = round2(c.y + 20);
         c.zIndex = nextZIndex(); c.locked = false;
         // 副本默认脱离原组合、关联与组件，是否建立同步由用户显式操作
         c.groupId = null; c.linkId = null;
         c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null;
+        // 蒙版与目标同时复制时，副本内部保持剪切关系
+        if (c.clipId) {
+            if (idMap.has(c.clipId)) c.clipId = idMap.get(c.clipId)!;
+            else delete c.clipId;
+        }
         return validateElement(c);
     });
     state.model.elements.push(...clones);
+    sanitizeClipLinks(state.model.elements);
     renderAll(); setSelection(clones.map(c => c.id)); commit();
 }
 
@@ -58,17 +78,23 @@ export function duplicateSelected(): void {
 export function cloneSelectedInPlace(): CanvasElement[] {
     const src = selectedEls();
     if (!src.length) return [];
+    const idMap = new Map(src.map(e => [e.id, uid('el')]));
     const clones = src.map(e => {
         const c = deepCopy(e);
-        c.id = uid('el');
+        c.id = idMap.get(e.id)!;
         // 与原件完全重合，zIndex 提到最上层方便随后单独选取
         c.zIndex = nextZIndex();
         c.locked = false;
         c.groupId = null; c.linkId = null;
         c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null;
+        if (c.clipId) {
+            if (idMap.has(c.clipId)) c.clipId = idMap.get(c.clipId)!;
+            else delete c.clipId;
+        }
         return validateElement(c);
     });
     state.model.elements.push(...clones);
+    sanitizeClipLinks(state.model.elements);
     renderAll();
     commit();
     return clones;
@@ -82,15 +108,21 @@ export function copyToClipboard(): void {
 
 export function pasteFromClipboard(): void {
     if (!state.clipboard.length) return;
+    const idMap = new Map(state.clipboard.map(e => [e.id, uid('el')]));
     const clones = state.clipboard.map(e => {
         const c = validateElement(deepCopy(e));
-        c.id = uid('el'); c.x = round2(c.x + 20); c.y = round2(c.y + 20);
+        c.id = idMap.get(e.id)!; c.x = round2(c.x + 20); c.y = round2(c.y + 20);
         c.zIndex = nextZIndex(); c.locked = false;
         c.groupId = null; c.linkId = null;
         c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null;
+        if (c.clipId) {
+            if (idMap.has(c.clipId)) c.clipId = idMap.get(c.clipId)!;
+            else delete c.clipId;
+        }
         return c;
     });
     state.model.elements.push(...clones);
+    sanitizeClipLinks(state.model.elements);
     renderAll(); setSelection(clones.map(c => c.id)); commit();
 }
 

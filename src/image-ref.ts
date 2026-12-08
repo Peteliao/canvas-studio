@@ -1,5 +1,6 @@
 import { MAX_CANVAS_SIDE } from './constants';
 import type { ImageRef } from './types';
+import { normalizeImageFit } from './image-fit';
 
 const cropNumber = (value: unknown): number => value === '' || value === null || value === undefined || !Number.isFinite(Number(value))
     ? NaN
@@ -21,9 +22,12 @@ export function makeImage(raw: unknown): ImageRef | null {
             };
         }
     }
-    return {
+    const ref: ImageRef = {
         assetId: o.assetId.slice(0, 120),
         originalAssetId: typeof o.originalAssetId === 'string' ? o.originalAssetId.slice(0, 120) : o.assetId.slice(0, 120),
         crop
     };
+    const fit = normalizeImageFit(o.fit);
+    if (fit !== 'fill') ref.fit = fit;
+    return ref;
 }

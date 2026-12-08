@@ -82,7 +82,8 @@ export function refreshAlignHighlight(): void {
         place(zone);
         zone.innerHTML = alignZoneMarkup(el, mode, el.w, el.h, z);
         const strokeLayer = d.querySelector('.stroke-overlay');
-        if (strokeLayer) d.insertBefore(zone, strokeLayer);
+        // stroke-overlay 位于 .clip-inner 内，色带需插入同一层级才能在描边之下
+        if (strokeLayer) strokeLayer.before(zone);
         else d.appendChild(zone);
         // 高亮虚线始终浮在最上层
         const svg = document.createElementNS(SVG_NS, 'svg');

@@ -1,8 +1,9 @@
 import type { ComponentDefinition } from './types';
 import { state } from './state';
-import { $opt, appConfirm, appPrompt, iconEl, toast, uid } from './utils';
+import { $opt, appConfirm, appPrompt, toast, uid } from './utils';
 import { selectedEls } from './model';
 import { componentBounds, createComponentDefinition, detachComponentElements, instantiateComponent } from './component-core';
+import { componentThumbDataURL } from './component-thumb';
 
 function componentRows(): ComponentDefinition[] {
     return state.model.components || [];
@@ -30,7 +31,11 @@ export function renderComponentLibrary(): void {
         row.className = 'component-row';
         const icon = document.createElement('div');
         icon.className = 'component-icon';
-        icon.appendChild(iconEl('group'));
+        const thumb = document.createElement('img');
+        thumb.className = 'component-thumb-img';
+        thumb.alt = '';
+        thumb.src = componentThumbDataURL(component.elements);
+        icon.appendChild(thumb);
         row.appendChild(icon);
         const meta = document.createElement('div');
         meta.className = 'component-meta';

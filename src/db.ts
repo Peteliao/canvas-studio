@@ -1,5 +1,5 @@
 /* IndexedDB：内容寻址资源、项目与版本快照存储 */
-import { DB_NAME, DB_STORE, DB_BLOBS, DB_ALIASES, DB_PROJECTS, DB_VERSIONS, SETTINGS_KEY, HEX_RE } from './constants';
+import { DB_NAME, DB_STORE, DB_BLOBS, DB_ALIASES, DB_PROJECTS, DB_VERSIONS, DB_FONTS, SETTINGS_KEY, HEX_RE } from './constants';
 import type { Settings } from './types';
 import { state, imageCache } from './state';
 import { decodeDataURL, hashBytes } from './asset-core';
@@ -11,7 +11,7 @@ export function openDB(): Promise<boolean> {
     return new Promise(resolve => {
         if (!window.indexedDB) { resolve(false); return; }
         let req: IDBOpenDBRequest;
-        try { req = indexedDB.open(DB_NAME, 3); }
+        try { req = indexedDB.open(DB_NAME, 4); }
         catch { resolve(false); return; }
         req.onupgradeneeded = () => {
             const d = req.result;
@@ -20,6 +20,7 @@ export function openDB(): Promise<boolean> {
             if (!d.objectStoreNames.contains(DB_ALIASES)) d.createObjectStore(DB_ALIASES);
             if (!d.objectStoreNames.contains(DB_PROJECTS)) d.createObjectStore(DB_PROJECTS, { keyPath: 'id' });
             if (!d.objectStoreNames.contains(DB_VERSIONS)) d.createObjectStore(DB_VERSIONS, { keyPath: 'id' });
+            if (!d.objectStoreNames.contains(DB_FONTS)) d.createObjectStore(DB_FONTS, { keyPath: 'family' });
         };
         req.onsuccess = () => { db = req.result; dbAvailable = true; resolve(true); };
         req.onerror = () => { dbAvailable = false; resolve(false); };

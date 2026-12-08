@@ -31,6 +31,7 @@ import { updateCurveStrokeGradientStops } from './panel';
 import { upgradeEditableSvgs } from './svg-edit';
 import { bindLineCapControls } from './linecap-ui';
 import { initUpdateCheck } from './update';
+import { initCustomFonts } from './fonts';
 
 function registerOffline(): void {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
@@ -48,6 +49,7 @@ async function boot(): Promise<void> {
     registerOffline();
     state.settings = loadSettings();
     await openDB();
+    await initCustomFonts();
     const hadLegacy = !!localStorage.getItem(LEGACY_KEY);
     const loaded = await loadAuto();
     if (loaded) {

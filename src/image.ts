@@ -1,17 +1,26 @@
 import { state } from './state';
-import type { CanvasElement } from './types';
+import type { CanvasElement, ImageFit } from './types';
 import { $, round2, toast, uid } from './utils';
 import { decodeImageFile, type DecodedImage, type DecodedPsdLayer } from './imageimport';
-import { buildElement } from './model';
-import { renderAll } from './render';
-import { commit } from './history';
+import { buildElement, selectedEls } from './model';
+import { renderAll, syncElement } from './render';
+import { commit, scheduleCommit } from './history';
 import { canvasCenterFor } from './view';
 import { setSelection } from './selection';
 import { putAsset } from './db';
 import { clientToWorld } from './interaction';
 import { isSvgDataURL, svgUniformFill } from './svg-edit';
+import { withImageFit } from './image-fit';
 
 export function addImage(): void { $<HTMLInputElement>('imageInput').click(); }
+
+export function updateImageFit(fit: ImageFit): void {
+    const el = selectedEls().find(e => e.type === 'image' && e.image && !e.locked);
+    if (!el) return;
+    el.image = withImageFit(el.image!, fit);
+    syncElement(el.id);
+    scheduleCommit();
+}
 
 export async function handleImageUpload(input: HTMLInputElement): Promise<void> {
     const file = input.files && input.files[0];

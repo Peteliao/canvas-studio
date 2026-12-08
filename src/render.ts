@@ -18,27 +18,34 @@ import { scheduleAlignHighlight } from './alignguide';
 import { refreshRotateMarks } from './rotatemarks';
 import { svgAssetURL } from './svg-edit';
 import { drawTransparencyGuides, transparencyMaskCSS, visualFill } from './transparency';
+import { clipMaskIdSet, clipMaskOf, clipPathD, clipPointsForTarget } from './clip-mask';
+import { fitBackgroundSize, imageFitOf } from './image-fit';
 
 export function buildNode(el: CanvasElement): HTMLDivElement {
     const d = document.createElement('div');
     d.className = 'canvas-element' + (el.type === 'text' ? ' text-element' : '') + (el.type === 'line' ? ' line-element' : '');
     d.dataset.id = el.id;
 
+    // 内容层包一层，剪切蒙版作用于该层，选框与手柄不受影响
+    const inner = document.createElement('div');
+    inner.className = 'clip-inner';
+    d.appendChild(inner);
+
     const shape = document.createElement('div');
     shape.className = 'shape-layer';
-    d.appendChild(shape);
+    inner.appendChild(shape);
 
     if (STROKE_SVG_TYPES.includes(el.type)) {
         const ov = document.createElementNS(SVG_NS, 'svg');
         ov.setAttribute('class', 'stroke-overlay');
         ov.setAttribute('aria-hidden', 'true');
-        d.appendChild(ov);
+        inner.appendChild(ov);
     }
     if (el.type === 'line') {
         const caps = document.createElementNS(SVG_NS, 'svg');
         caps.setAttribute('class', 'line-caps');
         caps.setAttribute('aria-hidden', 'true');
-        d.appendChild(caps);
+        inner.appendChild(caps);
     }
     if (el.type === 'curve') {
         const cv = document.createElementNS(SVG_NS, 'svg');
@@ -49,7 +56,7 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
         const path = document.createElementNS(SVG_NS, 'path');
         path.setAttribute('fill', 'none');
         cv.appendChild(path);
-        d.appendChild(cv);
+        inner.appendChild(cv);
         const guides = document.createElementNS(SVG_NS, 'svg');
         guides.setAttribute('class', 'curve-guides');
         guides.setAttribute('aria-hidden', 'true');
@@ -61,11 +68,11 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
     if (el.type === 'text') {
         const t = document.createElement('div');
         t.className = 'text-content';
-        d.appendChild(t);
+        inner.appendChild(t);
         const sc = document.createElement('canvas');
         sc.className = 'text-stroke-canvas';
         sc.setAttribute('aria-hidden', 'true');
-        d.appendChild(sc);
+        inner.appendChild(sc);
     }
     ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'].forEach(dir => {
         const r = document.createElement('div');
@@ -388,7 +395,9 @@ export function syncNodeTransform(el: CanvasElement, d: HTMLDivElement): void {
     d.classList.toggle('flip-x', !!el.flipX);
     d.classList.toggle('flip-y', !!el.flipY);
     s.mixBlendMode = el.blendMode && el.blendMode !== 'normal' ? el.blendMode : '';
-    s.display = el.visible ? '' : 'none';
+    // 作为剪切蒙版的元素默认只提供轮廓不直接渲染；被选中时暂时显示便于编辑
+    const hiddenAsMask = clipMaskIdSet(state.model.elements).has(el.id) && !state.selection.includes(el.id);
+    s.display = el.visible && !hiddenAsMask ? '' : 'none';
 
     const pivot = d.querySelector<HTMLElement>('.pivot-handle');
     if (pivot) {
@@ -424,8 +433,17 @@ function renderLineGradient(ss: CSSStyleDeclaration, ln: LineSpec, g: StrokeGrad
     }
 }
 
+export function syncClipPath(el: CanvasElement, d: HTMLDivElement): void {
+    const inner = d.querySelector<HTMLElement>('.clip-inner');
+    if (!inner) return;
+    const mask = el.clipId ? clipMaskOf(el, state.model.elements) : null;
+    const data = mask ? clipPathD(clipPointsForTarget(el, mask)) : '';
+    inner.style.clipPath = data ? `path('${data}')` : '';
+}
+
 export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
     syncNodeTransform(el, d);
+    syncClipPath(el, d);
     const renderH = el.type === 'line' ? lineHeightFor(el) : el.h;
     const shape = d.querySelector<HTMLElement>('.shape-layer');
     if (!shape) return;
@@ -502,7 +520,8 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         ss.background = imageURL ? 'transparent' : fillToCSS(visualFill(el));
         if (imageURL) {
             ss.backgroundImage = `url("${imageURL}")`;
-            ss.backgroundSize = '100% 100%';
+            ss.backgroundSize = fitBackgroundSize(imageFitOf(el.image));
+            ss.backgroundPosition = 'center';
             ss.backgroundRepeat = 'no-repeat';
         }
         if (el.maskAssetId && state.assets[el.maskAssetId]) {
@@ -666,10 +685,17 @@ export function syncElementsTransform(ids: readonly string[]): void {
     let complete = true;
     for (const id of ids) {
         const el = getEl(id), d = nodeMap.get(id);
-        if (el && d) syncNodeTransform(el, d);
+        if (el && d) { syncNodeTransform(el, d); syncClipPath(el, d); }
         else complete = false;
     }
     if (!complete) { renderAll(); return; }
+    // 蒙版被拖动 / 变换时，引用它的目标剪切轮廓随之更新（同步移动时结果不变）
+    const moved = new Set(ids);
+    state.model.elements.forEach(e => {
+        if (!e.clipId || !moved.has(e.clipId) || moved.has(e.id)) return;
+        const dd = nodeMap.get(e.id);
+        if (dd) syncClipPath(e, dd);
+    });
     scheduleAlignHighlight();
     refreshRotateMarks();
 }

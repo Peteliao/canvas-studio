@@ -11,7 +11,7 @@ export function $<T extends HTMLElement = HTMLElement>(id: string): T {
 export function $opt<T extends HTMLElement = HTMLElement>(id: string): T | null {
     return document.getElementById(id) as T | null;
 }
-export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+export function clamp(v: number, lo: number, hi: number): number { return Math.min(hi, Math.max(lo, v)); }
 export function finite(v: unknown, d: number): number {
     if (v === '' || v === null || v === undefined) return d;
     const n = Number(v);
@@ -21,7 +21,7 @@ export const uid = (prefix: string): string => prefix + '_' + Date.now().toStrin
 export const deepCopy = <T>(o: T): T => JSON.parse(JSON.stringify(o)) as T;
 export const round2 = (v: number): number => Math.round(v * 100) / 100;
 export const round3 = (v: number): number => Math.round(v * 1000) / 1000;
-export const validColor = (v: unknown, d: string): string => (typeof v === 'string' && HEX_RE.test(v) ? v : d);
+export function validColor(v: unknown, d: string): string { return typeof v === 'string' && HEX_RE.test(v) ? v : d; }
 /** 渐变色标：最多 8 个，按位置排序；少于 2 个视为无效（调用方回退首尾色） */
 export function normalizeStops(raw: unknown): GradientStop[] | null {
     if (!Array.isArray(raw)) return null;

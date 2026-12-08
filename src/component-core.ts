@@ -21,20 +21,26 @@ export function createComponentDefinition(
 ): ComponentDefinition {
     const ordered = elements.slice().sort((a, b) => a.zIndex - b.zIndex);
     const bounds = componentBounds(ordered);
+    const ids = new Set(ordered.map(el => el.id));
     return {
         id,
         name: name.trim().slice(0, 80) || '组件',
-        elements: ordered.map(el => ({
-            ...clone(el),
-            x: round2(el.x - bounds.x),
-            y: round2(el.y - bounds.y),
-            zIndex: 0,
-            groupId: el.groupId,
-            linkId: null,
-            componentId: null,
-            componentInstanceId: null,
-            componentSourceId: null
-        }))
+        elements: ordered.map(el => {
+            const copy = {
+                ...clone(el),
+                x: round2(el.x - bounds.x),
+                y: round2(el.y - bounds.y),
+                zIndex: 0,
+                groupId: el.groupId,
+                linkId: null,
+                componentId: null,
+                componentInstanceId: null,
+                componentSourceId: null
+            };
+            // 蒙版在组件外部时无法随组件封装，直接解除
+            if (copy.clipId && (!ids.has(copy.clipId) || copy.clipId === copy.id)) delete copy.clipId;
+            return copy;
+        })
     };
 }
 
@@ -49,9 +55,10 @@ export function instantiateComponent(
     createId: (source: CanvasElement) => string
 ): CanvasElement[] {
     const bounds = componentBounds(definition.elements);
+    const idMap = new Map(definition.elements.map(source => [source.id, createId(source)]));
     return definition.elements.map(source => {
         const el = clone(source);
-        el.id = createId(source);
+        el.id = idMap.get(source.id)!;
         el.x = round2(x + (source.x - bounds.x) * scaleX);
         el.y = round2(y + (source.y - bounds.y) * scaleY);
         el.w = Math.max(1, round2(source.w * scaleX));
@@ -64,6 +71,12 @@ export function instantiateComponent(
         el.componentInstanceId = instanceId;
         el.componentSourceId = source.id;
         el.name = `${definition.name} · ${source.name}`.slice(0, 80);
+        // 组件内部的剪切蒙版引用映射到实例内的对应元素
+        if (el.clipId) {
+            const mapped = idMap.get(el.clipId);
+            if (mapped && mapped !== el.id) el.clipId = mapped;
+            else delete el.clipId;
+        }
         return el;
     });
 }
@@ -71,7 +84,7 @@ export function instantiateComponent(
 const OVERRIDE_KEYS = [
     'type', 'rotation', 'skewX', 'skewY', 'pivotX', 'pivotY', 'locked', 'exportVisible',
     'opacity', 'borderRadius', 'shapeParams', 'fill', 'text', 'line', 'curve', 'image',
-    'maskAssetId', 'visible', 'stroke', 'shadow', 'blendMode', 'effectTint'
+    'maskAssetId', 'visible', 'stroke', 'shadow', 'blendMode', 'effectTint', 'clipId'
 ] as const;
 
 type InstanceOverrides = Map<string, Partial<CanvasElement>>;

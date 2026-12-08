@@ -11,6 +11,8 @@ import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill } from './types';
 import { svgAssetURL } from './svg-edit';
 import { transparencyStops, visualFill } from './transparency';
+import { clipMaskIdSet, clipPathD, clipPointsForTarget } from './clip-mask';
+import { imageFitOf } from './image-fit';
 
 function xmlEscape(s: string): string {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -62,8 +64,9 @@ export function buildSVG(opts: SVGExportOpts): string {
         defs.push(bg.def);
         body.push(`<rect x="0" y="0" width="${b.w}" height="${b.h}" fill="${bg.ref}"/>`);
     }
+    const maskIds = clipMaskIdSet(state.model.elements);
     els.forEach((el, i) => {
-        if (!el.exportVisible || !el.visible) return;
+        if (maskIds.has(el.id) || !el.exportVisible || !el.visible) return;
         const h = el.type === 'line' ? lineHeightFor(el) : el.h;
         const tx = el.x - b.x, ty = el.y - b.y;
         const px = el.pivotX * el.w, py = el.pivotY * h;
@@ -192,7 +195,9 @@ export function buildSVG(opts: SVGExportOpts): string {
             inner = `<path d="${curvePathD(el.curve, el.w, el.h)}" fill="${fd ? fd.ref : 'none'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="round"${dash}/>`;
         } else if (el.image && state.assets[el.image.assetId]) {
             const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
-            inner = `<image x="0" y="0" width="${el.w}" height="${el.h}" preserveAspectRatio="none" href="${xmlEscape(svgAssetURL(el, source))}"/>`;
+            const fit = imageFitOf(el.image);
+            const par = fit === 'fill' ? 'none' : fit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
+            inner = `<image x="0" y="0" width="${el.w}" height="${el.h}" preserveAspectRatio="${par}" href="${xmlEscape(svgAssetURL(el, source))}"/>`;
         } else {
             const f = fillDefs('g' + i, visualFill(el));
             defs.push(f.def);
@@ -208,6 +213,15 @@ export function buildSVG(opts: SVGExportOpts): string {
             const mid = 'm' + i;
             masks.push(`<mask id="${mid}"><image x="0" y="0" width="${el.w}" height="${el.h}" href="${state.assets[el.maskAssetId]}"/></mask>`);
             maskAttr = ` mask="url(#${mid})"`;
+        }
+        // 剪切蒙版：轮廓位于元素本地坐标，随外层 transform 一起变换
+        const clipMask = el.clipId ? state.model.elements.find(e => e.id === el.clipId) : null;
+        if (clipMask) {
+            const d = clipPathD(clipPointsForTarget(el, clipMask, h));
+            if (d) {
+                defs.push(`<clipPath id="cp${i}" clipPathUnits="userSpaceOnUse"><path d="${d}"/></clipPath>`);
+                inner = `<g clip-path="url(#cp${i})">${inner}</g>`;
+            }
         }
         body.push(`<g transform="${transform}"${opacity}${blend}${filter}${maskAttr}>${inner}</g>`);
     });

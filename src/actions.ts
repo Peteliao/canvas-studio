@@ -1,6 +1,6 @@
 /* 动作分发（data-act 事件委托）、全局绑定、导出摘要、触屏与可访问性 */
 import { SHORTCUTS, MIN_ZOOM, MAX_ZOOM, HEX_RE } from './constants';
-import type { ElementType, TextAlign, ToolName, TabName, BucketSlot } from './types';
+import type { ElementType, TextAlign, ToolName, TabName, BucketSlot, ImageFit } from './types';
 import { state } from './state';
 import { $, $opt, clamp, finite, toast, dialogOk, dialogCancel, downloadBlob, commitActiveInput } from './utils';
 import { copyHexColor } from './copy-color';
@@ -12,13 +12,13 @@ import { adjustZoom, resetView, fitToScreen } from './view';
 import { setSelection, toggleSelectionLock, toggleCanvasLock } from './selection';
 import { alignElements, distributeElements, layerAction, startRelLayer } from './layers';
 import { performBoolean } from './boolean';
-import { addShape, toggleLock, duplicateSelected, centerOnCanvas, deleteSelected, resetPivot, resizeCanvasSize, updateGeo, updatePivotInput, toggleExportVisibility } from './elements';
+import { addShape, toggleLock, duplicateSelected, centerOnCanvas, deleteSelected, resetPivot, resizeCanvasSize, updateGeo, updatePivotInput, toggleExportVisibility, convertSelectedToCurve } from './elements';
 import { updateTextStyle, updateTextAlign, updateTextSizeMode } from './richtext';
 import { exportConfig, exportProjectPackage, importConfig, resetToDefault } from './project';
 import { showExportModal, doExport, exportBoundsFor, renderModelToCanvas, canvasToBlob } from './exporter';
 import { buildSVG, buildPDF } from './vector-export';
 import { exportInkPadding, padExportBounds, rasterExportScale } from './export-bounds';
-import { closeModal, cropConfirm, replaceImage, handleCropFile } from './cropper';
+import { closeModal, cropConfirm, replaceImage, handleCropFile, setCropRatio } from './cropper';
 import { toggleTheme, toggleSetting, toggleMeasureType } from './theme';
 import type { MeasureKind } from './theme';
 import { drawGuides } from './guides';
@@ -38,7 +38,7 @@ import { openBucketPicker, hideBucketHover, bucketEditsSelection, commitBucketPi
 import { hideEyedropperHover, invalidateEyedropperCache } from './eyedropper';
 import { bindStrokeAlignPreview } from './railstroke';
 import { toggleBoundaryGuide } from './alignguide';
-import { addImage, handleImageUpload } from './image';
+import { addImage, handleImageUpload, updateImageFit } from './image';
 import { saveSettings } from './db';
 import { syncTransform, syncElement, repairTextFit, renderAll } from './render';
 import { bindShapeParamControls } from './shapepanel';
@@ -47,6 +47,13 @@ import { createComponentFromSelection, detachSelectedComponents } from './compon
 import { showTextInventory, copyTextItem, copyAllProjectText, copySelectedProjectText, renderTextInventory, replaceProjectTextInModel, findQuery } from './text-inventory';
 import { createZip } from './zip';
 import type { ZipEntry } from './zip';
+import { createClipMask, releaseClipMask } from './clip-actions';
+import { openArrayModal, applyArrayDuplicate } from './array';
+import { openDivideModal, applyDivideGuides } from './divide';
+import { openQrModal, insertQr } from './qr';
+import { openIconLibrary, insertLibraryIcon, renderIconLibrary } from './icon-library';
+import { openTemplateLibrary, insertTemplate } from './templates';
+import { openFontManager, importCustomFont, removeCustomFont } from './fonts';
 
 type ActionFn = (arg?: string, node?: HTMLElement, e?: Event) => void;
 
@@ -135,6 +142,7 @@ export const ACTIONS: Record<string, ActionFn> = {
     resetToDefault: () => { void resetToDefault(); },
     closeModal: arg => closeModal(arg!),
     cropConfirm: () => cropConfirm(),
+    cropRatio: arg => setCropRatio(arg || 'free'),
     replaceImage: () => replaceImage(),
     dialogOk: () => dialogOk(),
     dialogCancel: () => dialogCancel(),
@@ -194,7 +202,23 @@ export const ACTIONS: Record<string, ActionFn> = {
     setLineStyle: arg => setLineStyle(arg!),
     setWavyDash: arg => setWavyDash(arg!),
     curveOp: arg => curveOp(arg!),
-    resetPivot: () => resetPivot()
+    resetPivot: () => resetPivot(),
+    convertToCurve: () => convertSelectedToCurve(),
+    createClipMask: () => { void createClipMask(); },
+    releaseClipMask: () => { void releaseClipMask(); },
+    openArray: () => openArrayModal(),
+    applyArray: () => applyArrayDuplicate(),
+    openDivide: () => openDivideModal(),
+    applyDivideGuides: () => applyDivideGuides(),
+    openQr: () => openQrModal(),
+    insertQr: () => { void insertQr(); },
+    openIconLibrary: () => openIconLibrary(),
+    insertLibraryIcon: arg => { void insertLibraryIcon(arg || ''); },
+    openTemplateLibrary: () => openTemplateLibrary(),
+    insertTemplate: arg => insertTemplate(arg || ''),
+    openFontManager: () => openFontManager(),
+    pickFontFile: () => $<HTMLInputElement>('fontFileInput').click(),
+    removeCustomFont: arg => { void removeCustomFont(arg || ''); }
 };
 
 export async function batchExport(name: string, format: string, transparent: boolean, quality: number): Promise<void> {
@@ -351,6 +375,7 @@ export function bindDelegates(): void {
             updateTransparency('angle');
         },
         borderRadiusInput: () => updateElementRadius(),
+        imageFitSelect: () => updateImageFit($<HTMLSelectElement>('imageFitSelect').value as ImageFit),
         lineWidthRange: () => updateLineStyle('slider'),
         lineWidthInput: () => updateLineStyle('number'),
         wavyAmpRange: () => updateLineStyle('wavySlider'),
@@ -451,10 +476,17 @@ export function bindDelegates(): void {
 
     $('imageInput').addEventListener('change', e => { void handleImageUpload(e.target as HTMLInputElement); });
     $('cropFileInput').addEventListener('change', e => { void handleCropFile(e.target as HTMLInputElement); });
+    $('fontFileInput').addEventListener('change', e => {
+        const input = e.target as HTMLInputElement;
+        const file = input.files && input.files[0];
+        input.value = '';
+        if (file) void importCustomFont(file);
+    });
     $('appDialogInput').addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); dialogOk(); }
     });
-    ['cropModal', 'exportModal', 'appDialog', 'shortcutsModal', 'selftestModal', 'aboutModal', 'textInventoryModal'].forEach(id => {
+    ['cropModal', 'exportModal', 'appDialog', 'shortcutsModal', 'selftestModal', 'aboutModal', 'textInventoryModal',
+        'arrayModal', 'divideModal', 'qrModal', 'iconLibraryModal', 'templateLibraryModal', 'fontManagerModal'].forEach(id => {
         $(id).addEventListener('pointerdown', e => {
             if ((e.target as Element).id === id) {
                 if (id === 'appDialog') dialogCancel();
@@ -476,6 +508,8 @@ export function bindDelegates(): void {
     $('btnInspectorFold').addEventListener('click', () => setInspectorFolded(!state.settings.inspectorFolded));
     // 图层搜索
     $('layerSearch').addEventListener('input', () => renderLayerList());
+    $('layerTypeFilter').addEventListener('change', () => renderLayerList());
+    $('iconSearchInput').addEventListener('input', () => renderIconLibrary());
     // 颜色十六进制输入
     applyHexInput('elColorHex', 'elColorInput', () => updateElementColor(), v => useColor(v));
     applyHexInput('bgColorHex', 'bgColorPicker', () => updateCanvasBg());

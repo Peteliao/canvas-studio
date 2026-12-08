@@ -8,23 +8,29 @@ import { normalizeZFromOrder } from './geometry';
 import { setSelection } from './selection';
 import { updateUI } from './panel';
 import { setInspectorFolded, switchTab } from './tools';
+import { matchesLayerFilter, rangeIds, type LayerTypeFilter } from './layer-filter';
+import { clipMaskIdSet } from './clip-mask';
 import type { CanvasElement } from './types';
 
 function layerIcon(el: CanvasElement): SVGElement { return el.groupId ? iconEl('group') : elementIconEl(el.type); }
 
+let layerAnchorId: string | null = null;
+
 export function renderLayerList(): void {
     const host = $('layerList');
-    const q = ($<HTMLInputElement>('layerSearch').value || '').trim().toLowerCase();
+    const q = $<HTMLInputElement>('layerSearch').value || '';
+    const type = ($<HTMLSelectElement>('layerTypeFilter').value || '') as LayerTypeFilter;
     host.textContent = '';
     const list = sortedElements().slice().reverse();
-    const filtered = list.filter(e => !q || (e.name || '').toLowerCase().includes(q) || (TYPE_LABELS[e.type] || '').includes(q));
+    const filtered = list.filter(e => matchesLayerFilter(e, q, type));
     $('layerCountBadge').textContent = String(state.model.elements.length);
     if (!filtered.length) {
         const d = document.createElement('div'); d.className = 'layer-empty';
-        d.textContent = q ? '没有匹配的图层' : '画布上还没有元素';
+        d.textContent = q || type ? '没有匹配的图层' : '画布上还没有元素';
         host.appendChild(d); return;
     }
     const sel = new Set(state.selection);
+    const maskIds = clipMaskIdSet(state.model.elements);
     filtered.forEach(el => {
         const row = document.createElement('div');
         row.className = 'layer-row' + (sel.has(el.id) ? ' selected' : '') + (el.visible ? '' : ' hidden-layer');
@@ -39,7 +45,8 @@ export function renderLayerList(): void {
         const meta = document.createElement('div'); meta.className = 'layer-meta';
         const nm = document.createElement('div'); nm.className = 'layer-name'; nm.textContent = el.name || TYPE_LABELS[el.type];
         const sub = document.createElement('div'); sub.className = 'layer-sub';
-        sub.textContent = `${TYPE_LABELS[el.type] || el.type} · ${Math.round(el.w)}×${Math.round(el.h)}` + (el.groupId ? ' · 组内' : '') + (el.componentId ? (el.componentInstanceId ? ' · 组件实例' : ' · 组件主件') : '');
+        const clipNote = el.clipId ? ' · 剪切' : maskIds.has(el.id) ? ' · 蒙版' : '';
+        sub.textContent = `${TYPE_LABELS[el.type] || el.type} · ${Math.round(el.w)}×${Math.round(el.h)}` + (el.groupId ? ' · 组内' : '') + (el.componentId ? (el.componentInstanceId ? ' · 组件实例' : ' · 组件主件') : '') + clipNote;
         meta.appendChild(nm); meta.appendChild(sub); row.appendChild(meta);
         const act = document.createElement('div'); act.className = 'layer-actions';
         const mk = (icon: string, title: string, fn: () => void, danger?: boolean) => {
@@ -54,9 +61,20 @@ export function renderLayerList(): void {
         mk('trash', '删除图层', () => deleteLayer(el.id), true);
         row.appendChild(act);
         row.addEventListener('click', e => {
-            const ids = e.ctrlKey || e.metaKey ? state.selection.slice() : [];
+            if (e.shiftKey && layerAnchorId) {
+                const range = rangeIds(filtered.map(item => item.id), layerAnchorId, el.id);
+                if (range) {
+                    setSelection(expandGroupIds(range));
+                    setInspectorFolded(false);
+                    switchTab('layers');
+                    return;
+                }
+            }
+            const multi = e.ctrlKey || e.metaKey;
+            const ids = multi ? state.selection.slice() : [];
             const i = ids.indexOf(el.id);
             if (i >= 0) ids.splice(i, 1); else ids.push(el.id);
+            layerAnchorId = el.id;
             setSelection(expandGroupIds(ids));
             setInspectorFolded(false);
             switchTab('layers');

@@ -346,6 +346,9 @@ export function validateElement(raw: unknown): CanvasElement {
     };
     if (r.svgEditable === true) el.svgEditable = true;
     if (r.legacyTextLayoutPreserved === true) el.legacyTextLayoutPreserved = true;
+    if (typeof r.clipId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(r.clipId) && r.clipId !== el.id) {
+        el.clipId = r.clipId;
+    }
     const transparency = makeTransparency(r.transparency);
     if (transparency) el.transparency = transparency;
     else if (r.transparency === null) el.transparency = null;
@@ -386,11 +389,30 @@ export function validateComponent(raw: unknown, legacy = false): ComponentDefini
         ids.add(el.id);
         return { ...el, componentId: null, componentInstanceId: null, componentSourceId: null };
     });
+    sanitizeClipLinks(elements);
     return {
         id: r.id,
         name: typeof r.name === 'string' ? r.name.trim().slice(0, 80) || '组件' : '组件',
         elements
     };
+}
+/** 清理失效的剪切蒙版引用：悬空、自引用与循环引用 */
+export function sanitizeClipLinks(elements: CanvasElement[]): void {
+    const byId = new Map(elements.map(e => [e.id, e]));
+    elements.forEach(el => {
+        if (!el.clipId) return;
+        if (el.clipId === el.id || !byId.has(el.clipId)) delete el.clipId;
+    });
+    elements.forEach(el => {
+        if (!el.clipId) return;
+        const seen = new Set<string>([el.id]);
+        let cur: CanvasElement | undefined = el;
+        while (cur && cur.clipId) {
+            if (seen.has(cur.clipId)) { delete cur.clipId; break; }
+            seen.add(cur.clipId);
+            cur = byId.get(cur.clipId);
+        }
+    });
 }
 /** 统一入口：自动保存快照、撤销历史条目、项目文件都经过这里 */
 export function validateProject(raw: unknown): Model {
@@ -416,6 +438,7 @@ export function validateProject(raw: unknown): Model {
         ids.add(el.id);
         return el;
     });
+    sanitizeClipLinks(elements);
     const guides: Guide[] = [];
     if (r.guides !== undefined) {
         if (!Array.isArray(r.guides)) throw new Error('辅助线列表格式不正确');

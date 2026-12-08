@@ -15,6 +15,7 @@ export const DB_BLOBS = 'blobs';               // 内容哈希 -> Blob（同一�
 export const DB_ALIASES = 'assetAliases';      // 资源 ID -> 内容哈希
 export const DB_PROJECTS = 'projects';
 export const DB_VERSIONS = 'versions';
+export const DB_FONTS = 'fonts';                // 自定义字体（仅本机，不进项目包）
 export const MAX_HISTORY = 50;
 export const MAX_EXPORT_PIXELS = 16 * 1000 * 1000;
 export const MAX_CANVAS_SIDE = 20000;

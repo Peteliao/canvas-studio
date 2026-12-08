@@ -13,6 +13,8 @@ import { batchExport, updateExportSummary } from './actions';
 import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds } from './export-bounds';
 import { svgAssetURL } from './svg-edit';
 import { transparencyStops, visualFill } from './transparency';
+import { clipMaskIdSet, clipMaskOf, clipPointsForTarget } from './clip-mask';
+import { fitDrawRect, imageFitOf } from './image-fit';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill, TextLine, TextRun, TextStyle } from './types';
 export interface ExportOpts {
@@ -288,7 +290,10 @@ async function drawElementContent(c: CanvasRenderingContext2D, el: CanvasElement
         try {
             const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
             const img = await loadImage(svgAssetURL(el, source));
-            c.drawImage(img, 0, 0, el.w, el.h);
+            const iw = img.naturalWidth || img.width || el.w;
+            const ih = img.naturalHeight || img.height || el.h;
+            const r = fitDrawRect(iw, ih, el.w, el.h, imageFitOf(el.image));
+            c.drawImage(img, r.x, r.y, r.w, r.h);
         } catch (err) { console.warn('图片渲染失败', (err as Error).message); }
     } else {
         c.save();
@@ -324,6 +329,18 @@ export async function drawExportElement(ctx: CanvasRenderingContext2D, el: Canva
     if (el.flipX || el.flipY) {
         ctx.translate(el.flipX ? el.w : 0, el.flipY ? h : 0);
         ctx.scale(el.flipX ? -1 : 1, el.flipY ? -1 : 1);
+    }
+
+    // 剪切蒙版：轮廓换算到元素本地坐标后裁剪内容与描边
+    const clipMask = el.clipId ? clipMaskOf(el, state.model.elements) : null;
+    if (clipMask) {
+        const pts = clipPointsForTarget(el, clipMask, h);
+        if (pts.length >= 3) {
+            const path = new Path2D();
+            pts.forEach((p, i) => { if (i === 0) path.moveTo(p.x, p.y); else path.lineTo(p.x, p.y); });
+            path.closePath();
+            ctx.clip(path);
+        }
     }
 
     if (el.maskAssetId && state.assets[el.maskAssetId]) {
@@ -402,8 +419,9 @@ export async function renderModelToCanvas(scale: number, opts?: ExportOpts): Pro
         paintFill(ctx, state.model.canvas.background, bounds.w, bounds.h);
         ctx.fillRect(0, 0, bounds.w, bounds.h);
     }
+    const maskIds = clipMaskIdSet(state.model.elements);
     for (const el of list) {
-        if (!el.exportVisible || !el.visible) continue;
+        if (maskIds.has(el.id) || !el.exportVisible || !el.visible) continue;
         await drawExportElement(ctx, el, bounds.x, bounds.y);
     }
     return c;

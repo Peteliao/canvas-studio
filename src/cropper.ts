@@ -96,6 +96,30 @@ function clampCropRect(): void {
     r.y = clamp(r.y, c.imgTop, c.imgTop + c.imgH - r.h);
 }
 
+export function setCropRatio(preset: string): void {
+    if (!cropState) return;
+    const c = cropState;
+    if (preset === 'free') c.ratio = 0;
+    else if (preset === 'orig') c.ratio = c.naturalW / Math.max(1, c.naturalH);
+    else {
+        const [a, b] = preset.split(':').map(Number);
+        if (!(a > 0) || !(b > 0)) return;
+        c.ratio = a / b;
+    }
+    if (c.ratio) {
+        const cx = c.rect.x + c.rect.w / 2, cy = c.rect.y + c.rect.h / 2;
+        let w = c.rect.w, h = w / c.ratio;
+        if (h > c.imgH) { h = c.imgH; w = h * c.ratio; }
+        if (w > c.imgW) { w = c.imgW; h = w / c.ratio; }
+        c.rect = { x: cx - w / 2, y: cy - h / 2, w, h };
+        clampCropRect();
+        paintCropFrame();
+    }
+    document.querySelectorAll<HTMLElement>('.crop-ratio-btns .mini-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.arg === preset);
+    });
+}
+
 export function initCropInteraction(): void {
     const frame = $('cropFrame');
     frame.addEventListener('pointerdown', e => {
@@ -160,7 +184,9 @@ export async function cropConfirm(): Promise<void> {
         const el = getEl(c.elId);
         if (!el) { toast('图片元素已不存在', 'error'); return; }
         const originalAssetId = c.pendingImage?.assetId || c.assetId || assetId;
+        const prevFit = el.image?.fit;
         el.image = { assetId, originalAssetId, crop: { x: sx, y: sy, w: sw, h: sh } };
+        if (prevFit && prevFit !== 'fill') el.image.fit = prevFit;
         const original = state.assets[originalAssetId];
         el.svgEditable = isSvgDataURL(original);
         if (el.svgEditable) {

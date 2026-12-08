@@ -139,6 +139,12 @@
   <symbol id="i-flip-v" viewBox="0 0 24 24"><path d="M3 12h18" stroke-dasharray="2.5 2.5"/><path d="M8.5 9 12 4l3.5 5z"/><path d="M8.5 15 12 20l3.5-5z"/></symbol>
   <symbol id="i-mirror-axis" viewBox="0 0 24 24"><path d="M3 21 21 3" stroke-dasharray="3 2.5"/><path d="M6.5 6.5 12.5 8.5 9.5 11.5z"/><path d="M17.5 17.5 15.5 11.5 12.5 14.5z"/></symbol>
   <symbol id="i-mirror-copy" viewBox="0 0 24 24"><path d="M12 2.5v19" stroke-dasharray="2.5 2.5"/><path d="M9 7 4 10l5 3z"/><path d="M15 7l5 3-5 3z"/><path d="M15.5 17.5h5M18 15v5"/></symbol>
+  <symbol id="i-clip-mask" viewBox="0 0 24 24"><path d="M4 4h10v10H4z" opacity=".4"/><path d="M10 10h10v10H10z"/><path d="M7 12h3M13 7v3" stroke-dasharray="2 2"/></symbol>
+  <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><path d="M8 7.5 20 18M8 16.5 20 6M13 12l-1 1"/></symbol>
+  <symbol id="i-array" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6" height="6" rx=".8"/><rect x="14.5" y="3.5" width="6" height="6" rx=".8"/><rect x="3.5" y="14.5" width="6" height="6" rx=".8"/><path d="M14.5 14.5h2.5v2.5h-2.5zM18 18h2.5v2.5H18zM14.5 20.5h1.5M20.5 14.5v1.5"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><circle cx="7" cy="7" r="3"/><path d="M14 4h6v6h-6z"/><path d="M7 14l3.5 6h-7z"/><path d="M14.5 14.5h6v6h-6z" stroke-dasharray="2 2"/></symbol>
+  <symbol id="i-template" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9h17M9.5 9v11.5"/></symbol>
 </svg>
 
 <div class="app-shell">
@@ -148,7 +154,7 @@
     <div class="brand">
       <span class="brand-mark"><svg class="ic"><use href="#i-sparkle"/></svg></span>
       <span class="brand-name">Canvas <b>Studio</b></span>
-      <span class="brand-version">v1.3.0</span>
+      <span class="brand-version">v1.4.0</span>
     </div>
 
     <nav class="menubar" aria-label="主菜单">
@@ -374,6 +380,9 @@
           </button>
         </div>
         <button class="rail-btn" data-act="addImage" title="插入图片（PNG / JPEG / WebP / GIF / SVG / PSD / PSB）"><svg class="ic"><use href="#i-image"/></svg><span>图片</span></button>
+        <button class="rail-btn" data-act="openQr" title="生成二维码（矢量插入，缩放不糊）"><svg class="ic"><use href="#i-qr"/></svg><span>二维码</span></button>
+        <button class="rail-btn" data-act="openIconLibrary" title="图标库：内置单色图标，插入后可用填充色换色"><svg class="ic"><use href="#i-library"/></svg><span>图标</span></button>
+        <button class="rail-btn" data-act="openTemplateLibrary" title="模板库：海报、卡片、演示封面等起步版式"><svg class="ic"><use href="#i-template"/></svg><span>模板</span></button>
       </div>
     </aside>
 
@@ -522,6 +531,20 @@
                 </div>
                 <label class="switch-row"><input type="checkbox" id="chkExportVisible"><span>参与导出</span></label>
               </div>
+            </section>
+
+            <!-- 图片设置（仅图片） -->
+            <section class="panel-card" id="imageSpecific" style="display:none;">
+              <div class="card-head"><span><svg class="ic"><use href="#i-image"/></svg> 图片</span></div>
+              <div class="control-row">
+                <span class="control-label">填充方式</span>
+                <select id="imageFitSelect" aria-label="图片填充方式">
+                  <option value="fill">拉伸填充</option>
+                  <option value="contain">完整显示</option>
+                  <option value="cover">裁切填充</option>
+                </select>
+              </div>
+              <p class="hint-text">完整显示会保留原图比例，多余区域留空；裁切填充会等比放大并裁掉超出部分。双击图片可重新裁剪。</p>
             </section>
 
             <!-- 形状特征参数（随选中形状动态生成） -->
@@ -821,6 +844,7 @@
                   <button class="text-btn" data-act="curveOp" data-arg="smooth" title="把当前节点转为平滑节点，两侧控制柄保持共线">平滑</button>
                   <button class="text-btn" data-act="curveOp" data-arg="cusp" title="把当前节点转为尖角节点，两侧控制柄可独立变化">尖角</button>
                   <button class="text-btn" data-act="curveOp" data-arg="reverse" title="反转路径方向">反转</button>
+                  <button class="text-btn" data-act="curveOp" data-arg="scissor" title="在当前节点处剪开闭合路径（剪刀）">剪刀</button>
                   <button class="text-btn" data-act="curveOp" data-arg="fit" title="把元素边框收紧到路径实际范围">适配边框</button>
                 </div>
                 <div class="row-gap">
@@ -855,6 +879,7 @@
                   <option value="Impact, sans-serif|400">Impact</option>
                 </optgroup>
               </select>
+              <button type="button" class="text-btn font-manage-btn" data-act="openFontManager" title="导入本机字体（仅保存在本机浏览器，不随项目包同步）"><svg class="ic"><use href="#i-font"/></svg> 管理自定义字体</button>
               <div class="text-duo">
                 <select id="textSizeMode" class="mini-select" aria-label="尺寸模式" title="尺寸模式：自动模式下文本框随内容增长">
                   <option value="fixed">固定尺寸</option>
@@ -963,6 +988,20 @@
           <section class="panel-card">
             <div class="card-head"><span><svg class="ic"><use href="#i-layers"/></svg> 图层</span><span class="badge" id="layerCountBadge">0</span></div>
             <div class="search-field"><svg class="ic"><use href="#i-search"/></svg><input type="text" id="layerSearch" placeholder="搜索图层名称 / 类型" aria-label="搜索图层"></div>
+            <div class="control-row" style="margin-top:8px;">
+              <span class="control-label">类型</span>
+              <select id="layerTypeFilter" aria-label="按类型筛选图层">
+                <option value="">全部类型</option>
+                <option value="image">图片</option>
+                <option value="text">文字</option>
+                <option value="shape">形状</option>
+                <option value="line">线条</option>
+                <option value="curve">曲线</option>
+                <option value="group">组合</option>
+                <option value="component">组件</option>
+              </select>
+            </div>
+            <p class="hint-text">点击选中，Ctrl / ⌘ 点击多选，Shift 点击连续范围。</p>
             <div class="row-gap" style="margin-top:8px;">
               <button class="text-btn" data-act="groupSelected"><svg class="ic"><use href="#i-group"/></svg> 组合</button>
               <button class="text-btn" data-act="ungroupSelected"><svg class="ic"><use href="#i-ungroup"/></svg> 解组</button>
@@ -1105,6 +1144,18 @@
         <span class="crop-handle" data-h="sw"></span><span class="crop-handle" data-h="s"></span><span class="crop-handle" data-h="se"></span>
       </div>
     </div>
+    <div class="crop-ratio-row">
+      <span class="control-label">比例</span>
+      <div class="crop-ratio-btns">
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="free" title="不限制比例，按住 Shift 也可临时自由裁剪">自由</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="orig" title="使用原图比例">原始</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="1:1">1:1</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="4:3">4:3</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="3:2">3:2</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="16:9">16:9</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="9:16">9:16</button>
+      </div>
+    </div>
     <div class="modal-btns">
       <button class="text-btn" data-act="replaceImage"><svg class="ic"><use href="#i-image"/></svg> 替换图片</button>
       <input type="file" id="cropFileInput" accept="image/*" style="display:none;">
@@ -1204,6 +1255,108 @@
     <div class="modal-btns">
       <span class="hint-text">查找会实时过滤列表；全部替换作用于画布与组件模板中的文字。勾选后可批量复制。</span>
       <button class="btn-primary pill" data-act="closeModal" data-arg="textInventoryModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 阵列复制 -->
+<div id="arrayModal" class="modal">
+  <div class="modal-content">
+    <div class="modal-head"><h3><svg class="ic"><use href="#i-array"/></svg> 阵列复制</h3><button class="icon-btn" data-act="closeModal" data-arg="arrayModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="control-row"><label class="control-label wide">行数</label><input type="number" id="arrayRows" value="2" min="1" max="50" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">列数</label><input type="number" id="arrayCols" value="2" min="1" max="50" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">水平间距 (px)</label><input type="number" id="arrayGapX" value="20" min="-10000" max="10000" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">垂直间距 (px)</label><input type="number" id="arrayGapY" value="20" min="-10000" max="10000" class="field-input"></div>
+    <p class="hint-text">以当前选区的整体宽高为单元复制，负间距可让副本相互重叠；单次最多生成 400 个副本。</p>
+    <div class="modal-btns">
+      <button class="btn-secondary pill" data-act="closeModal" data-arg="arrayModal">取消</button>
+      <button class="btn-primary pill" data-act="applyArray"><svg class="ic"><use href="#i-array"/></svg> 生成阵列</button>
+    </div>
+  </div>
+</div>
+
+<!-- 等分参考线 -->
+<div id="divideModal" class="modal">
+  <div class="modal-content">
+    <div class="modal-head"><h3><svg class="ic"><use href="#i-ruler"/></svg> 等分参考线</h3><button class="icon-btn" data-act="closeModal" data-arg="divideModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="control-row"><label class="control-label wide">方向</label>
+      <select id="divideAxis" class="field-input">
+        <option value="v">竖向参考线（分栏）</option>
+        <option value="h">横向参考线（分行）</option>
+      </select>
+    </div>
+    <div class="control-row"><label class="control-label wide">等份数</label><input type="number" id="divideParts" value="3" min="2" max="50" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">两端边距 (px)</label><input type="number" id="divideInset" value="0" min="0" class="field-input"></div>
+    <p class="hint-text" id="divideScopeHint"></p>
+    <div class="modal-btns">
+      <button class="btn-secondary pill" data-act="closeModal" data-arg="divideModal">取消</button>
+      <button class="btn-primary pill" data-act="applyDivideGuides"><svg class="ic"><use href="#i-ruler"/></svg> 生成参考线</button>
+    </div>
+  </div>
+</div>
+
+<!-- 二维码 -->
+<div id="qrModal" class="modal">
+  <div class="modal-content">
+    <div class="modal-head"><h3><svg class="ic"><use href="#i-qr"/></svg> 插入二维码</h3><button class="icon-btn" data-act="closeModal" data-arg="qrModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="control-row"><label class="control-label wide">内容 / 链接</label></div>
+    <textarea id="qrText" class="field-input qr-textarea" rows="3" placeholder="https://example.com 或任意文字" spellcheck="false"></textarea>
+    <div class="control-row"><label class="control-label wide">纠错级别</label>
+      <select id="qrEc" class="field-input">
+        <option value="L">L（7%，容量最大）</option>
+        <option value="M" selected>M（15%，推荐）</option>
+        <option value="Q">Q（25%）</option>
+        <option value="H">H（30%，最耐污损）</option>
+      </select>
+    </div>
+    <div class="control-row"><label class="control-label wide">尺寸 (px)</label><input type="number" id="qrSize" value="240" min="64" max="2000" class="field-input"></div>
+    <p class="hint-text">二维码以矢量 SVG 图片插入，任意缩放都保持清晰；最多支持 1500 字符。</p>
+    <div class="modal-btns">
+      <button class="btn-secondary pill" data-act="closeModal" data-arg="qrModal">取消</button>
+      <button class="btn-primary pill" data-act="insertQr"><svg class="ic"><use href="#i-qr"/></svg> 插入二维码</button>
+    </div>
+  </div>
+</div>
+
+<!-- 图标库 -->
+<div id="iconLibraryModal" class="modal">
+  <div class="modal-content wide-content">
+    <div class="modal-head"><h3><svg class="ic"><use href="#i-library"/></svg> 图标库</h3><button class="icon-btn" data-act="closeModal" data-arg="iconLibraryModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="text-inventory-bar">
+      <input type="text" id="iconSearchInput" class="field-input" placeholder="搜索图标名称 / 关键词…" aria-label="搜索图标" spellcheck="false">
+      <span class="text-inventory-summary" id="iconLibraryCount"></span>
+    </div>
+    <div class="library-grid" id="iconLibraryGrid"></div>
+    <p class="hint-text" id="iconLibraryEmpty" style="display:none;">没有匹配的图标，换个关键词试试。</p>
+    <div class="modal-btns">
+      <span class="hint-text">插入后为单色 SVG，可随填充色换色；尺寸可在检查器中调整。</span>
+      <button class="btn-primary pill" data-act="closeModal" data-arg="iconLibraryModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 模板库 -->
+<div id="templateLibraryModal" class="modal">
+  <div class="modal-content wide-content">
+    <div class="modal-head"><h3><svg class="ic"><use href="#i-template"/></svg> 模板库</h3><button class="icon-btn" data-act="closeModal" data-arg="templateLibraryModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="template-grid" id="templateLibraryGrid"></div>
+    <div class="modal-btns">
+      <span class="hint-text">模板会作为普通元素插入当前画布并自动居中，可直接编辑或解组。</span>
+      <button class="btn-primary pill" data-act="closeModal" data-arg="templateLibraryModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 自定义字体管理 -->
+<div id="fontManagerModal" class="modal">
+  <div class="modal-content">
+    <div class="modal-head"><h3><svg class="ic"><use href="#i-font"/></svg> 自定义字体</h3><button class="icon-btn" data-act="closeModal" data-arg="fontManagerModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="hint-text">导入的字体只保存在本机浏览器（IndexedDB），不会写入项目包，也不会随文件分享给他人。</p>
+    <div class="font-list" id="fontList"></div>
+    <input type="file" id="fontFileInput" accept=".ttf,.otf,.woff,.woff2" style="display:none;">
+    <div class="modal-btns">
+      <button class="btn-secondary pill" data-act="pickFontFile"><svg class="ic"><use href="#i-upload"/></svg> 导入字体文件</button>
+      <button class="btn-primary pill" data-act="closeModal" data-arg="fontManagerModal">关闭</button>
     </div>
   </div>
 </div>

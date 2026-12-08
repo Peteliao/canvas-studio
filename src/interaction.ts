@@ -33,6 +33,7 @@ import { applyDragSnap, drawSnapGuides, clearSnapGuides, drawAnchorCandidates, c
 import { nearestSnapPoint, elementSnapPoints, curveNodeSnapPoint, SNAP_POINT_PX } from './snappoints';
 import { updateLineStyle } from './styles';
 import { applyDragToTransparency, applyGuideToTransparency, defaultTransparency, drawTransparencyGuides, supportsTransparency } from './transparency';
+import { scissorCurveAtNode } from './convert-curve';
 
 type RotateInteraction = Extract<Interaction, { kind: 'rotate' }>;
 
@@ -1376,6 +1377,9 @@ export function curveOp(action: string): void {
         if (!n) return;
         n.t = action;
         if (action === 'smooth') smoothNodeHandles(el, i);
+    } else if (action === 'scissor') {
+        if (!scissorCurveAtNode(el, i)) { toast('只有闭合曲线可以在节点处剪开', 'error'); return; }
+        state.nodeSel = { id: el.id, i: 0 };
     } else if (action === 'reverse') {
         c.nodes.reverse();
         c.nodes.forEach(n => {

@@ -72,7 +72,10 @@ export function runSelfTest(): void {
         });
         const overlay = strokeOverlayMarkup(el, el.w, el.h);
         assert(overlay.includes('<defs>') && overlay.includes('stroke="url(#stg_'), '画布描边未使用渐变');
-        assert((overlay.match(/<stop /g) || []).length === 3, '描边渐变色标数量异常');
+        // 3 个用户色标 + 0..100% 区间端点补全，共 4 个
+        assert((overlay.match(/<stop /g) || []).length === 4
+            && overlay.includes('offset="30%"') && overlay.includes('offset="70%"')
+            && overlay.includes('offset="100%"'), '描边渐变色标数量异常');
         const svg = buildSVG({ bounds: { x: 0, y: 0, w: el.w, h: el.h }, elements: [el], transparent: true });
         assert(svg.includes('stroke="url(#s0)"') && svg.includes('id="s0"'), 'SVG 导出缺少渐变描边');
         assert(applyBucketColor(el, 'stroke', '#123456') && el.stroke.gradient === null, '纯色描边应清除旧渐变');
@@ -85,7 +88,7 @@ export function runSelfTest(): void {
         });
         const csvg = buildSVG({ bounds: { x: 0, y: 0, w: curve.w, h: curve.h }, elements: [curve], transparent: true });
         assert(csvg.includes('id="cs0"') && csvg.includes('stroke="url(#cs0)"'), '曲线描边渐变未导出');
-        return '4 色标填充 · 3 色标描边 · 曲线描边渐变 · 存档/导出一致';
+        return '4 色标填充 · 描边渐变色标补全 0/100% · 曲线描边渐变 · 存档/导出一致';
     });
     check('样式刷复制填充与描边', () => {
         const src = buildElement('rect', 0, 0);
@@ -488,7 +491,8 @@ export function runSelfTest(): void {
         try {
             state.tool = 'select';
             const target = state.model.elements.find(e => !e.locked && e.visible !== false);
-            if (target) setSelection([target.id]);
+            if (!target) return '当前画布无物件，跳过';
+            setSelection([target.id]);
             setTransformMode(true);
             const ms = Array.from(document.querySelectorAll<HTMLElement>('#rotateMarksLayer .rotate-mark'));
             assert(ms.length === 4 && !layer!.hidden, '变换模式未显示四个旋转标识');
@@ -521,7 +525,7 @@ export function runSelfTest(): void {
     check('画布角度数值可编辑', () => {
         const prevSel = state.selection.slice(), prevTool = state.tool;
         const el = state.model.elements.find(e => !e.locked && e.visible !== false && e.type !== 'line' && e.type !== 'curve');
-        assert(!!el, '无可用测试物件');
+        if (!el) return '当前画布无物件，跳过';
         const prevRot = el!.rotation;
         try {
             state.tool = 'select';
@@ -1037,7 +1041,7 @@ export function runSelfTest(): void {
     });
     check('标注数值可编辑', () => {
         const el = state.model.elements.find(e => !e.locked);
-        if (!el) throw new Error('没有可编辑的元素');
+        if (!el) return '当前画布无物件，跳过';
         const prevSel = state.selection.slice();
         const prevGuides = state.settings.guides;
         const x0 = el.x, w0 = el.w;
