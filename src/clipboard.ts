@@ -37,18 +37,19 @@ export async function copyToClipboardSystem(): Promise<void> {
         } else toast(`已复制 ${state.clipboard.length} 个元素（应用内剪贴板）`, 'success');
     } catch { toast(`已复制 ${state.clipboard.length} 个元素（应用内剪贴板）`, 'success'); }
 }
-function pasteElements(src: readonly CanvasElement[]): void {
+function pasteElements(src: readonly CanvasElement[], inPlace = false): void {
     if (!src.length) { toast('剪贴板中没有可粘贴的元素', 'error'); return; }
+    const offset = inPlace ? 0 : 20;
     const clones = src.map(e => {
         const c = validateElement(deepCopy(e));
-        c.id = uid('el'); c.x = round2(c.x + 20); c.y = round2(c.y + 20);
+        c.id = uid('el'); c.x = round2(c.x + offset); c.y = round2(c.y + offset);
         c.zIndex = nextZIndex(); c.locked = false;
         c.groupId = null; c.linkId = null;
         c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null; return c;
     });
     state.model.elements.push(...clones);
     renderAll(); setSelection(clones.map(c => c.id)); commit();
-    toast(`已粘贴 ${clones.length} 个元素`, 'success');
+    toast(`已${inPlace ? '原位' : ''}粘贴 ${clones.length} 个元素`, 'success');
 }
 async function clipboardImageFromRead(): Promise<File | null> {
     try {
@@ -64,7 +65,7 @@ async function clipboardImageFromRead(): Promise<File | null> {
     } catch { /* 权限受限时回退文本 / 应用内剪贴板 */ }
     return null;
 }
-export async function pasteFromClipboardSystem(): Promise<void> {
+export async function pasteFromClipboardSystem(inPlace = false): Promise<void> {
     const image = await clipboardImageFromRead();
     if (image && await insertImageFileAt(image)) return;
     let parsed: CanvasElement[] | null = null;
@@ -74,8 +75,8 @@ export async function pasteFromClipboardSystem(): Promise<void> {
             parsed = elementsFromSerial(text);
         }
     } catch { /* 权限受限，回退应用内剪贴板 */ }
-    if (parsed?.length) { pasteElements(parsed); return; }
-    if (state.clipboard.length) { pasteElements(state.clipboard); return; }
+    if (parsed?.length) { pasteElements(parsed, inPlace); return; }
+    if (state.clipboard.length) { pasteElements(state.clipboard, inPlace); return; }
     toast('剪贴板中没有可粘贴的元素或图片', 'error');
 }
 async function insertImageFileAt(file: File, clientX?: number, clientY?: number): Promise<boolean> {

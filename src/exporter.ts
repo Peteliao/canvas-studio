@@ -106,7 +106,7 @@ function textPaintStyle(ctx: CanvasRenderingContext2D, el: CanvasElement, color:
     return canvasGradient(ctx, t.mode, t.angle, t.posX, t.posY, stops, 1, el.w, el.h) || fillGradient;
 }
 
-function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill', maxW = el.w): void {
+export function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill', maxW = el.w): void {
     const t = el.text!;
     const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);
     ctx.textBaseline = 'alphabetic';

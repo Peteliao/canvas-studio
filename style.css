@@ -863,6 +863,7 @@ select:focus { border-color: var(--primary); }
 .export-summary { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-inset); font-size: 11px; color: var(--text-2); line-height: 1.6; }
 
 .text-inventory-bar { display: flex; align-items: center; gap: 10px; }
+.text-inventory-bar .field-input { flex: 1; min-width: 0; }
 .text-inventory-summary { font-size: 11px; color: var(--text-2); line-height: 1.5; }
 .text-inventory-list { max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
 .text-inventory-row { padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-surface-2); }

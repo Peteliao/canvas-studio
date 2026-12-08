@@ -129,6 +129,7 @@ export const SHADOW_PRESETS: Record<string, Omit<Shadow, 'enabled'>> = {
 
 export const SHORTCUTS: [string, string][] = [
     ['撤销 / 重做', 'Ctrl+Z / Ctrl+Y'], ['复制 / 粘贴', 'Ctrl+C / Ctrl+V'],
+    ['原位粘贴', 'Ctrl+Shift+V'], ['图层循环选择（跳过隐藏 / 锁定）', 'Tab / Shift+Tab'],
     ['创建副本', 'Ctrl+D'], ['全选', 'Ctrl+A'], ['保存项目', 'Ctrl+S'],
     ['组合 / 解组', 'Ctrl+G / Ctrl+Shift+G'], ['适应屏幕', 'Alt+Z'],
     ['显示网格', "Ctrl+'"],     ['选择 / 平移 / 移动 / 文本 / 段落文本 / 钢笔 / 颜料桶 / 吸管 / 透明', 'V / H / M / T / Shift+T / P / B / I / Y'], ['插入矩形', 'R'],

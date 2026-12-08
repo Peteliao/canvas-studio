@@ -1,7 +1,7 @@
 /* 全局快捷键 */
 import { state } from './state';
 import { $, round2, dialogCancel, visibleModalId } from './utils';
-import { selectedEls } from './model';
+import { selectedEls, sortedElements } from './model';
 import { undo, redo, scheduleCommit } from './history';
 import { fitToScreen } from './view';
 import { setSelection, deselectAll, setTransformMode } from './selection';
@@ -19,7 +19,7 @@ import { currentGuide, guideGeom, drawGuides, deleteGuide } from './guides';
 import { drawMeasure } from './measure';
 import { endRelLayer } from './layers';
 import { closeModal } from './cropper';
-import { copyToClipboardSystem } from './clipboard';
+import { copyToClipboardSystem, pasteFromClipboardSystem } from './clipboard';
 import { cancelStylePick, exitIsolation } from './selectiontools';
 
 export function isInputActive(): boolean {
@@ -40,6 +40,35 @@ export function isTextEntryActive(): boolean {
     }
     return false;
 }
+/** Tab 循环选择：按图层列表顺序（最上层优先）逐个切换可见且未锁定的元素。
+ *  组合按一个单元计算（选组内任一成员都会整组选中），以顶层的已选单元为锚点继续循环 */
+function cycleSelection(dir: number): void {
+    const full = sortedElements().reverse().filter(el => el.visible && !el.locked);
+    const units: typeof full = [];
+    const seenGroups = new Set<string>();
+    for (const el of full) {
+        if (el.groupId) {
+            if (seenGroups.has(el.groupId)) continue;
+            seenGroups.add(el.groupId);
+        }
+        units.push(el);
+    }
+    if (!units.length) return;
+    const selected = new Set(state.selection);
+    const selectedGroups = new Set<string>();
+    state.model.elements.forEach(el => { if (el.groupId && selected.has(el.id)) selectedGroups.add(el.groupId); });
+    const isAnchor = (el: typeof full[number]): boolean => selected.has(el.id) || !!(el.groupId && selectedGroups.has(el.groupId));
+    const cur = units.findIndex(isAnchor);
+    const next = cur >= 0 ? (cur + dir + units.length) % units.length : (dir > 0 ? 0 : units.length - 1);
+    setSelection([units[next].id]);
+}
+/** 焦点不在界面控件上时，Tab 才用于画布图层循环（保留键盘可达性） */
+function canvasTabAllowed(): boolean {
+    const a = document.activeElement as HTMLElement | null;
+    if (!a || a === document.body || a.id === 'viewport' || a.closest('#viewport')) return true;
+    return false;
+}
+
 const FULLWIDTH_DIGITS = '１２３４５６';
 /** 兼容中文输入法的 Process/Unidentified 键值、全角数字与小键盘 */
 function measureDigit(e: KeyboardEvent): number | null {
@@ -111,7 +140,11 @@ export function bindHotkeys(): void {
         if (ctrl && e.code === 'KeyZ') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
         if (ctrl && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
         if (e.altKey && (e.code === 'KeyZ' || e.key.toLowerCase() === 'z')) { e.preventDefault(); fitToScreen(); return; }
+        if (ctrl && e.shiftKey && e.code === 'KeyV') { e.preventDefault(); void pasteFromClipboardSystem(true); return; }
         if (ctrl && e.code === 'KeyC') { e.preventDefault(); void copyToClipboardSystem(); return; }
+        if (e.code === 'Tab' && !ctrl && !e.altKey && canvasTabAllowed()) {
+            e.preventDefault(); cycleSelection(e.shiftKey ? -1 : 1); return;
+        }
         if (ctrl && e.code === 'KeyA') { e.preventDefault(); setSelection(expandGroupIds(state.model.elements.map(x => x.id))); return; }
         if (ctrl && e.code === 'KeyD') { e.preventDefault(); duplicateSelected(); return; }
         if (ctrl && e.code === 'KeyS') { e.preventDefault(); void exportConfig(); return; }

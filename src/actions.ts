@@ -40,13 +40,30 @@ import { bindStrokeAlignPreview } from './railstroke';
 import { toggleBoundaryGuide } from './alignguide';
 import { addImage, handleImageUpload } from './image';
 import { saveSettings } from './db';
-import { syncTransform, syncElement, repairTextFit } from './render';
+import { syncTransform, syncElement, repairTextFit, renderAll } from './render';
 import { bindShapeParamControls } from './shapepanel';
 import { isInputActive } from './shortcuts';
 import { createComponentFromSelection, detachSelectedComponents } from './components';
-import { showTextInventory, copyTextItem, copyAllProjectText, copySelectedProjectText } from './text-inventory';
+import { showTextInventory, copyTextItem, copyAllProjectText, copySelectedProjectText, renderTextInventory, replaceProjectTextInModel, findQuery } from './text-inventory';
+import { createZip } from './zip';
+import type { ZipEntry } from './zip';
 
 type ActionFn = (arg?: string, node?: HTMLElement, e?: Event) => void;
+
+/** 批量导出倍率：1x/2x/3x 快捷按钮设置，按图层渲染时作为首选缩放 */
+let exportScaleMult = 2;
+const zipEnabled = (): boolean => !!$opt<HTMLInputElement>('exportZip')?.checked;
+
+function applyExportScale(multiplier: number): void {
+    if (!Number.isFinite(multiplier) || multiplier <= 0) return;
+    exportScaleMult = clamp(Math.round(multiplier), 1, 8);
+    const scope = $<HTMLSelectElement>('exportScope').value;
+    if (scope !== 'batch') {
+        const b = exportBoundsFor(scope);
+        if (b) $<HTMLInputElement>('exportW').value = String(clamp(Math.round(b.w * exportScaleMult), 16, 16000));
+    }
+    updateExportSummary();
+}
 
 async function pickScreenColor(): Promise<void> {
     const ED = window.EyeDropper;
@@ -147,6 +164,8 @@ export const ACTIONS: Record<string, ActionFn> = {
     selectAll: () => setSelection(expandGroupIds(state.model.elements.map(e => e.id))),
     copyClipboard: () => { void copyToClipboardSystem(); },
     pasteClipboard: () => { void pasteFromClipboardSystem(); },
+    pasteInPlace: () => { void pasteFromClipboardSystem(true); },
+    exportScale: arg => applyExportScale(Number(arg)),
     newProject: () => { void newProject(); },
     createVersion: () => { void createVersion(); },
     showShortcuts: () => showShortcuts(),
@@ -154,6 +173,18 @@ export const ACTIONS: Record<string, ActionFn> = {
     copyTextItem: arg => { void copyTextItem(Number(arg)); },
     copyAllProjectText: () => { void copyAllProjectText(); },
     copySelectedProjectText: () => { void copySelectedProjectText(); },
+    findProjectText: () => renderTextInventory(),
+    replaceProjectText: () => {
+        const find = findQuery();
+        if (!find) { toast('请输入要查找的文字', 'error'); return; }
+        const replacement = $opt<HTMLInputElement>('textReplaceInput')?.value || '';
+        const touched = replaceProjectTextInModel(find, replacement);
+        if (!touched.length) { toast('没有找到匹配的文字', 'error'); return; }
+        repairTextFit(touched);
+        renderAll(); updateUI(); commit();
+        renderTextInventory();
+        toast(`已在 ${touched.length} 个文本框中替换「${find}」`, 'success');
+    },
     showAbout: () => showAbout(),
     runSelfTest: () => runSelfTest(),
     eyedropper: () => { void eyedropper(); },
@@ -171,21 +202,29 @@ export async function batchExport(name: string, format: string, transparent: boo
     const list = sortedElements().filter(e => e.exportVisible && e.visible);
     if (!list.length) { toast('画布上没有可导出的元素', 'error'); return; }
     repairTextFit(list);
-    toast(`开始批量导出 ${list.length} 个图层…`, 'success');
+    const zipMode = zipEnabled();
+    const entries: ZipEntry[] = [];
+    const emit = async (filename: string, blob: Blob): Promise<void> => {
+        if (zipMode) entries.push({ name: filename, data: new Uint8Array(await blob.arrayBuffer()) });
+        else downloadBlob(blob, filename);
+    };
+    toast(zipMode ? `开始批量导出 ${list.length} 个图层（ZIP 打包）…` : `开始批量导出 ${list.length} 个图层…`, 'success');
     let failed = 0;
     for (let i = 0; i < list.length; i++) {
         const el = list[i];
+        const base = `${name}_${i + 1}_${(el.name || el.type).replace(/[\\/:*?"<>|]/g, '_')}`;
         try {
             const bounds = padExportBounds(getAABB(el), exportInkPadding(el));
             if (format === 'svg') {
                 const svg = buildSVG({ bounds, elements: [el], transparent });
-                downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), `${name}_${i + 1}_${el.name || el.type}.svg`);
+                await emit(`${base}.svg`, new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
             } else {
-                const c = await renderModelToCanvas(rasterExportScale(bounds), { transparent: transparent && format !== 'jpeg' && format !== 'pdf',
-                    opaqueBackground: (format === 'jpeg' || format === 'pdf') ? '#ffffff' : null, bounds, elements: [el] });
+                const c = await renderModelToCanvas(rasterExportScale(bounds, exportScaleMult), {
+                    transparent: transparent && format !== 'jpeg' && format !== 'pdf',
+                    opaqueBackground: (format === 'jpeg' || format === 'pdf') ? '#ffffff' : null, bounds, elements: [el]
+                });
                 if (format === 'pdf') {
-                    const pdf = buildPDF(c.toDataURL('image/jpeg', quality), c.width, c.height);
-                    downloadBlob(new Blob([pdf], { type: 'application/pdf' }), `${name}_${i + 1}_${el.name || el.type}.pdf`);
+                    await emit(`${base}.pdf`, buildPDF(c.toDataURL('image/jpeg', quality), c.width, c.height));
                 } else {
                     const mime = format === 'jpeg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
                     let blob = await canvasToBlob(c, mime, quality);
@@ -194,18 +233,28 @@ export async function batchExport(name: string, format: string, transparent: boo
                         blob = await canvasToBlob(c, 'image/png');
                         extension = 'png';
                     }
-                    downloadBlob(blob, `${name}_${i + 1}_${el.name || el.type}.${extension}`);
+                    await emit(`${base}.${extension}`, blob);
                 }
             }
         } catch (err) {
             failed++;
             console.warn('批量导出单项失败', (err as Error).message);
         }
-        await new Promise(r => setTimeout(r, 260));
+        // 逐个下载需留间隔避免浏览器拦截多文件；ZIP 模式只让出主线程
+        await new Promise(r => setTimeout(r, zipMode ? 0 : 260));
+    }
+    if (zipMode && entries.length) {
+        try {
+            const zipBytes = new Uint8Array(createZip(entries));
+            downloadBlob(new Blob([zipBytes], { type: 'application/zip' }), `${name}.zip`);
+        } catch (err) {
+            toast('打包 ZIP 失败：' + (err as Error).message, 'error');
+            return;
+        }
     }
     if (failed) toast(`批量导出结束：成功 ${list.length - failed} 个，失败 ${failed} 个`, 'error');
     else {
-        toast(`批量导出完成，共 ${list.length} 个文件`, 'success');
+        toast(zipMode ? `批量导出完成，已打包 ${entries.length} 个文件` : `批量导出完成，共 ${list.length} 个文件`, 'success');
         $('exportModal').style.display = 'none';
     }
 }
@@ -215,13 +264,23 @@ export function updateExportSummary(): void {
     const b = exportBoundsFor(scope);
     const fmtLabel = ({ png: 'PNG', jpeg: 'JPEG', webp: 'WebP', svg: 'SVG', pdf: 'PDF' } as Record<string, string>)[fmt] || fmt;
     const scopeLabel = ({ canvas: '整个画布', selection: '仅选中元素', batch: '按图层批量' } as Record<string, string>)[scope];
-    s.textContent = b ? `将导出 ${fmtLabel} · ${scopeLabel} · 内容尺寸 ${Math.round(b.w)}×${Math.round(b.h)}` : '请先选中要导出的元素';
-    if (hint) hint.textContent = scope === 'batch' ? '批量导出会依次下载多个文件，请允许浏览器多文件下载' : '';
+    if (scope === 'batch') {
+        s.textContent = `将按图层批量导出 ${fmtLabel}${zipEnabled() ? '（ZIP 打包）' : ''} · 每图层 ${exportScaleMult}x`;
+    } else {
+        s.textContent = b ? `将导出 ${fmtLabel} · ${scopeLabel} · 内容尺寸 ${Math.round(b.w)}×${Math.round(b.h)}` : '请先选中要导出的元素';
+    }
+    if (hint) hint.textContent = scope === 'batch'
+        ? (zipEnabled() ? '所有图层将打包为一个 ZIP 下载' : '未打包时将依次下载多个文件，请允许浏览器多文件下载')
+        : '';
+    const zipRow = $opt('exportZipRow');
+    if (zipRow) zipRow.style.display = scope === 'batch' ? 'flex' : 'none';
     const qRow = $opt('exportQualityRow');
     if (qRow) qRow.style.display = (fmt === 'jpeg' || fmt === 'webp' || fmt === 'pdf') ? 'flex' : 'none';
     $<HTMLInputElement>('exportTransparent').disabled = (fmt === 'jpeg' || fmt === 'pdf');
-    if (fmt === 'svg') { $<HTMLInputElement>('exportW').disabled = true; s.textContent += '（矢量，宽度固定为内容尺寸）'; }
-    else $<HTMLInputElement>('exportW').disabled = false;
+    const wInput = $<HTMLInputElement>('exportW');
+    if (fmt === 'svg') { wInput.disabled = true; s.textContent += '（矢量，宽度固定为内容尺寸）'; }
+    else if (scope === 'batch') { wInput.disabled = true; }
+    else wInput.disabled = false;
 }
 
 export function bindDelegates(): void {
@@ -250,6 +309,15 @@ export function bindDelegates(): void {
     const handlers: Record<string, () => void> = {
         canvasW: () => resizeCanvasSize('w'),
         canvasH: () => resizeCanvasSize('h'),
+        canvasPreset: () => {
+            const select = $<HTMLSelectElement>('canvasPreset');
+            const m = /^(\d+)x(\d+)$/.exec(select.value);
+            if (!m) return;
+            $<HTMLInputElement>('canvasW').value = m[1];
+            $<HTMLInputElement>('canvasH').value = m[2];
+            resizeCanvasSize();
+            select.value = '';
+        },
         moveStep: () => { state.moveStep = clamp(finite($<HTMLInputElement>('moveStep').value, 1), 1, 1000); },
         geoX: () => updateGeo('x'),
         geoY: () => updateGeo('y'),
@@ -340,6 +408,8 @@ export function bindDelegates(): void {
         exportQuality: () => { $('exportQualityVal').textContent = $<HTMLInputElement>('exportQuality').value; updateExportSummary(); },
         exportTransparent: () => updateExportSummary(),
         exportW: () => updateExportSummary(),
+        exportZip: () => updateExportSummary(),
+        textFindInput: () => renderTextInventory(),
         alignBase: () => { state.alignBase = $<HTMLSelectElement>('alignBase').value as 'selection' | 'canvas'; state.settings.alignBase = state.alignBase; saveSettings(); },
         bgType: () => toggleBgMode(),
         bgColorPicker: () => updateCanvasBg(),

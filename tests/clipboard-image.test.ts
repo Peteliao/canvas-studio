@@ -14,10 +14,11 @@ describe('系统剪贴板图片粘贴', () => {
         expect(clipboard).toContain('insertImageFileAt(image)');
     });
 
-    it('Ctrl+V 不再拦截原生粘贴事件', () => {
+    it('Ctrl+V 不再拦截原生粘贴事件（Ctrl+Shift+V 原位粘贴除外）', () => {
         const shortcuts = read('../src/shortcuts.ts');
         const main = read('../src/main.ts');
-        expect(shortcuts).not.toContain("e.code === 'KeyV'");
+        expect(shortcuts).not.toMatch(/ctrl\s*&&\s*e\.code === 'KeyV'/);
+        expect(shortcuts).toContain("e.shiftKey && e.code === 'KeyV'");
         expect(main).toContain('bindPasteImport();');
     });
 });

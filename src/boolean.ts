@@ -1,8 +1,9 @@
 import { state } from './state';
 import { shapePoints } from './shapes';
 import { clamp, deepCopy, round2, toast, uid } from './utils';
-import { buildElement, nextZIndex, selectedEls } from './model';
+import { buildElement, curvePathD, nextZIndex, selectedEls } from './model';
 import { lineHeightFor } from './style';
+import { drawTextRuns } from './exporter';
 import { renderAll } from './render';
 import { commit } from './history';
 import { getAABB } from './geometry';
@@ -30,14 +31,16 @@ function drawMaskShape(ctx: CanvasRenderingContext2D, item: { el: CanvasElement;
     ctx.translate(item.el.x - originX + item.el.pivotX * item.el.w, item.el.y - originY + item.el.pivotY * h);
     ctx.rotate(item.el.rotation * Math.PI / 180);
     ctx.translate(-item.el.pivotX * item.el.w, -item.el.pivotY * h);
-    shapePath(ctx, item.el, item.el.w, h);
     ctx.fillStyle = '#000';
-    ctx.fill();
     if (item.el.type === 'text') {
-        ctx.font = `${item.el.text!.fontWeight} ${item.el.text!.fontSize}px ${item.el.text!.fontFamily}`;
-        ctx.textBaseline = 'top';
-        const text = item.el.text!.runs.map(r => r.text).join('');
-        ctx.fillText(text, 0, 0);
+        // 文本用真实字形排版生成实心剪影，与其他形状做布尔才有意义
+        drawTextRuns(ctx, item.el, 'mask');
+    } else if (item.el.type === 'curve') {
+        const d = curvePathD(item.el.curve, item.el.w, h);
+        if (d) ctx.fill(new Path2D(d));
+    } else {
+        shapePath(ctx, item.el, item.el.w, h);
+        ctx.fill();
     }
     ctx.restore();
 }
@@ -46,7 +49,9 @@ export function performBoolean(op: string): void {
     const els = selectedEls();
     if (els.length < 2) { toast('请至少选择两个元素进行布尔运算', 'error'); return; }
     if (els.some(e => e.locked)) { toast('选中了锁定元素，无法进行布尔运算', 'error'); return; }
-    if (els.some(e => e.type === 'curve')) { toast('曲线是开放路径，暂不支持布尔运算', 'error'); return; }
+    if (els.some(e => e.type === 'curve' && !e.curve?.closed)) {
+        toast('开放曲线不能参与布尔运算，请先闭合路径', 'error'); return;
+    }
     const items = els.map(el => ({ el, a: getAABB(el) })).sort((p, q) => p.el.zIndex - q.el.zIndex);
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     items.forEach(i => {
@@ -62,7 +67,9 @@ export function performBoolean(op: string): void {
     ctx.scale(ratio, ratio);
     drawMaskShape(ctx, items[0], 'source-over', minX, minY);
     for (let i = 1; i < items.length; i++) {
-        const comp: GlobalCompositeOperation = op === 'subtract' ? 'destination-out' : op === 'intersect' ? 'source-in' : 'source-over';
+        const comp: GlobalCompositeOperation = op === 'subtract' ? 'destination-out'
+            : op === 'intersect' ? 'source-in'
+                : op === 'xor' ? 'xor' : 'source-over';
         drawMaskShape(ctx, items[i], comp, minX, minY);
     }
     const assetId = uid('mask');

@@ -74,9 +74,25 @@ function isChrome(target: HTMLElement): boolean {
         target.closest('#canvasContextMenu')));
 }
 
+/** 空白画布右键：粘贴、视图与辅助开关 */
+function canvasMenuItems(): MenuItem[] {
+    return [
+        { label: '粘贴', act: 'pasteClipboard', icon: 'clipboard' },
+        { label: '原位粘贴', act: 'pasteInPlace', icon: 'clipboard' },
+        { label: '全选', act: 'selectAll', icon: 'square' },
+        { label: '', sep: true },
+        { label: '适应屏幕', act: 'fitToScreen', icon: 'fit' },
+        { label: '复位视图 (100%)', act: 'resetView', icon: 'center' },
+        { label: '', sep: true },
+        { label: '显示网格', act: 'toggleGrid', icon: 'grid' },
+        { label: '智能捕捉', act: 'toggleSnap', icon: 'magnet' },
+        { label: '尺寸标注', act: 'toggleGuides', icon: 'move' }
+    ];
+}
+
 function menuItems(): MenuItem[] {
     const els = selectedEls();
-    if (!els.length) return [];
+    if (!els.length) return canvasMenuItems();
     const allLocked = els.every(e => e.locked);
     const hasText = els.some(e => e.type === 'text');
     const items: MenuItem[] = [
@@ -214,7 +230,8 @@ export function openCanvasContextMenu(e: MouseEvent): boolean {
         const id = node.dataset.id || '';
         if (id && !state.selection.includes(id)) setSelection([id]);
     }
-    const items = menuItems();
+    // 空白处右键显示画布菜单，物件上右键显示物件菜单
+    const items = node ? menuItems() : canvasMenuItems();
     if (!items.length) return false;
     const host = ensureMenu();
     closeSubmenu();

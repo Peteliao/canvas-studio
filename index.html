@@ -33,6 +33,7 @@
   <symbol id="i-union" viewBox="0 0 24 24"><path d="M4 8h9v9H4zM11 7h9v9h-9z"/></symbol>
   <symbol id="i-subtract" viewBox="0 0 24 24"><path d="M4 8h9v9H4zM11 7h9v9h-9zM3 21 21 3"/></symbol>
   <symbol id="i-intersect" viewBox="0 0 24 24"><path d="M4 8h10v8H4zM10 8h10v8H10zM11 8v8"/></symbol>
+  <symbol id="i-xor" viewBox="0 0 24 24"><path d="M4 8h10v8H4zM10 8h10v8H10z"/><path d="M10.6 10.6l2.8 2.8M13.4 10.6l-2.8 2.8" stroke-width="1.4"/></symbol>
   <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
   <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
   <symbol id="i-triangle" viewBox="0 0 24 24"><path d="M12 4 20 19H4z"/></symbol>
@@ -147,7 +148,7 @@
     <div class="brand">
       <span class="brand-mark"><svg class="ic"><use href="#i-sparkle"/></svg></span>
       <span class="brand-name">Canvas <b>Studio</b></span>
-      <span class="brand-version">v15</span>
+      <span class="brand-version">v1.3.0</span>
     </div>
 
     <nav class="menubar" aria-label="主菜单">
@@ -174,6 +175,7 @@
           <div class="menu-sep"></div>
           <button data-act="copyClipboard"><svg class="ic"><use href="#i-copy"/></svg>复制 <kbd>Ctrl+C</kbd></button>
           <button data-act="pasteClipboard"><svg class="ic"><use href="#i-clipboard"/></svg>粘贴 <kbd>Ctrl+V</kbd></button>
+          <button data-act="pasteInPlace"><svg class="ic"><use href="#i-clipboard"/></svg>原位粘贴 <kbd>Ctrl+Shift+V</kbd></button>
           <button data-act="duplicateSelected"><svg class="ic"><use href="#i-copy"/></svg>创建副本 <kbd>Ctrl+D</kbd></button>
           <button data-act="selectAll"><svg class="ic"><use href="#i-square"/></svg>全选 <kbd>Ctrl+A</kbd></button>
           <div class="menu-sep"></div>
@@ -206,6 +208,7 @@
           <button data-act="boolean" data-arg="union"><svg class="ic"><use href="#i-union"/></svg>合并</button>
           <button data-act="boolean" data-arg="subtract"><svg class="ic"><use href="#i-subtract"/></svg>减去</button>
           <button data-act="boolean" data-arg="intersect"><svg class="ic"><use href="#i-intersect"/></svg>交集</button>
+          <button data-act="boolean" data-arg="xor"><svg class="ic"><use href="#i-xor"/></svg>异或</button>
         </div>
       </div>
       <div class="menu">
@@ -253,6 +256,14 @@
       <input type="number" id="canvasW" value="800" title="画布宽度" aria-label="画布宽度">
       <button class="lock-btn-small" id="btnCanvasLock" data-act="toggleCanvasLock" title="锁定宽高比" aria-label="锁定宽高比"><svg class="ic"><use href="#i-unlink"/></svg></button>
       <input type="number" id="canvasH" value="800" title="画布高度" aria-label="画布高度">
+      <select id="canvasPreset" class="mini-select" title="常用画布尺寸预设" aria-label="画布尺寸预设">
+        <option value="">预设</option>
+        <option value="1080x1080">1080×1080</option>
+        <option value="1920x1080">1920×1080</option>
+        <option value="1080x1920">1080×1920</option>
+        <option value="1200x630">1200×630</option>
+        <option value="2480x3508">A4 300dpi</option>
+      </select>
     </div>
     <div class="tool-divider"></div>
 
@@ -279,6 +290,7 @@
       <button class="icon-btn" data-act="boolean" data-arg="union" title="合并"><svg class="ic"><use href="#i-union"/></svg></button>
       <button class="icon-btn" data-act="boolean" data-arg="subtract" title="减去"><svg class="ic"><use href="#i-subtract"/></svg></button>
       <button class="icon-btn" data-act="boolean" data-arg="intersect" title="交集"><svg class="ic"><use href="#i-intersect"/></svg></button>
+      <button class="icon-btn" data-act="boolean" data-arg="xor" title="异或（保留不重叠部分）"><svg class="ic"><use href="#i-xor"/></svg></button>
     </div>
 
     <div class="tool-group" id="groupTools" style="display:none;">
@@ -1109,7 +1121,14 @@
   <div class="modal-content">
     <div class="modal-head"><h3><svg class="ic"><use href="#i-download"/></svg> 导出图片</h3><button class="icon-btn" data-act="closeModal" data-arg="exportModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
     <div class="control-row"><label class="control-label wide">文件名</label><input type="text" id="exportName" value="design" class="field-input" spellcheck="false"></div>
-    <div class="control-row"><label class="control-label wide">宽度 (px)</label><input type="number" id="exportW" value="1920" min="16" max="16000" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">宽度 (px)</label>
+      <input type="number" id="exportW" value="1920" min="16" max="16000" class="field-input">
+      <span style="display:inline-flex; gap:4px;">
+        <button type="button" class="mini-btn" data-act="exportScale" data-arg="1" title="按内容 1 倍尺寸导出">1x</button>
+        <button type="button" class="mini-btn" data-act="exportScale" data-arg="2" title="按内容 2 倍尺寸导出">2x</button>
+        <button type="button" class="mini-btn" data-act="exportScale" data-arg="3" title="按内容 3 倍尺寸导出">3x</button>
+      </span>
+    </div>
     <div class="control-row"><label class="control-label wide">格式</label>
       <select id="exportFormat" class="field-input" aria-label="导出格式">
         <option value="png">PNG（无损 / 支持透明）</option>
@@ -1128,6 +1147,7 @@
     </div>
     <div class="control-row" id="exportQualityRow" style="display:none;"><label class="control-label wide">质量</label><input type="range" id="exportQuality" min="10" max="100" value="92" class="field-input"><span class="value-tag" id="exportQualityVal">92</span></div>
     <label class="switch-row"><input type="checkbox" id="exportTransparent"><span>透明背景（仅 PNG / WebP / SVG）</span></label>
+    <label class="switch-row" id="exportZipRow" style="display:none;"><input type="checkbox" id="exportZip" checked><span>打包为 ZIP（推荐，避免多文件下载被浏览器拦截）</span></label>
     <div class="export-summary" id="exportSummary"></div>
     <div class="modal-btns">
       <span class="hint-text" id="exportHint"></span>
@@ -1166,6 +1186,14 @@
   <div class="modal-content wide-content">
     <div class="modal-head"><h3><svg class="ic"><use href="#i-list"/></svg> 项目文字内容</h3><button class="icon-btn" data-act="closeModal" data-arg="textInventoryModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
     <div class="text-inventory-bar">
+      <input type="text" id="textFindInput" class="field-input" placeholder="查找文字…" aria-label="查找文字" spellcheck="false">
+      <input type="text" id="textReplaceInput" class="field-input" placeholder="替换为…" aria-label="替换文字" spellcheck="false">
+      <div class="btn-cluster" style="margin-left:0;">
+        <button class="mini-btn" data-act="findProjectText">查找</button>
+        <button class="mini-btn" data-act="replaceProjectText">全部替换</button>
+      </div>
+    </div>
+    <div class="text-inventory-bar">
       <span class="text-inventory-summary" id="textInventoryCount"></span>
       <div class="btn-cluster">
         <button class="mini-btn" data-act="copySelectedProjectText">复制选中</button>
@@ -1174,7 +1202,7 @@
     </div>
     <div class="text-inventory-list" id="textInventoryList"></div>
     <div class="modal-btns">
-      <span class="hint-text">勾选后可批量复制；文本框里的文字也可直接选中复制。</span>
+      <span class="hint-text">查找会实时过滤列表；全部替换作用于画布与组件模板中的文字。勾选后可批量复制。</span>
       <button class="btn-primary pill" data-act="closeModal" data-arg="textInventoryModal">关闭</button>
     </div>
   </div>

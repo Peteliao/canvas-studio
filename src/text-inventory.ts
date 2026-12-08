@@ -1,7 +1,7 @@
-/* 项目文字汇总：收集、展示并复制当前项目中的全部文字内容 */
+/* 项目文字汇总：收集、展示、查找替换并复制当前项目中的全部文字内容 */
 import { state } from './state';
 import type { CanvasElement } from './types';
-import { $, toast } from './utils';
+import { $, $opt, toast } from './utils';
 
 export interface TextEntry {
     id: string;
@@ -76,14 +76,22 @@ function copyResult(ok: boolean, success: string): void {
     toast(ok ? success : '复制失败，请手动选择文本复制', ok ? 'success' : 'error');
 }
 
+export function findQuery(): string {
+    return ($opt<HTMLInputElement>('textFindInput')?.value || '').trim();
+}
+
 export function renderTextInventory(): void {
-    entries = collectProjectTexts();
+    const all = collectProjectTexts();
+    const query = findQuery();
+    entries = query ? all.filter(entry => entry.text.includes(query)) : all;
     const list = $('textInventoryList');
     const summary = $('textInventoryCount');
     list.textContent = '';
-    summary.textContent = entries.length
-        ? `共 ${entries.length} 条文字，可勾选后复制选中项`
-        : '当前项目暂无文字内容';
+    summary.textContent = query
+        ? `匹配 ${entries.length} / 共 ${all.length} 条文字`
+        : entries.length
+            ? `共 ${entries.length} 条文字，可勾选后复制选中项`
+            : '当前项目暂无文字内容';
     entries.forEach((entry, index) => {
         const row = document.createElement('div');
         row.className = 'text-inventory-row';
@@ -124,6 +132,24 @@ export function renderTextInventory(): void {
 export function showTextInventory(): void {
     renderTextInventory();
     $('textInventoryModal').style.display = 'flex';
+}
+
+/** 在画布与组件模板的文本 run 内批量替换，返回受影响的文本框（重排与提交由调用方负责） */
+export function replaceProjectTextInModel(find: string, replacement: string): CanvasElement[] {
+    const touched: CanvasElement[] = [];
+    const apply = (el: CanvasElement): void => {
+        if (el.type !== 'text' || !el.text) return;
+        let hit = false;
+        el.text.runs.forEach(run => {
+            if (!run.text.includes(find)) return;
+            run.text = run.text.split(find).join(replacement);
+            hit = true;
+        });
+        if (hit) touched.push(el);
+    };
+    state.model.elements.forEach(apply);
+    (state.model.components || []).forEach(component => component.elements.forEach(apply));
+    return touched;
 }
 
 export async function copyTextItem(index: number): Promise<void> {
