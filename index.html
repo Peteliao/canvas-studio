@@ -463,10 +463,10 @@
         </div>
         <div class="paint-pop-width-head">
           <span>描边粗细</span>
-          <input type="number" id="paintPopWidthNum" class="num-mini" min="0" max="30" step="1" value="0" aria-label="描边粗细数值">
+          <input type="number" id="paintPopWidthNum" class="num-mini" min="0" max="30" step="0.1" value="0" aria-label="描边粗细数值">
           <span class="unit">px</span>
         </div>
-        <input type="range" id="paintPopWidthRange" min="0" max="30" step="1" value="0" aria-label="描边粗细">
+        <input type="range" id="paintPopWidthRange" min="0" max="30" step="0.1" value="0" aria-label="描边粗细">
         <div class="paint-pop-hint" id="paintPopWidthHint">选中物件后可调整</div>
       </div>
     </div>
@@ -716,8 +716,8 @@
                 <div class="control-row">
                   <span class="control-label">描边</span>
                   <input type="color" id="strokeColor" value="#1f2937" aria-label="描边颜色">
-                  <input type="range" id="strokeWidth" min="0" max="30" value="0" aria-label="描边宽度">
-                  <input type="number" id="strokeWidthInput" min="0" max="30" step="1" value="0" class="num-mini" aria-label="描边宽度数值" title="输入描边粗细（0–30），也可拖动左侧滑块">
+                  <input type="range" id="strokeWidth" min="0" max="30" step="0.1" value="0" aria-label="描边宽度">
+                  <input type="number" id="strokeWidthInput" min="0" max="30" step="0.1" value="0" class="num-mini" aria-label="描边宽度数值" title="输入描边粗细（0–30，支持一位小数），也可拖动左侧滑块">
                 </div>
                 <div class="control-row stroke-align-row">
                   <span class="control-label">对齐</span>
@@ -805,8 +805,8 @@
               </div>
               <div class="control-row">
                 <span class="control-label">粗细</span>
-                <input type="range" id="lineWidthRange" min="1" max="50" value="4" aria-label="线条粗细">
-                <input type="number" id="lineWidthInput" value="4" min="1" max="50" class="num-mini" aria-label="线条粗细数值">
+                <input type="range" id="lineWidthRange" min="1" max="50" step="0.1" value="4" aria-label="线条粗细">
+                <input type="number" id="lineWidthInput" value="4" min="1" max="50" step="0.1" class="num-mini" aria-label="线条粗细数值">
               </div>
               <div class="control-row" id="wavyControlRow" style="display:none;">
                 <span class="control-label">波浪度</span>

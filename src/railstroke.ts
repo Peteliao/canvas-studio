@@ -1,5 +1,5 @@
 /* 填充/描边弹窗：描边粗细滑块与数值输入（作用于选中物件） */
-import { $opt, clamp, finite } from './utils';
+import { $opt, clamp, finite, round1 } from './utils';
 import { getEl, makeLine, makeStroke, selectedEls } from './model';
 import { syncElement } from './render';
 import { hideAlignPreview, scheduleAlignHighlight, showAlignPreview, syncBoundaryToggle } from './alignguide';
@@ -123,7 +123,7 @@ export function syncPaintStrokeWidth(): void {
     range.disabled = disabled;
     num.disabled = disabled;
     row.classList.toggle('disabled', disabled);
-    const v = el ? Math.round(elementWidth(el)) : 0;
+    const v = el ? round1(elementWidth(el)) : 0;
     if (document.activeElement !== range) range.value = String(v);
     if (document.activeElement !== num) num.value = disabled ? '' : String(v);
     const tip = disabled ? '选中物件后可调整描边粗细' : '拖动滑块或输入数值，实时生效';
@@ -138,7 +138,7 @@ export function applyPaintStrokeWidth(source: 'range' | 'number'): void {
     if (!range || !num) return;
     const raw = source === 'range' ? range.value : num.value;
     if (raw.trim() === '') { syncPaintStrokeWidth(); return; }
-    const v = clamp(finite(raw, 0), 0, 30);
+    const v = round1(clamp(finite(raw, 0), 0, 30));
     const els = widthTargets();
     if (!els.length) { syncPaintStrokeWidth(); return; }
     els.forEach(e => {
@@ -151,16 +151,17 @@ export function applyPaintStrokeWidth(source: 'range' | 'number'): void {
     });
     const first = els[0];
     if (first.type === 'line' || first.type === 'curve') {
-        const lw = String(Math.max(1, Math.round(v)));
+        const lw = String(round1(Math.max(1, v)));
         const lr = $opt<HTMLInputElement>('lineWidthRange');
         const li = $opt<HTMLInputElement>('lineWidthInput');
         if (lr) lr.value = lw;
         if (li) li.value = lw;
     } else {
+        const w = String(round1(first.stroke.width));
         const sw = $opt<HTMLInputElement>('strokeWidth');
         const swi = $opt<HTMLInputElement>('strokeWidthInput');
-        if (sw) sw.value = String(first.stroke.width);
-        if (swi) swi.value = String(first.stroke.width);
+        if (sw) sw.value = w;
+        if (swi) swi.value = w;
     }
     syncPaintStrokeWidth();
     scheduleCommit(120);

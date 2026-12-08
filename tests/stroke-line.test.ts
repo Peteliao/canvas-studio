@@ -26,11 +26,27 @@ describe('描边粗细：滑块右侧数值框', () => {
         expect(html).toMatch(/id="strokeWidth" min="0" max="30"/);
     });
 
+    it('描边粗细控件支持一位小数（step=0.1）', () => {
+        const html = read('../index.html');
+        expect(html).toMatch(/id="strokeWidth" min="0" max="30" step="0\.1"/);
+        expect(html).toMatch(/id="strokeWidthInput"[^>]*step="0\.1"/);
+        expect(html).toMatch(/id="paintPopWidthRange"[^>]*step="0\.1"/);
+        expect(html).toMatch(/id="paintPopWidthNum"[^>]*step="0\.1"/);
+        const utils = read('../src/utils.ts');
+        expect(utils).toContain('export const round1 = (v: number): number => Math.round(v * 10) / 10;');
+        const swatches = read('../src/swatches.ts');
+        expect(swatches).toContain('const v = round1(clamp(finite(raw, 0), 0, 30));');
+        expect(swatches).toContain('if (document.activeElement !== widthInput) widthInput.value = String(st.width);');
+        const railstroke = read('../src/railstroke.ts');
+        expect(railstroke).toContain('const v = round1(clamp(finite(raw, 0), 0, 30));');
+        expect(railstroke).toContain('const v = el ? round1(elementWidth(el)) : 0;');
+    });
+
     it('输入数值与拖动滑块都会应用并互相同步', () => {
         const swatches = read('../src/swatches.ts');
         expect(swatches).toContain("export function applyStrokeWidth(source: 'slider' | 'number')");
         expect(swatches).toContain("range.value = String(v);");
-        expect(swatches).toContain("num.value = String(Math.round(v * 100) / 100);");
+        expect(swatches).toContain("if (source === 'slider') num.value = String(v);");
         const actions = read('../src/actions.ts');
         expect(actions).toContain("strokeWidth: () => applyStrokeWidth('slider'),");
         expect(actions).toContain("strokeWidthInput: () => applyStrokeWidth('number'),");

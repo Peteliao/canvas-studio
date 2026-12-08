@@ -1,7 +1,7 @@
 /* 面板回填：属性检查器与画布设置 */
 import type { CanvasElement, Fill, FillMode, GradientStop } from './types';
 import { state } from './state';
-import { $, clamp, cloneStops, finite, setIcon } from './utils';
+import { $, clamp, cloneStops, finite, round1, setIcon } from './utils';
 import { getEl, selectedEls, makeFill, makeStroke, makeTransparency } from './model';
 import { fillStops, lineHeightFor } from './style';
 import { setCurveGradientStops, setFillGradientStops, getCurveGradientStops, setCurveStrokeGradientStops, getCurveStrokeGradientStops } from './gradeditor';
@@ -244,8 +244,8 @@ export function updatePropPanel(el: CanvasElement | null): void {
         $('linePanelTitle').textContent = isCurve ? '曲线样式' : '线条样式';
         $('lineStyleSeg').classList.toggle('no-wavy', isCurve);
         syncLineStyleSeg(ln.style);
-        $<HTMLInputElement>('lineWidthRange').value = String(ln.width);
-        $<HTMLInputElement>('lineWidthInput').value = String(ln.width);
+        $<HTMLInputElement>('lineWidthRange').value = String(round1(ln.width));
+        $<HTMLInputElement>('lineWidthInput').value = String(round1(ln.width));
         $<HTMLInputElement>('wavyAmpRange').value = String(ln.wavyAmp);
         $<HTMLInputElement>('wavyAmpInput').value = String(ln.wavyAmp);
         $('wavyControlRow').style.display = ln.style === 'wavy' ? 'flex' : 'none';

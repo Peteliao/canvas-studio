@@ -1,7 +1,7 @@
 import { HEX_RE, PRESET_COLORS, SHAPE_PRESETS, SHADOW_PRESETS, TEXT_PRESETS, VECTOR_SHAPE_PRESETS } from './constants';
 import type { ShapePreset, TextPreset } from './constants';
 import { state } from './state';
-import { $, clamp, cloneStops, elementIconEl, finite, round2, toast } from './utils';
+import { $, clamp, cloneStops, elementIconEl, finite, round1, round2, toast } from './utils';
 import { copyHexColor } from './copy-color';
 import { buildElement, makeFill, makeLine, makeShadow, makeStroke, makeText, selectedEls } from './model';
 import { applyEffectTint, fillStops, mixHex } from './style';
@@ -56,7 +56,7 @@ export function syncStyleControls(): void {
     // 线条的描边色 / 粗细来自 line 规格（线条样式面板），渐变仍走这里的描边渐变
     const isLine = el.type === 'line';
     const strokeColor = isLine ? el.line!.color : st.color;
-    const strokeWidth = isLine ? el.line!.width : st.width;
+    const strokeWidth = round1(isLine ? el.line!.width : st.width);
     $<HTMLInputElement>('strokeColor').value = strokeColor;
     $<HTMLInputElement>('strokeWidth').value = String(strokeWidth);
     $<HTMLInputElement>('strokeWidthInput').value = String(strokeWidth);
@@ -95,7 +95,9 @@ export function applyStyleChange(): void {
         color: $<HTMLInputElement>('shadowColor').value, x: $<HTMLInputElement>('shadowX').value, y: $<HTMLInputElement>('shadowY').value,
         blur: $<HTMLInputElement>('shadowBlur').value, opacity: Number($<HTMLInputElement>('shadowOpacity').value) / 100 });
     const blend = $<HTMLSelectElement>('blendMode').value as BlendMode;
-    $<HTMLInputElement>('strokeWidthInput').value = String(st.width);
+    // 数值框正在输入时不要回写，避免把「2.」这类中间态的小数点吃掉
+    const widthInput = $<HTMLInputElement>('strokeWidthInput');
+    if (document.activeElement !== widthInput) widthInput.value = String(st.width);
     $('shadowXVal').textContent = String(sh.x); $('shadowYVal').textContent = String(sh.y); $('shadowBlurVal').textContent = String(sh.blur);
     $('shadowOpacityVal').textContent = Math.round(sh.opacity * 100) + '%';
     syncShadowOffsetRows(sh.type);
@@ -115,14 +117,15 @@ export function applyStyleChange(): void {
     syncPaintStrokeWidth();
     scheduleCommit();
 }
-/** 描边粗细：滑块与数值框双向同步后应用（数值框可直接输入） */
+/** 描边粗细：滑块与数值框双向同步后应用（数值框可直接输入，支持一位小数） */
 export function applyStrokeWidth(source: 'slider' | 'number'): void {
     const range = $<HTMLInputElement>('strokeWidth'), num = $<HTMLInputElement>('strokeWidthInput');
     const raw = source === 'slider' ? range.value : num.value;
-    if (String(raw).trim() === '') { num.value = range.value; return; }
-    const v = clamp(finite(raw, 0), 0, 30);
+    // 输入框正在键入（含「2.」这类暂不可解析的中间态）时不回写，避免吃掉小数点
+    if (String(raw).trim() === '') { if (document.activeElement !== num) num.value = range.value; return; }
+    const v = round1(clamp(finite(raw, 0), 0, 30));
     range.value = String(v);
-    num.value = String(Math.round(v * 100) / 100);
+    if (source === 'slider') num.value = String(v);
     applyStyleChange();
 }
 /** 描边对齐：居外 / 居中 / 居内（曲线与线条使用专属样式面板，不参与） */

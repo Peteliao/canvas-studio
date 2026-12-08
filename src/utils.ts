@@ -19,6 +19,7 @@ export function finite(v: unknown, d: number): number {
 }
 export const uid = (prefix: string): string => prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const deepCopy = <T>(o: T): T => JSON.parse(JSON.stringify(o)) as T;
+export const round1 = (v: number): number => Math.round(v * 10) / 10;
 export const round2 = (v: number): number => Math.round(v * 100) / 100;
 export const round3 = (v: number): number => Math.round(v * 1000) / 1000;
 export function validColor(v: unknown, d: string): string { return typeof v === 'string' && HEX_RE.test(v) ? v : d; }
