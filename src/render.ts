@@ -596,6 +596,7 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
         const path = cv.querySelector('path');
         if (path) {
             path.setAttribute('d', curvePathD(c, w, h));
+            path.setAttribute('fill-rule', c.subpaths?.length ? 'evenodd' : 'nonzero');
             path.setAttribute('fill', fd ? fd.ref : 'none');
             path.setAttribute('stroke', sg ? `url(#csg_${el.id})` : ln.color);
             path.setAttribute('stroke-width', String(curveStrokeOn(el) ? ln.width : 0));

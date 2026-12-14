@@ -11,7 +11,7 @@ import type {
 } from './types';
 import { state, nodeMap } from './state';
 import { sanitizeShapeParams } from './shapes';
-import { clamp, finite, normalizeStops, validColor, round2, round3, uid } from './utils';
+import { clamp, deepCopy, finite, normalizeStops, validColor, round2, round3, uid } from './utils';
 import { makeImage } from './image-ref';
 
 export { makeImage } from './image-ref';
@@ -146,14 +146,19 @@ export function makeCurveNode(raw: unknown): CurveNode {
         ix: pt(o.ix, x), iy: pt(o.iy, y),
         ox: pt(o.ox, x), oy: pt(o.oy, y),
         t: enumOf<CurveNodeType>(CURVE_NODE_TYPES, o.t, 'smooth'),
-        radius: clamp(round3(finite(o.radius, 0)), 0, 10000)
+        radius: clamp(round3(finite(o.radius, 0)), 0, 10000),
+        cornerMode: enumOf(['fillet', 'scallop', 'chamfer'] as const, o.cornerMode, 'fillet')
     };
 }
 export function makeCurve(raw: unknown): Curve {
     const o = asRecord(raw);
     if (Array.isArray(o.nodes) && o.nodes.length >= 2) {
+        const subpaths = Array.isArray(o.subpaths) ? o.subpaths.slice(0, 200).map(rawPath => {
+            const path = asRecord(rawPath);
+            return { nodes: Array.isArray(path.nodes) ? path.nodes.slice(0, MAX_CURVE_NODES).map(makeCurveNode) : [] };
+        }).filter(path => path.nodes.length >= 3) : undefined;
         return { nodes: (o.nodes as unknown[]).slice(0, MAX_CURVE_NODES).map(makeCurveNode), closed: !!o.closed,
-            filled: !!o.filled, strokeOn: o.strokeOn !== false };
+            filled: !!o.filled, strokeOn: o.strokeOn !== false, subpaths };
     }
     // 旧版单段贝塞尔（四点）→ 两节点路径，形状完全一致
     const pt = (v: unknown, d: number): number => clamp(round3(finite(v, d)), -3, 4);
@@ -188,7 +193,7 @@ export function curveSegD(a: CurveNode, b: CurveNode, w: number, h: number): str
     if (flat) return ` L ${round2(x2)} ${round2(y2)}`;
     return ` C ${round2(c1x)} ${round2(c1y)}, ${round2(c2x)} ${round2(c2y)}, ${round2(x2)} ${round2(y2)}`;
 }
-export function curvePathD(c: Curve | null, w: number, h: number): string {
+function curveSinglePathD(c: Curve | null, w: number, h: number): string {
     const n = c && c.nodes;
     if (!n || !n.length) return '';
     const closed = c.closed && n.length > 1;
@@ -207,9 +212,15 @@ export function curvePathD(c: Curve | null, w: number, h: number): string {
         const angle = Math.acos(cos);
         const tangent = Math.tan(angle / 2);
         if (!Number.isFinite(tangent) || tangent < 1e-5) return null;
-        const trim = Math.min(node.radius * scale / tangent, lp * 0.49, ln * 0.49);
+        const requestedRadius = node.radius * scale;
+        const requestedTrim = node.cornerMode === 'chamfer' ? requestedRadius : requestedRadius / tangent;
+        const trim = Math.min(requestedTrim, lp * 0.49, ln * 0.49);
         if (trim < 0.01) return null;
-        return { entry: { x: cur.x + ux * trim, y: cur.y + uy * trim }, exit: { x: cur.x + vx * trim, y: cur.y + vy * trim }, control: cur };
+        const entry = { x: cur.x + ux * trim, y: cur.y + uy * trim };
+        const exit = { x: cur.x + vx * trim, y: cur.y + vy * trim };
+        const cross = (-ux) * vy - (-uy) * vx;
+        const sweep = (cross >= 0) === (node.cornerMode !== 'scallop') ? 1 : 0;
+        return { entry, exit, mode: node.cornerMode || 'fillet', radius: trim * tangent, sweep };
     });
     const fmt = (p: Point): string => `${round2(p.x)} ${round2(p.y)}`;
     const start = closed && rounded[0] ? rounded[0]!.exit : point(0);
@@ -217,15 +228,19 @@ export function curvePathD(c: Curve | null, w: number, h: number): string {
     const first = closed ? 1 : 1;
     for (let i = first; i < n.length; i++) {
         const corner = rounded[i];
-        if (corner) d += ` L ${fmt(corner.entry)} Q ${fmt(corner.control)} ${fmt(corner.exit)}`;
+        if (corner) d += ` L ${fmt(corner.entry)} ${corner.mode === 'chamfer' ? `L ${fmt(corner.exit)}` : `A ${round2(corner.radius)} ${round2(corner.radius)} 0 0 ${corner.sweep} ${fmt(corner.exit)}`}`;
         else d += curveSegD(n[i - 1], n[i], w, h);
     }
     if (closed) {
         const corner = rounded[0];
-        if (corner) d += ` L ${fmt(corner.entry)} Q ${fmt(corner.control)} ${fmt(corner.exit)} Z`;
+        if (corner) d += ` L ${fmt(corner.entry)} ${corner.mode === 'chamfer' ? `L ${fmt(corner.exit)}` : `A ${round2(corner.radius)} ${round2(corner.radius)} 0 0 ${corner.sweep} ${fmt(corner.exit)}`} Z`;
         else d += curveSegD(n[n.length - 1], n[0], w, h) + ' Z';
     }
     return d;
+}
+export function curvePathD(c: Curve | null, w: number, h: number): string {
+    if (!c) return '';
+    return [curveSinglePathD(c, w, h), ...(c.subpaths || []).map(path => curveSinglePathD({ ...c, nodes: path.nodes, closed: true, subpaths: undefined }, w, h))].filter(Boolean).join(' ');
 }
 /** 曲线段的端点（像素坐标），含起止控制点，用于分割与命中测试 */
 export function curveSegPts(nodes: CurveNode[], a: number, b: number, w: number, h: number): [Point, Point, Point, Point] {
@@ -495,7 +510,7 @@ export function validateProject(raw: unknown): Model {
             components.push(component);
         });
     }
-    return {
+    const model: Model = {
         version: VERSION,
         name: typeof r.name === 'string' ? r.name.slice(0, 80) : '未命名设计',
         canvas: { w, h, background: makeFill(c.background), lockedRatio: !!c.lockedRatio },
@@ -504,6 +519,20 @@ export function validateProject(raw: unknown): Model {
         components: components.length ? components : undefined,
         assets: r.assets ? validateAssets(r.assets) : undefined
     };
+    if (Array.isArray(r.pages) && r.pages.length) {
+        if (r.pages.length > 100) throw new Error('页面数量超出上限');
+        const pageIds = new Set<string>();
+        model.pages = r.pages.map((rawPage, index) => {
+            const p = asRecord(rawPage);
+            const id = typeof p.id === 'string' && p.id ? p.id.slice(0, 80) : uid('page');
+            if (pageIds.has(id)) throw new Error('存在重复的页面 id');
+            pageIds.add(id);
+            const page = validateProject({ ...r, pages: undefined, components: undefined, assets: undefined, canvas: p.canvas, elements: p.elements, guides: p.guides });
+            return { id, name: typeof p.name === 'string' ? p.name.slice(0, 80) : `页面 ${index + 1}`, canvas: page.canvas, elements: page.elements, guides: page.guides };
+        });
+        model.activePageId = pageIds.has(String(r.activePageId)) ? String(r.activePageId) : model.pages[0].id;
+    }
+    return model;
 }
 export function defaultModel(): Model {
     const mk = (id: string, x: number, y: number, color: string, z: number): CanvasElement => validateElement({
@@ -511,13 +540,17 @@ export function defaultModel(): Model {
         locked: false, exportVisible: true, opacity: 1, borderRadius: 0,
         fill: { mode: 'solid', color, start: '#ffffff', end: '#dddddd', angle: 90, posX: 50, posY: 50 }
     });
-    return {
+    const model: Model = {
         version: VERSION,
         name: '未命名设计',
         canvas: { w: 800, h: 800, lockedRatio: false, background: makeFill({ mode: 'solid', color: '#ffffff' }) },
         elements: [mk('el_1', 50, 50, '#ffcccb', 1), mk('el_2', 150, 150, '#add8e6', 2)],
         guides: []
     };
+    const pageId = 'page_1';
+    model.pages = [{ id: pageId, name: '页面 1', canvas: deepCopy(model.canvas), elements: deepCopy(model.elements), guides: [] }];
+    model.activePageId = pageId;
+    return model;
 }
 export function getEl(id: string): CanvasElement | null { return state.model.elements.find(e => e.id === id) || null; }
 export function selectedEls(): CanvasElement[] { return state.selection.map(getEl).filter((e): e is CanvasElement => !!e); }
@@ -536,13 +569,22 @@ export function sortedElements(): CanvasElement[] {
 }
 /** 自动保存/历史只存结构，图片等大资源由 IndexedDB 按内容哈希单独存储，快照内只保留 ID 引用 */
 export function snapshotJSON(): string {
+    const pages = state.model.pages || [];
+    const activePage = pages.find(page => page.id === state.model.activePageId);
+    if (activePage) {
+        activePage.canvas = deepCopy(state.model.canvas);
+        activePage.elements = deepCopy(state.model.elements);
+        activePage.guides = deepCopy(state.model.guides || []);
+    }
     return JSON.stringify({
         version: VERSION,
         name: state.model.name || '未命名设计',
         canvas: state.model.canvas,
         elements: state.model.elements,
         guides: state.model.guides || [],
-        components: state.model.components
+        components: state.model.components,
+        pages,
+        activePageId: state.model.activePageId
     });
 }
 export function buildElement(type: ElementType, x: number, y: number): CanvasElement {

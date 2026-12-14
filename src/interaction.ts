@@ -656,6 +656,7 @@ function onPointerDown(e: PointerEvent): void {
     const pivotH = target.closest('.pivot-handle');
     const ctrlH = target.closest('.curve-ctrl');
     const nodeH = target.closest('.curve-node');
+    const curvePath = target.closest('.curve-svg');
     let d = target.closest<HTMLElement>('.canvas-element');
     if (d && state.tool === 'select' && target === d) {
         const hitEl = getEl(d.getAttribute('data-id') || '');
@@ -733,6 +734,29 @@ function onPointerDown(e: PointerEvent): void {
         setInteractionCursor('grabbing');
         syncElement(el.id);
         e.preventDefault(); return;
+    }
+    if (curvePath && d && state.tool === 'select') {
+        const el = getEl(d.getAttribute('data-id') || '');
+        if (el?.type === 'curve' && el.curve && !el.locked) {
+            const world = clientToWorld(e.clientX, e.clientY);
+            const hit = curveSegHit(el, worldToLocalPoint(el, world), 9 / state.zoom);
+            if (hit) {
+                if (!state.selection.includes(el.id)) setSelection([el.id]);
+                state.nodeSel = selectCurveNode(null, el.id, hit.a, el.curve.nodes.length);
+                state.nodeSel = selectCurveNode(state.nodeSel, el.id, hit.b, el.curve.nodes.length, true);
+                const indices = [hit.a, hit.b];
+                state.interaction = {
+                    kind: 'cnode', id: el.id, i: hit.a, start: world,
+                    ox: el.curve.nodes[hit.a].x, oy: el.curve.nodes[hit.a].y,
+                    nodes: indices.map(i => ({ i, ox: el.curve!.nodes[i].x, oy: el.curve!.nodes[i].y }))
+                };
+                markInteracting([el.id]);
+                setInteractionCursor('grabbing');
+                syncElement(el.id);
+                updateCurveNodePanel(el);
+                e.preventDefault(); return;
+            }
+        }
     }
     if (resizer && d) {
         const el = getEl(d.getAttribute('data-id') || '');
@@ -1397,7 +1421,14 @@ export function curveOp(action: string): void {
     } else if (action === 'corner-toggle') {
         const indices = curveNodeIndices(state.nodeSel, el.id, c.nodes.length);
         const roundAll = indices.every(index => (c.nodes[index]?.radius || 0) > 0);
-        indices.forEach(index => { c.nodes[index].radius = roundAll ? 0 : 12 / Math.max(1, Math.min(el.w, el.h)); });
+        indices.forEach(index => { c.nodes[index].radius = roundAll ? 0 : 12 / Math.max(1, Math.min(el.w, el.h)); c.nodes[index].cornerMode = 'fillet'; });
+    } else if (['corner-fillet', 'corner-scallop', 'corner-chamfer'].includes(action)) {
+        const mode = action.slice('corner-'.length) as NonNullable<CurveNode['cornerMode']>;
+        curveNodeIndices(state.nodeSel, el.id, c.nodes.length).forEach(index => {
+            const node = c.nodes[index];
+            node.cornerMode = mode;
+            if (!node.radius) node.radius = 12 / Math.max(1, Math.min(el.w, el.h));
+        });
     } else if (action === 'corner-radius') {
         const input = $('curveCornerRadius') as HTMLInputElement;
         if (input) {
@@ -1466,14 +1497,20 @@ export function updateCurveNodePanel(el: CanvasElement | null): void {
     const cornerToggle = $('curveCornerToggle');
     if (cornerToggle) {
         const rounded = selected.length > 0 && selected.every(index => (c.nodes[index]?.radius || 0) > 0);
-        cornerToggle.textContent = rounded ? '直角' : '圆角';
+        cornerToggle.textContent = rounded ? '清除倒角' : '启用圆角';
         cornerToggle.classList.toggle('active', rounded);
         (cornerToggle as HTMLButtonElement).disabled = !!el.locked;
     }
+    const selectedModes = selected.map(index => c.nodes[index]?.cornerMode || 'fillet');
+    block.querySelectorAll<HTMLButtonElement>('[data-arg^="corner-"]:not(#curveCornerToggle)').forEach(button => {
+        const mode = button.dataset.arg?.slice('corner-'.length);
+        button.classList.toggle('active', selectedModes.length > 0 && selectedModes.every(value => value === mode));
+        button.disabled = !!el.locked;
+    });
     const hint = $('curveNodeHint');
     if (hint) hint.textContent = el.locked
         ? '元素已锁定，解锁后即可编辑节点'
-        : 'Shift + 点击可多选节点；拖动已选节点可一起移动。可批量设圆角 / 平滑；双击线段加点，双击节点单独删除';
+        : 'Shift + 点击可多选节点；拖动节点或线段编辑形状。圆角、凹圆角、直线倒角可批量应用；双击线段插入节点';
 }
 
 /* -------------------- 钢笔工具（贝塞尔路径绘制） -------------------- */

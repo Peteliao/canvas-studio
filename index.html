@@ -332,6 +332,8 @@
     </div>
   </div>
 
+  <div class="page-strip" id="pageStrip" aria-label="文档页面" role="toolbar"></div>
+
   <!-- ============ 工作区 ============ -->
   <div class="workspace">
 
@@ -843,13 +845,16 @@
                   <button class="text-btn" data-act="curveOp" data-arg="del" title="删除当前选中节点；双击节点可单独删除">删除节点</button>
                   <button class="text-btn" data-act="curveOp" data-arg="smooth" title="把当前节点转为平滑节点，两侧控制柄保持共线">平滑</button>
                   <button class="text-btn" data-act="curveOp" data-arg="cusp" title="把当前节点转为尖角节点，两侧控制柄可独立变化">尖角</button>
-                  <button class="text-btn" id="curveCornerToggle" data-act="curveOp" data-arg="corner-toggle" type="button" title="切换当前节点的直角 / 圆角">圆角</button>
+                  <button class="text-btn" id="curveCornerToggle" data-act="curveOp" data-arg="corner-toggle" type="button" title="切换当前节点的直角 / 圆角">圆角开关</button>
+                  <button class="text-btn" data-act="curveOp" data-arg="corner-fillet" title="以圆弧平滑外角">圆角</button>
+                  <button class="text-btn" data-act="curveOp" data-arg="corner-scallop" title="以反向圆弧形成凹角">凹圆角</button>
+                  <button class="text-btn" data-act="curveOp" data-arg="corner-chamfer" title="以直线切去角点">直线倒角</button>
                   <button class="text-btn" data-act="curveOp" data-arg="reverse" title="反转路径方向">反转</button>
                   <button class="text-btn" data-act="curveOp" data-arg="scissor" title="在当前节点处剪开闭合路径（剪刀）">剪刀</button>
                   <button class="text-btn" data-act="curveOp" data-arg="fit" title="把元素边框收紧到路径实际范围">适配边框</button>
                 </div>
                 <div class="curve-corner-radius" id="curveCornerRadiusRow">
-                  <label for="curveCornerRadiusRange">圆角半径</label>
+                  <label for="curveCornerRadiusRange">半径 / 距离</label>
                   <input id="curveCornerRadiusRange" type="range" min="0" max="10000" step="1" value="0" aria-label="圆角半径滑块">
                   <input id="curveCornerRadius" type="number" min="0" max="10000" step="1" value="0" aria-label="圆角半径数值">
                   <span>px</span>
@@ -1193,12 +1198,13 @@
         <option value="jpeg">JPEG（体积小）</option>
         <option value="webp">WebP（现代格式）</option>
         <option value="svg">SVG（矢量）</option>
-        <option value="pdf">PDF（单页文档）</option>
+        <option value="pdf">PDF</option>
       </select>
     </div>
     <div class="control-row"><label class="control-label wide">范围</label>
       <select id="exportScope" class="field-input" aria-label="导出范围">
         <option value="canvas">整个画布</option>
+        <option value="document">PDF：所有页面</option>
         <option value="selection">仅选中元素</option>
         <option value="batch">按图层批量导出</option>
       </select>

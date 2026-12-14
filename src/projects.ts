@@ -4,6 +4,7 @@ import { state } from './state';
 import { $, uid, iconEl, toast, appPrompt, appConfirm } from './utils';
 import { storeAll, storePut, storeDelete, saveSettings } from './db';
 import { defaultModel, snapshotJSON, validateProject } from './model';
+import { renderPageStrip } from './pages';
 import { applySnapshot, commit, resetHistoryWithSave } from './history';
 import { renderAll, syncCanvasSize } from './render';
 import { syncBackgroundControls, updateUI } from './panel';
@@ -137,7 +138,7 @@ export async function newProject(): Promise<void> {
     state.projectId = projectId; state.projectName = projectName; state.settings = settings;
     state.model = defaultModel(); state.model.name = state.projectName;
     state.selection = [];
-    renderAll(); syncCanvasSize(); syncBackgroundControls(); resetView(); updateUI();
+    renderAll(); syncCanvasSize(); syncBackgroundControls(); renderPageStrip(); resetView(); updateUI();
     resetHistoryWithSave();
     if (!await persistCurrentProject()) { await renderProjectPanels(); return; }
     await renderProjectPanels();

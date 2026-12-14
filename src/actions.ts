@@ -12,6 +12,7 @@ import { adjustZoom, resetView, fitToScreen } from './view';
 import { setSelection, toggleSelectionLock, toggleCanvasLock } from './selection';
 import { alignElements, distributeElements, layerAction, startRelLayer } from './layers';
 import { performBoolean } from './boolean';
+import { pageOperation } from './pages';
 import { addShape, toggleLock, duplicateSelected, centerOnCanvas, deleteSelected, resetPivot, resizeCanvasSize, updateGeo, updatePivotInput, toggleExportVisibility, convertSelectedToCurve } from './elements';
 import { updateTextStyle, updateTextAlign, updateTextSizeMode } from './richtext';
 import { exportConfig, exportProjectPackage, importConfig, resetToDefault } from './project';
@@ -105,6 +106,7 @@ export const ACTIONS: Record<string, ActionFn> = {
     align: arg => alignElements(arg!),
     distribute: arg => distributeElements(arg as 'h' | 'v'),
     boolean: arg => performBoolean(arg!),
+    pageOp: arg => pageOperation(arg!),
     addShape: arg => addShape(arg as ElementType),
     addImage: () => addImage(),
     toggleLock: () => toggleLock(),
@@ -284,11 +286,17 @@ export async function batchExport(name: string, format: string, transparent: boo
 }
 export function updateExportSummary(): void {
     const s = $('exportSummary'), hint = $opt('exportHint');
-    const fmt = $<HTMLSelectElement>('exportFormat').value, scope = $<HTMLSelectElement>('exportScope').value;
+    const fmt = $<HTMLSelectElement>('exportFormat').value;
+    let scope = $<HTMLSelectElement>('exportScope').value;
     const b = exportBoundsFor(scope);
     const fmtLabel = ({ png: 'PNG', jpeg: 'JPEG', webp: 'WebP', svg: 'SVG', pdf: 'PDF' } as Record<string, string>)[fmt] || fmt;
-    const scopeLabel = ({ canvas: '整个画布', selection: '仅选中元素', batch: '按图层批量' } as Record<string, string>)[scope];
-    if (scope === 'batch') {
+    const documentOption = $<HTMLOptionElement>('exportScope').querySelector<HTMLOptionElement>('option[value="document"]');
+    if(documentOption) documentOption.disabled = fmt !== 'pdf';
+    if(fmt!=='pdf'&&scope==='document') { $<HTMLSelectElement>('exportScope').value='canvas'; scope='canvas'; }
+    const scopeLabel = ({ canvas: '整个画布', selection: '仅选中元素', batch: '按图层批量', document: `全部 ${state.model.pages?.length || 1} 个页面` } as Record<string, string>)[scope];
+    if (scope === 'document' && fmt==='pdf') {
+        s.textContent=`将导出 PDF · ${scopeLabel} · 每页按页面尺寸输出`;
+    } else if (scope === 'batch') {
         s.textContent = `将按图层批量导出 ${fmtLabel}${zipEnabled() ? '（ZIP 打包）' : ''} · 每图层 ${exportScaleMult}x`;
     } else {
         s.textContent = b ? `将导出 ${fmtLabel} · ${scopeLabel} · 内容尺寸 ${Math.round(b.w)}×${Math.round(b.h)}` : '请先选中要导出的元素';

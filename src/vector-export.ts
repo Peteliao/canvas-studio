@@ -12,6 +12,7 @@ import type { CanvasElement, Fill } from './types';
 import { svgAssetURL } from './svg-edit';
 import { transparencyStops, visualFill } from './transparency';
 import { clipMaskIdSet, clipPathD, clipPointsForTarget } from './clip-mask';
+export { buildPDF, buildPDFDocument } from './pdf-core';
 import { imageFitOf } from './image-fit';
 
 function xmlEscape(s: string): string {
@@ -193,7 +194,7 @@ export function buildSVG(opts: SVGExportOpts): string {
                 strokeRef = `url(#cs${i})`;
             }
             const linecap = el.curve?.closed ? 'round' : 'butt';
-            inner = `<path d="${curvePathD(el.curve, el.w, el.h)}" fill="${fd ? fd.ref : 'none'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="${linecap}" stroke-linejoin="round"${dash}/>`;
+            inner = `<path d="${curvePathD(el.curve, el.w, el.h)}" fill="${fd ? fd.ref : 'none'}" fill-rule="${el.curve?.subpaths?.length ? 'evenodd' : 'nonzero'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="${linecap}" stroke-linejoin="round"${dash}/>`;
         } else if (el.image && state.assets[el.image.assetId]) {
             const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
             const fit = imageFitOf(el.image);
@@ -227,41 +228,4 @@ export function buildSVG(opts: SVGExportOpts): string {
         body.push(`<g transform="${transform}"${opacity}${blend}${filter}${maskAttr}>${inner}</g>`);
     });
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${b.w}" height="${b.h}" viewBox="0 0 ${b.w} ${b.h}"><defs>${defs.join('')}${masks.join('')}</defs>${body.join('')}</svg>`;
-}
-
-/** 单页 PDF：把 JPEG 以 DCTDecode 图像 XObject 嵌入，纯前端构造 */
-export function buildPDF(jpegDataURL: string, w: number, h: number): Blob {
-    if (!/^data:image\/jpeg;base64,/.test(jpegDataURL) || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
-        throw new Error('PDF 图片编码失败');
-    }
-    const base64 = String(jpegDataURL).split(',')[1] || '';
-    if (!base64) throw new Error('PDF 图片编码失败');
-    const bin = atob(base64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const enc = new TextEncoder();
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    const objOffsets = [0, 0, 0, 0, 0, 0];
-    let length = 0;
-    const push = (data: string | Uint8Array<ArrayBuffer>) => {
-        const u = typeof data === 'string' ? enc.encode(data) : data;
-        chunks.push(u); length += u.length;
-    };
-    push('%PDF-1.4\n');
-    const content = `q\n${w} 0 0 ${h} 0 0 cm\n/Im0 Do\nQ\n`;
-    const objs = [
-        '<< /Type /Catalog /Pages 2 0 R >>',
-        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>`,
-        `<< /Length ${content.length} >>\nstream\n${content}endstream`,
-        `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`
-    ];
-    objs.forEach((o, i) => { objOffsets[i + 1] = length; push(`${i + 1} 0 obj\n${o}`); if (i !== 4) push('\nendobj\n'); });
-    push(bytes); push('\nendstream\nendobj\n');
-    const xrefStart = length;
-    let xref = 'xref\n0 6\n0000000000 65535 f \n';
-    for (let i = 1; i <= 5; i++) xref += String(objOffsets[i]).padStart(10, '0') + ' 00000 n \n';
-    push(xref);
-    push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`);
-    return new Blob(chunks, { type: 'application/pdf' });
 }

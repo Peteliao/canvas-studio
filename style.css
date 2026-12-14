@@ -104,6 +104,11 @@ button:disabled { opacity: .38; cursor: not-allowed; }
 .topbar, .contextbar { flex-shrink: 0; display: flex; align-items: center; background: var(--bg-surface); }
 .topbar { height: var(--topbar-h); padding: 0 12px; gap: 10px; border-bottom: 1px solid var(--border); box-shadow: var(--shadow-sm); position: relative; z-index: 45; }
 .contextbar { height: var(--context-h); padding: 0 12px; gap: 8px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: thin; position: relative; z-index: 30; }
+.page-strip { flex: 0 0 36px; display: flex; align-items: center; gap: 6px; padding: 0 12px; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--bg-surface-2); }
+.page-tab, .page-add { height: 26px; padding: 0 11px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-2); background: var(--bg-surface); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.page-tab.active { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+.page-add { width: 28px; padding: 0; font-size: 18px; line-height: 1; }
+.page-action { height: 26px; padding: 0 8px; font-size: 11px; white-space: nowrap; }
 .workspace { flex: 1; display: flex; min-height: 0; position: relative; }
 .statusbar { height: var(--status-h); flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--bg-surface); border-top: 1px solid var(--border); color: var(--text-2); font-size: 11px; }
 .status-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }

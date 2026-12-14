@@ -97,8 +97,10 @@ export interface CurveNode {
     t: CurveNodeType;
     /** Corner radius as a fraction of the element's shorter side; zero keeps a sharp corner. */
     radius?: number;
+    /** Corner treatment used when radius is greater than zero. */
+    cornerMode?: 'fillet' | 'scallop' | 'chamfer';
 }
-export interface Curve { nodes: CurveNode[]; closed: boolean; filled: boolean; strokeOn: boolean; }
+export interface Curve { nodes: CurveNode[]; closed: boolean; filled: boolean; strokeOn: boolean; subpaths?: { nodes: CurveNode[] }[]; }
 export interface CropRect { x: number; y: number; w: number; h: number; }
 /** 图片填充方式：fill = 拉伸铺满（默认），contain = 完整显示，cover = 裁切铺满 */
 export type ImageFit = 'fill' | 'contain' | 'cover';
@@ -169,7 +171,10 @@ export interface Model {
     guides: Guide[];
     components?: ComponentDefinition[];
     assets?: Record<string, string>;
+    pages?: DocumentPage[];
+    activePageId?: string;
 }
+export interface DocumentPage { id: string; name: string; canvas: CanvasConfig; elements: CanvasElement[]; guides: Guide[]; }
 
 export interface Settings {
     theme: 'light' | 'dark';

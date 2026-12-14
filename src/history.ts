@@ -4,6 +4,7 @@ import { state } from './state';
 import { $, toast, uid } from './utils';
 import { syncModelComponents } from './component-core';
 import { validateProject, snapshotJSON, normalizeZ } from './model';
+import { renderPageStrip } from './pages';
 import { loadAllAssets, putAsset } from './db';
 import { renderAll, syncCanvasSize, syncElement, repairTextFit, refitAllTextAfterFonts } from './render';
 import { syncBackgroundControls, updateUI } from './panel';
@@ -88,7 +89,8 @@ export function applySnapshot(json: string, tightenText = true): boolean {
     state.isTextEditing = false;
     state.editingId = null;
     state.interaction = null;
-    state.model = { version: VERSION, name: parsed.name || state.projectName, canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
+    state.model = { ...parsed, version: VERSION, name: parsed.name || state.projectName, canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
+    renderPageStrip();
     repairLoadedTextFit(tightenText);
     state.guideSel = null;
     if (parsed.assets) Object.assign(state.assets, parsed.assets);
@@ -127,7 +129,8 @@ export async function loadAuto(): Promise<boolean> {
         const parsed = validateProject(JSON.parse(raw));
         const stored = await loadAllAssets();
         state.assets = Object.assign({}, stored, parsed.assets || {});
-        state.model = { version: VERSION, name: parsed.name || state.projectName || '未命名设计', canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
+        state.model = { ...parsed, version: VERSION, name: parsed.name || state.projectName || '未命名设计', canvas: parsed.canvas, elements: parsed.elements, guides: parsed.guides || [], components: parsed.components };
+        renderPageStrip();
         repairLoadedTextFit(true);
         undoStack = [snapshotJSON()];
         historyIndex = 0;

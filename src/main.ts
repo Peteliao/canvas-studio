@@ -32,6 +32,7 @@ import { upgradeEditableSvgs } from './svg-edit';
 import { bindLineCapControls } from './linecap-ui';
 import { initUpdateCheck } from './update';
 import { initCustomFonts } from './fonts';
+import { renderPageStrip } from './pages';
 
 function registerOffline(): void {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
@@ -70,6 +71,7 @@ async function boot(): Promise<void> {
     state.model.name = state.projectName;
     state.activeTab = state.settings.activeTab || 'design';
     syncCanvasSize();
+    renderPageStrip();
     syncBackgroundControls();
     applyTheme();
     applyViewSettings();

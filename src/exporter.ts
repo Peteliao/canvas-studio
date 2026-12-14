@@ -9,6 +9,7 @@ import { textLineBaseline, textLineHeight, normalizeRunText } from './text-basel
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
 import { buildPDF, buildSVG } from './vector-export';
+import { buildPDFDocument } from './pdf-core';
 import { batchExport, updateExportSummary } from './actions';
 import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds } from './export-bounds';
 import { svgAssetURL } from './svg-edit';
@@ -22,6 +23,7 @@ export interface ExportOpts {
     elements?: CanvasElement[];
     bounds?: ExportBounds;
     opaqueBackground?: string | null;
+    backgroundFill?: Fill;
     /** 复用调用方提供的画布（如吸管取样画布），避免反复分配大画布 */
     canvas?: HTMLCanvasElement;
     /** 仅在指定世界矩形内绘制画布背景（吸管取样画布大于画板时，画板外保持透明） */
@@ -411,12 +413,12 @@ export async function renderModelToCanvas(scale: number, opts?: ExportOpts): Pro
         const r = o.backgroundRect;
         ctx.save();
         ctx.translate(r.x - bounds.x, r.y - bounds.y);
-        paintFill(ctx, state.model.canvas.background, r.w, r.h);
+        paintFill(ctx, o.backgroundFill || state.model.canvas.background, r.w, r.h);
         ctx.fillRect(0, 0, r.w, r.h);
         ctx.restore();
     }
     else if (!o.transparent) {
-        paintFill(ctx, state.model.canvas.background, bounds.w, bounds.h);
+        paintFill(ctx, o.backgroundFill || state.model.canvas.background, bounds.w, bounds.h);
         ctx.fillRect(0, 0, bounds.w, bounds.h);
     }
     const maskIds = clipMaskIdSet(state.model.elements);
@@ -464,6 +466,22 @@ export async function doExport(): Promise<void> {
     if (btn) btn.disabled = true;
     try {
         if (scope === 'batch') { await batchExport(name, format, transparent, quality); return; }
+        if (scope === 'document' && format === 'pdf') {
+            const pages=state.model.pages || [];
+            const pdfPages=[];
+            for(const page of pages){
+                const w=exportW,h=Math.max(1,Math.round(exportW*page.canvas.h/page.canvas.w));
+                if(w*h>MAX_EXPORT_PIXELS) throw new Error(`页面「${page.name}」导出尺寸过大，请调低导出宽度`);
+                const bounds={x:0,y:0,w:page.canvas.w,h:page.canvas.h};
+                const large=await renderModelToCanvas(rasterExportScale(bounds,exportW/page.canvas.w),{bounds,elements:page.elements,backgroundFill:page.canvas.background});
+                const final=document.createElement('canvas');final.width=w;final.height=h;
+                const ctx=final.getContext('2d');if(!ctx)throw new Error('Canvas 2D context unavailable');
+                ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(large,0,0,w,h);
+                pdfPages.push({jpegDataURL:final.toDataURL('image/jpeg',quality),w,h});
+            }
+            downloadBlob(buildPDFDocument(pdfPages),name+'.pdf');
+            toast(`已导出 PDF（${pages.length} 页）`,'success');$('exportModal').style.display='none';return;
+        }
         if (typeof document.fonts !== 'undefined' && document.fonts.ready) await document.fonts.ready;
         const elements = exportElementsFor(scope);
         // 先按最终字体修复文本框，再计算边界，避免倾斜文本的 AABB 与绘制尺寸不一致
