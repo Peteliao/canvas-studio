@@ -146,7 +146,7 @@ export function makeCurveNode(raw: unknown): CurveNode {
         ix: pt(o.ix, x), iy: pt(o.iy, y),
         ox: pt(o.ox, x), oy: pt(o.oy, y),
         t: enumOf<CurveNodeType>(CURVE_NODE_TYPES, o.t, 'smooth'),
-        radius: clamp(round3(finite(o.radius, 0)), 0, 0.5)
+        radius: clamp(round3(finite(o.radius, 0)), 0, 10000)
     };
 }
 export function makeCurve(raw: unknown): Curve {

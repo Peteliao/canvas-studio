@@ -1379,11 +1379,11 @@ export function curveOp(action: string): void {
         if (action === 'smooth') smoothNodeHandles(el, i);
     } else if (action === 'corner-toggle') {
         const node = c.nodes[i];
-        if (node) node.radius = node.radius && node.radius > 0 ? 0 : Math.min(12 / Math.max(1, Math.min(el.w, el.h)), 0.5);
+        if (node) node.radius = node.radius && node.radius > 0 ? 0 : 12 / Math.max(1, Math.min(el.w, el.h));
     } else if (action === 'corner-radius') {
         const node = c.nodes[i];
         const input = $('curveCornerRadius') as HTMLInputElement;
-        if (node && input) node.radius = clamp(round3(Number(input.value) / Math.max(1, Math.min(el.w, el.h))), 0, 0.5);
+        if (node && input) node.radius = clamp(round3(Number(input.value) / Math.max(1, Math.min(el.w, el.h))), 0, 10000);
     } else if (action === 'scissor') {
         if (!scissorCurveAtNode(el, i)) { toast('只有闭合曲线可以在节点处剪开', 'error'); return; }
         state.nodeSel = { id: el.id, i: 0 };
@@ -1431,7 +1431,7 @@ export function updateCurveNodePanel(el: CanvasElement | null): void {
     const radiusRange = $('curveCornerRadiusRange') as HTMLInputElement | null;
     if (radiusInput && radiusRange && corner) {
         const shortSide = Math.max(1, Math.min(el.w, el.h));
-        const maxRadius = Math.max(1, Math.floor(shortSide / 2));
+        const maxRadius = 10000;
         const radius = Math.min(maxRadius, Math.round((corner.radius || 0) * shortSide));
         radiusInput.max = String(maxRadius);
         radiusRange.max = String(maxRadius);
