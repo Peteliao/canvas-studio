@@ -176,6 +176,8 @@ export async function cropConfirm(): Promise<void> {
         canvas.width = outW; canvas.height = outH;
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Canvas 2D context unavailable');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage($<HTMLImageElement>('cropImg'), sx, sy, sw, sh, 0, 0, outW, outH);
         const dataURL = canvas.toDataURL('image/png');
         const assetId = uid('crop');

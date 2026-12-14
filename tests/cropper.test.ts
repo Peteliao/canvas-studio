@@ -77,8 +77,10 @@ describe('image element defaults', () => {
 });
 
 describe('shape image cropping', () => {
+    let cropContext: { drawImage: ReturnType<typeof vi.fn>; imageSmoothingEnabled: boolean; imageSmoothingQuality: string };
     beforeEach(() => {
         vi.clearAllMocks();
+        cropContext = { drawImage: vi.fn(), imageSmoothingEnabled: false, imageSmoothingQuality: 'low' };
         const nodes: Record<string, ReturnType<typeof domNode>> = {
             cropFileInput: domNode({ click: vi.fn() }),
             cropShade: domNode(), cropModal: domNode(), cropImg: domNode(),
@@ -88,7 +90,7 @@ describe('shape image cropping', () => {
             getElementById: (id: string) => nodes[id],
             createElement: () => ({
                 width: 0, height: 0,
-                getContext: () => ({ drawImage: vi.fn() }),
+                getContext: () => cropContext,
                 toDataURL: () => 'data:image/png;base64,AA=='
             })
         });
@@ -118,5 +120,8 @@ describe('shape image cropping', () => {
         await cropConfirm();
         expect(state.model.elements[0].image?.originalAssetId).toMatch(/^img_/);
         expect(state.model.elements[1].image).toBeNull();
+        expect(cropContext.imageSmoothingEnabled).toBe(true);
+        expect(cropContext.imageSmoothingQuality).toBe('high');
+        expect(cropContext.drawImage).toHaveBeenCalledOnce();
     });
 });

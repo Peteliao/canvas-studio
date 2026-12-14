@@ -294,7 +294,7 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .text-stats { margin-top: 8px; font-size: 10px; color: var(--text-3); letter-spacing: .2px; }
 .grid-overlay { position: absolute; inset: 0; pointer-events: none; display: none; z-index: 1; background-image: linear-gradient(to right, var(--primary-ring) 1px, transparent 1px), linear-gradient(to bottom, var(--primary-ring) 1px, transparent 1px); opacity: .5; }
 .grid-overlay.on { display: block; }
-.canvas-transform-layer { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; z-index: 2; }
+.canvas-transform-layer { position: absolute; top: 0; left: 0; transform-origin: 0 0; z-index: 2; }
 .canvas { background-color: #fff; position: relative; overflow: visible; box-shadow: 0 6px 32px rgba(24, 32, 56, .16); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 .guides-layer, .measure-layer, .anchors-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
 /* 捕捉点须浮在选中元素与手柄之上，钢笔悬停时也能清晰看到 */

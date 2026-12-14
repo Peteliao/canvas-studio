@@ -432,9 +432,12 @@ export function runSelfTest(): void {
             const beforeInPlace = worldOf(a);
             startMirrorPending(false);
             assert(state.mirrorPending && !state.mirrorCopy, '原位镜像待命状态异常');
-            beginMirrorAxis(pe('pointerdown', 300, 450));
-            updateMirrorAxis(pe('pointermove', 300, 150));
-            finishMirrorAxis(pe('pointerup', 300, 150));
+            // 此断言验证几何计算本身；关闭捕捉，避免当前画布中的其它物件改写测试轴端点。
+            const unsnapped = (type: string, wx: number, wy: number): PointerEvent =>
+                new PointerEvent(type, Object.assign({ bubbles: true, pointerId: 99, isPrimary: true, altKey: true }, client(wx, wy)));
+            beginMirrorAxis(unsnapped('pointerdown', 300, 450));
+            updateMirrorAxis(unsnapped('pointermove', 300, 150));
+            finishMirrorAxis(unsnapped('pointerup', 300, 150));
             assert(state.model.elements.length === baseCount + 3, '原位镜像不应新增元素');
             const afterInPlace = worldOf(a);
             locals.forEach((_, i) => {
@@ -523,12 +526,13 @@ export function runSelfTest(): void {
         return '四角可拖拽 · 小圆点不被数值 / 按钮遮挡 · 两类控件自动避让';
     });
     check('画布角度数值可编辑', () => {
-        const prevSel = state.selection.slice(), prevTool = state.tool;
+        const prevSel = state.selection.slice(), prevTool = state.tool, prevMode = state.transformMode;
         const el = state.model.elements.find(e => !e.locked && e.visible !== false && e.type !== 'line' && e.type !== 'curve');
         if (!el) return '当前画布无物件，跳过';
         const prevRot = el!.rotation;
         try {
             state.tool = 'select';
+            setTransformMode(false);
             el!.rotation = 35;
             syncElement(el!.id);
             setSelection([el!.id]);
@@ -558,6 +562,7 @@ export function runSelfTest(): void {
             el!.rotation = prevRot;
             syncElement(el!.id);
             state.tool = prevTool;
+            setTransformMode(prevMode);
             setSelection(prevSel);
         }
         return '∠ 角度标签 · 紧挨旋转手柄 · 点击直接改角度';
