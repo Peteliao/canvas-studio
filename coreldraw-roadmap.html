@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Canvas Studio · CorelDRAW 对标与易用性优化方案</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --paper: #fff;
+      --ink: #18212b;
+      --muted: #5e6a76;
+      --line: #dce2e7;
+      --soft: #edf1f4;
+      --accent: #176c61;
+      --accent-dark: #0b514a;
+      --accent-soft: #e3f1ed;
+      --orange: #d8792a;
+      --orange-soft: #fff1e4;
+      --blue: #436b9a;
+      --blue-soft: #eaf0f8;
+      --purple: #7563a8;
+      --purple-soft: #f0edfa;
+      --shadow: 0 16px 40px rgba(25, 42, 52, .08);
+      --radius: 18px;
+      --mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse at 94% 0%, rgba(39, 132, 115, .10), transparent 34rem),
+        var(--bg);
+      font: 15px/1.65 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    a { color: var(--accent-dark); text-underline-offset: 3px; }
+    a:hover { color: #0b8875; }
+    button, summary { font: inherit; }
+    .wrap { width: min(1180px, calc(100% - 40px)); margin: 0 auto; }
+    .masthead { padding: 27px 0 14px; display: flex; justify-content: space-between; gap: 20px; align-items: center; }
+    .brand { display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 13px; letter-spacing: .04em; }
+    .brand-mark { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: white; background: var(--accent); font-weight: 700; }
+    .masthead-note { color: var(--muted); font-size: 12px; }
+    .hero { padding: 54px 0 42px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(300px, .9fr); gap: 40px; align-items: center; }
+    .eyebrow { margin: 0 0 13px; color: var(--accent); text-transform: uppercase; letter-spacing: .14em; font-size: 11px; font-weight: 700; }
+    h1 { max-width: 720px; margin: 0; font-size: clamp(34px, 5vw, 58px); letter-spacing: -.045em; line-height: 1.12; font-weight: 680; }
+    .hero-copy { max-width: 670px; margin: 20px 0 0; color: var(--muted); font-size: 17px; }
+    .hero-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 23px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.72); color: #45525e; font-size: 12px; }
+    .pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+    .hero-art { position: relative; min-height: 254px; display: grid; place-items: center; }
+    .orbit { position: absolute; width: min(100%, 360px); aspect-ratio: 1; border: 1px solid #d4e1dc; border-radius: 50%; }
+    .orbit::before, .orbit::after { content: ""; position: absolute; border: 1px solid #dce8e4; border-radius: 50%; inset: 13%; }
+    .orbit::after { inset: 28%; }
+    .art-core { position: relative; z-index: 1; width: 136px; height: 136px; display: grid; place-items: center; border-radius: 34px; color: #fff; background: linear-gradient(145deg, #238b78, #12574f); box-shadow: 0 20px 45px rgba(17, 93, 80, .24); transform: rotate(-7deg); }
+    .art-core svg { width: 80px; height: 80px; }
+    .art-label { position: absolute; z-index: 2; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.93); box-shadow: 0 7px 22px rgba(20, 38, 45, .08); font-size: 12px; color: #35424e; }
+    .art-label strong { color: var(--ink); display: block; font-size: 13px; }
+    .art-label.a { left: 2%; top: 15%; }
+    .art-label.b { right: 1%; top: 21%; }
+    .art-label.c { left: 9%; bottom: 9%; }
+    .art-label.d { right: 4%; bottom: 8%; }
+    .section-nav { position: sticky; z-index: 10; top: 0; padding: 9px 0; border-block: 1px solid rgba(214, 222, 227, .85); background: rgba(244,246,248,.92); backdrop-filter: blur(12px); }
+    .nav-inner { display: flex; gap: 7px; overflow-x: auto; scrollbar-width: thin; }
+    .nav-inner a { white-space: nowrap; text-decoration: none; color: #53606b; padding: 7px 12px; border-radius: 999px; font-size: 13px; }
+    .nav-inner a:hover { color: var(--accent-dark); background: var(--accent-soft); }
+    main { padding: 31px 0 60px; }
+    section { scroll-margin-top: 75px; margin: 0 0 58px; }
+    .section-head { display: flex; justify-content: space-between; gap: 24px; align-items: end; margin-bottom: 18px; }
+    .section-kicker { margin: 0 0 4px; color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; font-weight: 700; }
+    h2 { margin: 0; font-size: clamp(25px, 3vw, 34px); letter-spacing: -.03em; line-height: 1.2; }
+    .section-desc { max-width: 590px; margin: 0; color: var(--muted); }
+    .thesis { display: grid; grid-template-columns: 1.05fr .95fr; gap: 14px; }
+    .thesis-main { min-height: 190px; padding: 27px 30px; border-radius: var(--radius); background: #173f3a; color: #f4fbf8; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; position: relative; }
+    .thesis-main::after { content: ""; width: 230px; height: 230px; position: absolute; right: -80px; bottom: -125px; border: 1px solid rgba(255,255,255,.18); border-radius: 50%; box-shadow: 0 0 0 27px rgba(255,255,255,.035), 0 0 0 55px rgba(255,255,255,.025); }
+    .thesis-main .label { color: #a6d4c9; text-transform: uppercase; font-size: 11px; letter-spacing: .1em; }
+    .thesis-main strong { position: relative; z-index: 1; max-width: 590px; font-size: clamp(22px, 2.6vw, 31px); line-height: 1.3; font-weight: 600; }
+    .thesis-side { display: grid; grid-template-rows: 1fr 1fr; gap: 14px; }
+    .thesis-point { display: grid; grid-template-columns: 36px 1fr; gap: 13px; align-content: center; padding: 20px 23px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+    .thesis-point .num { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 11px; color: var(--accent-dark); background: var(--accent-soft); font-weight: 700; font-size: 12px; }
+    .thesis-point strong { display: block; margin: 0 0 3px; font-size: 15px; }
+    .thesis-point span { color: var(--muted); font-size: 13px; }
+    .cap-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .cap { min-height: 160px; padding: 19px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); }
+    .cap-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 11px; margin-bottom: 13px; color: var(--accent-dark); background: var(--accent-soft); font-weight: 700; }
+    .cap h3 { margin: 0 0 5px; font-size: 15px; }
+    .cap p { margin: 0; color: var(--muted); font-size: 13px; }
+    .source-note { margin: 13px 0 0; padding-left: 14px; border-left: 2px solid #bed5ce; color: var(--muted); font-size: 12px; }
+    .compare-wrap { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+    table { width: 100%; border-collapse: collapse; min-width: 760px; }
+    th, td { padding: 14px 16px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    th { color: #4f5c67; background: #f7f9fa; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; }
+    td { font-size: 13px; }
+    td:first-child { min-width: 145px; color: var(--ink); font-weight: 650; }
+    tr:last-child td { border-bottom: 0; }
+    .cell-existing { color: #53626b; }
+    .cell-gap { color: #7b4d2a; }
+    .cell-plan { color: var(--accent-dark); font-weight: 550; }
+    .ui-concept { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(280px, .88fr); gap: 16px; align-items: stretch; }
+    .mock-window { border: 1px solid #cbd4da; border-radius: 17px; background: #e9eef1; box-shadow: var(--shadow); overflow: hidden; }
+    .mock-top { height: 33px; padding: 0 12px; display: flex; align-items: center; gap: 6px; background: #f8fafb; border-bottom: 1px solid #d5dde1; }
+    .window-dot { width: 7px; height: 7px; border-radius: 50%; background: #c3ccd1; }
+    .mock-title { margin-left: 5px; color: #65727c; font-size: 10px; }
+    .mock-body { min-height: 360px; display: grid; grid-template-columns: 42px minmax(100px, 1fr) 195px; }
+    .mock-rail { padding: 9px 6px; display: flex; flex-direction: column; align-items: center; gap: 8px; background: #f7f9fa; border-right: 1px solid #d3dce1; }
+    .tool-icon { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; color: #53626d; font-size: 12px; }
+    .tool-icon.active { color: #fff; background: var(--accent); }
+    .mock-canvas { position: relative; display: grid; place-items: center; padding: 20px; background-color: #edf1f3; background-image: radial-gradient(#d0d9de .7px, transparent .7px); background-size: 13px 13px; }
+    .mock-canvas svg { width: 100%; height: auto; max-height: 300px; overflow: visible; }
+    .mock-props { padding: 12px 11px; background: #fff; border-left: 1px solid #d3dce1; font-size: 10px; }
+    .mock-mode { display: flex; gap: 4px; padding: 3px; border-radius: 8px; background: #eff3f4; }
+    .mock-mode span { flex: 1; text-align: center; padding: 4px 1px; border-radius: 6px; color: #647079; }
+    .mock-mode .on { color: #fff; background: var(--accent); }
+    .mock-object { padding: 10px 0; color: #77838b; border-bottom: 1px solid #e8edef; }
+    .mock-object b { color: #26343b; font-weight: 650; }
+    .mock-prop-title { margin: 12px 0 6px; font-size: 11px; font-weight: 700; }
+    .mock-seg { display: flex; justify-content: space-between; gap: 4px; margin: 7px 0; color: #65727c; }
+    .mock-seg strong { color: #1b2b31; font-weight: 600; }
+    .mock-field { padding: 5px 7px; border: 1px solid #dce3e6; border-radius: 6px; color: #34434b; font-family: var(--mono); }
+    .mock-range { height: 4px; margin: 8px 0; border-radius: 8px; background: linear-gradient(90deg, var(--accent) 42%, #dce4e7 42%); }
+    .mock-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-top: 11px; }
+    .mock-actions span { padding: 4px 1px; border: 1px solid #dce3e6; border-radius: 6px; text-align: center; color: #4a5a63; }
+    .mock-commit { display: flex; gap: 5px; margin-top: 11px; }
+    .mock-commit span { flex: 1; padding: 5px 2px; border-radius: 6px; text-align: center; color: #fff; background: var(--accent); }
+    .mock-commit span + span { color: #52616b; background: #f0f3f4; }
+    .mock-caption { padding: 10px 14px; color: var(--muted); border-top: 1px solid #d6dfe3; background: #fbfcfc; font-size: 12px; }
+    .rules { padding: 23px; border-radius: var(--radius); color: #f5f9fa; background: #24313a; }
+    .rules h3 { margin: 0 0 14px; font-size: 19px; }
+    .rule { display: grid; grid-template-columns: 24px 1fr; gap: 10px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,.13); }
+    .rule-num { color: #a8d4ca; font: 12px var(--mono); }
+    .rule strong { display: block; font-size: 13px; }
+    .rule span { display: block; margin-top: 3px; color: #bdc8ce; font-size: 12px; }
+    .roadmap { display: grid; gap: 10px; }
+    details.phase { border: 1px solid var(--line); border-radius: 15px; background: var(--paper); overflow: hidden; }
+    details.phase[open] { box-shadow: 0 8px 24px rgba(28,45,54,.055); }
+    details.phase summary { display: grid; grid-template-columns: 46px minmax(180px, 1fr) auto 22px; gap: 13px; align-items: center; padding: 16px 19px; cursor: pointer; list-style: none; }
+    details.phase summary::-webkit-details-marker { display: none; }
+    details.phase summary::after { content: "+"; font-size: 20px; color: #77848c; text-align: right; }
+    details.phase[open] summary::after { content: "−"; }
+    .phase-id { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: var(--accent-dark); background: var(--accent-soft); font: 700 12px var(--mono); }
+    .phase-title strong { display: block; font-size: 15px; }
+    .phase-title span { color: var(--muted); font-size: 12px; }
+    .phase-meta { display: flex; gap: 6px; flex-wrap: wrap; justify-content: end; }
+    .effort, .priority { padding: 4px 8px; border-radius: 999px; color: #53616b; background: var(--soft); font-size: 11px; }
+    .priority.p0 { color: #8a4e13; background: var(--orange-soft); }
+    .priority.p1 { color: #185c53; background: var(--accent-soft); }
+    .priority.p2 { color: #425f83; background: var(--blue-soft); }
+    .priority.p3 { color: #65528f; background: var(--purple-soft); }
+    .phase-body { padding: 0 20px 20px 78px; }
+    .phase-body p { max-width: 910px; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+    .deliverables { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+    .deliverable { padding: 10px 12px; border-radius: 10px; background: #f5f8f8; font-size: 12px; }
+    .deliverable strong { display: block; margin-bottom: 2px; color: #24343b; font-size: 12px; }
+    .deliverable span { color: #64727a; }
+    .acceptance { margin-top: 12px; padding: 10px 13px; border-left: 3px solid var(--accent); color: #38544d; background: #eef6f3; font-size: 12px; }
+    .decision { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .decision-block { padding: 22px; border-radius: var(--radius); background: var(--paper); border: 1px solid var(--line); }
+    .decision-block h3 { margin: 0 0 13px; font-size: 17px; }
+    .decision-block ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+    .decision-block li + li { margin-top: 7px; }
+    .decision-block.do { border-top: 3px solid var(--accent); }
+    .decision-block.later { border-top: 3px solid #aab6bc; }
+    .gates { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; margin-top: 14px; }
+    .gate { padding: 15px; border-radius: 13px; background: #e9eeef; }
+    .gate b { display: block; margin-bottom: 4px; font-size: 12px; }
+    .gate span { display: block; color: var(--muted); font-size: 11px; }
+    footer { padding: 28px 0 44px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    footer h2 { margin-bottom: 12px; font-size: 17px; }
+    .refs { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 17px; }
+    .refs a { font-size: 12px; }
+    .method { max-width: 900px; }
+    @media (max-width: 850px) {
+      .hero { grid-template-columns: 1fr; gap: 14px; padding-top: 34px; }
+      .hero-art { min-height: 230px; }
+      .cap-grid { grid-template-columns: repeat(2, 1fr); }
+      .mock-body { grid-template-columns: 38px minmax(80px,1fr) 175px; }
+      .gates { grid-template-columns: repeat(2,1fr); }
+    }
+    @media (max-width: 620px) {
+      .wrap { width: min(100% - 24px, 1180px); }
+      .masthead-note { display: none; }
+      .hero { padding: 27px 0 26px; }
+      .hero-copy { font-size: 15px; }
+      .hero-art { min-height: 210px; }
+      .art-label { padding: 7px 9px; font-size: 10px; }
+      .art-label strong { font-size: 11px; }
+      .section-head { display: block; }
+      .section-desc { margin-top: 9px; }
+      .thesis { grid-template-columns: 1fr; }
+      .thesis-main { min-height: 165px; padding: 22px; }
+      .thesis-side { grid-template-rows: auto; }
+      .cap-grid { gap: 8px; }
+      .cap { padding: 14px; min-height: 170px; }
+      .ui-concept { grid-template-columns: 1fr; }
+      .mock-body { grid-template-columns: 34px minmax(60px,1fr) 156px; min-height: 310px; }
+      .mock-props { padding: 9px 7px; font-size: 9px; }
+      .mock-canvas { padding: 9px; }
+      details.phase summary { grid-template-columns: 39px minmax(0,1fr) 20px; gap: 9px; padding: 13px; }
+      .phase-meta { grid-column: 2; grid-row: 2; justify-content: start; }
+      details.phase summary::after { grid-column: 3; grid-row: 1; }
+      .phase-body { padding: 0 13px 16px; }
+      .deliverables, .decision { grid-template-columns: 1fr; }
+      .gates { gap: 7px; }
+      .gate { padding: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <header class="wrap masthead">
+    <div class="brand"><span class="brand-mark">C</span><span>CANVAS STUDIO <span aria-hidden="true">/</span> PRODUCT STRATEGY</span></div>
+    <div class="masthead-note">基于当前项目源码与 CorelDRAW 官方帮助文档</div>
+  </header>
+
+  <div class="wrap hero">
+    <div>
+      <p class="eyebrow">Vector editor · usability roadmap</p>
+      <h1>从「能画」走到<br>「能精修、能交付」</h1>
+      <p class="hero-copy">Canvas Studio 已有完整的轻量设计基础。下一步应优先打磨路径编辑、对象属性和矢量几何，让常用动作更直接、结果更可靠，再扩展页面与印前能力。</p>
+      <div class="hero-pills">
+        <span class="pill"><i class="pill-dot"></i>离线优先继续保留</span>
+        <span class="pill">先补工作流，再扩工具数量</span>
+        <span class="pill">产品对标，不复制复杂度</span>
+      </div>
+    </div>
+    <div class="hero-art" aria-label="易用性、精确编辑与可靠交付构成产品升级方向">
+      <div class="orbit"></div>
+      <div class="art-core"><svg viewBox="0 0 100 100" fill="none" aria-hidden="true"><path d="M19 70C28 26 43 24 51 50C59 76 72 73 82 31" stroke="white" stroke-width="5" stroke-linecap="round"/><circle cx="19" cy="70" r="6" fill="#a6e2d3"/><circle cx="51" cy="50" r="6" fill="#f3b36f"/><circle cx="82" cy="31" r="6" fill="#a6e2d3"/><path d="M42 43L51 35L60 43M74 24L82 16L90 24" stroke="white" stroke-width="2" opacity=".8"/></svg></div>
+      <div class="art-label a"><strong>易用</strong>操作就近、状态可见</div>
+      <div class="art-label b"><strong>精确</strong>多节点与曲线控制</div>
+      <div class="art-label c"><strong>可靠</strong>矢量结果、可逆编辑</div>
+      <div class="art-label d"><strong>交付</strong>页面、颜色与输出</div>
+    </div>
+  </div>
+
+  <nav class="section-nav" aria-label="方案目录">
+    <div class="wrap nav-inner">
+      <a href="#readout">现状判断</a><a href="#benchmark">能力对照</a><a href="#interface">面板与交互</a><a href="#roadmap">实施路线</a><a href="#principles">优先级与验收</a>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section id="readout">
+      <div class="section-head">
+        <div><p class="section-kicker">01 / Readout</p><h2>基础能力够广，专业编辑深度要补</h2></div>
+        <p class="section-desc">项目已有图形、钢笔、填充、图层、蒙版与多格式导出。最影响「像专业矢量工具一样顺手」的，是路径编辑粒度、几何结果的矢量性，以及面板能否随当前任务聚焦。</p>
+      </div>
+      <div class="thesis">
+        <div class="thesis-main"><span class="label">策略主线</span><strong>把「选对象 → 进入节点编辑 → 改形状 → 检查属性 → 撤销 / 导出」做成一条连贯、可预测的路径。</strong></div>
+        <div class="thesis-side">
+          <div class="thesis-point"><span class="num">A</span><div><strong>先消除操作摩擦</strong><span>节点选择、多选、快捷属性和面板层级，比再添一组装饰滤镜更影响日常效率。</span></div></div>
+          <div class="thesis-point"><span class="num">B</span><div><strong>再保证几何质量</strong><span>布尔、圆角、倒角等核心编辑应输出可继续编辑的矢量曲线，而不是依赖像素遮罩。</span></div></div>
+        </div>
+      </div>
+      <div class="cap-grid" style="margin-top:14px">
+        <article class="cap"><div class="cap-icon">↗</div><h3>绘制与路径基础</h3><p>钢笔支持单击角点、拖拽曲线、捕捉、闭合、插入 / 删除节点、平滑 / 尖角与控制柄编辑。</p></article>
+        <article class="cap"><div class="cap-icon">◐</div><h3>外观与属性</h3><p>纯色及多种渐变、描边、透明度、阴影、文本排版与形状参数均有检查器支持。</p></article>
+        <article class="cap"><div class="cap-icon">▤</div><h3>对象组织</h3><p>图层、编组、关联副本、剪切蒙版、隔离编辑、复制粘贴和项目管理已形成工作流。</p></article>
+        <article class="cap"><div class="cap-icon">⇩</div><h3>本地交付</h3><p>支持 PNG / JPEG / WebP / SVG / PDF、图层批量导出、项目文件与离线本地存储。</p></article>
+      </div>
+      <p class="source-note">源码观察：路径模型在 <code>src/types.ts</code> 中只有单个节点选择状态；节点交互集中在 <code>src/interaction.ts</code>。布尔结果在 <code>src/boolean.ts</code> 中通过 Canvas 遮罩生成图像资产。右侧检查器已有「属性 / 图层 / 素材 / 项目」标签，但设计属性仍以长滚动面板组织。</p>
+    </section>
+
+    <section id="benchmark">
+      <div class="section-head">
+        <div><p class="section-kicker">02 / Capability map</p><h2>把对标落到具体工作动作</h2></div>
+        <p class="section-desc">CorelDRAW 的参考价值在于成熟的节点选择、曲线局部编辑、角点处理和按对象情境显示属性。以下差距来自现有源码与官方帮助资料对照。</p>
+      </div>
+      <div class="compare-wrap">
+        <table>
+          <thead><tr><th>工作任务</th><th>Canvas Studio 当前</th><th>CorelDRAW 工作流参照</th><th>建议补齐</th></tr></thead>
+          <tbody>
+            <tr><td>编辑节点</td><td class="cell-existing">可拖动单个节点和控制柄；插点、删点、反转、适配边框。</td><td>Shape 工具支持单选、多选、框选节点；选择节点后显示控制柄，并可通过坐标精确定位。</td><td class="cell-plan">独立节点编辑模式；Shift 加选、框选、多节点拖动、坐标输入；节点状态在画布与检查器同步。</td></tr>
+            <tr><td>编辑曲线段</td><td class="cell-existing">双击线段插入节点；用控制柄编辑相邻曲线。</td><td>直接操作线段、控制柄与曲线平滑度，路径上可进行局部整形。</td><td class="cell-plan">线段悬停高亮和拖拽造型；直线 / 曲线转换、平滑度和把手长度快捷调节。</td></tr>
+            <tr><td>角点处理</td><td class="cell-existing">当前对无控制柄的直线角点生成 Q 曲线近似圆角；不支持凹圆角、直线倒角和批量预览。</td><td>选中对象或特定节点，设置圆角 Fillet、凹圆角 Scallop、直线倒角 Chamfer，并可预览后应用。</td><td class="cell-plan">统一角点面板：圆角 / 凹圆角 / 倒角；单节点 / 多节点；滑块、数值、画布拖柄与预览 / 应用。</td></tr>
+            <tr><td>属性面板</td><td class="cell-existing">右侧属性面板包含多个对象卡片和折叠区；节点编辑位于曲线属性区。</td><td>Properties docker 按对象类型呈现属性，可在滚动视图与分组标签视图间切换。</td><td class="cell-plan">上下文检查器：只显示当前对象 / 节点相关属性；固定常用项，长尾项分组；支持滚动与紧凑标签两种视图。</td></tr>
+            <tr><td>组合几何</td><td class="cell-existing">有并集 / 相减 / 相交 / 异或入口；当前布尔结果栅格化为遮罩资产。</td><td>焊接、修剪、相交等面向曲线对象生成新轮廓，可用于后续节点编辑。</td><td class="cell-gap">替换为真正路径运算；保留目标对象样式；支持保留源对象、方向和多子路径。</td></tr>
+            <tr><td>节点对齐</td><td class="cell-existing">智能捕捉提供物件特征点、曲线节点、中心和画布点。</td><td>可将一个或多个对象的节点按选区、页面、指定点对齐或均分。</td><td class="cell-plan">补充节点级对齐 / 均分、像素网格对齐和可见参考线，不与对象级对齐混为一组。</td></tr>
+            <tr><td>页面与印前</td><td class="cell-existing">单画布、图层导出与 SVG / PDF 等输出；本地项目存储。</td><td>成熟的页面、对象属性和输出设置工作区。</td><td class="cell-plan">第二阶段再做多页面、页面预设、单位 / 出血 / 裁切标记与可靠 PDF；CMYK / 专色作为专项能力评估。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="interface">
+      <div class="section-head">
+        <div><p class="section-kicker">03 / Interaction design</p><h2>面板围绕当前选择，而不是围绕功能清单</h2></div>
+        <p class="section-desc">下面是建议的工作态示意：进入节点模式后，顶栏只显示节点操作，右侧检查器切到节点属性。填充、描边、页面等对象属性仍可一键切换，不需要在长面板里寻找。</p>
+      </div>
+      <div class="ui-concept">
+        <div class="mock-window" role="img" aria-label="建议的节点编辑界面草图：左侧工具栏，中间多节点曲线，右侧上下文节点属性">
+          <div class="mock-top"><i class="window-dot"></i><i class="window-dot"></i><i class="window-dot"></i><span class="mock-title">Canvas Studio / 节点编辑</span></div>
+          <div class="mock-body">
+            <div class="mock-rail"><span class="tool-icon">↖</span><span class="tool-icon active">⌁</span><span class="tool-icon">▱</span><span class="tool-icon">T</span><span class="tool-icon">◉</span></div>
+            <div class="mock-canvas">
+              <svg viewBox="0 0 420 270" aria-hidden="true">
+                <path d="M68 193 C95 140 111 81 164 78 C224 75 223 177 290 180 C331 182 351 123 370 77" fill="none" stroke="#278778" stroke-width="3"/>
+                <path d="M68 193 L118 130 M164 78 L205 112 M290 180 L330 171 M370 77 L344 123" stroke="#8ba59d" stroke-dasharray="4 4" stroke-width="1.3"/>
+                <circle cx="68" cy="193" r="5" fill="#fff" stroke="#278778" stroke-width="2"/><circle cx="164" cy="78" r="6" fill="#278778" stroke="#fff" stroke-width="2"/>
+                <circle cx="290" cy="180" r="6" fill="#278778" stroke="#fff" stroke-width="2"/><circle cx="370" cy="77" r="5" fill="#fff" stroke="#278778" stroke-width="2"/>
+                <circle cx="118" cy="130" r="4" fill="#f3b36f" stroke="#fff" stroke-width="1.5"/><circle cx="205" cy="112" r="4" fill="#f3b36f" stroke="#fff" stroke-width="1.5"/>
+                <circle cx="330" cy="171" r="4" fill="#f3b36f" stroke="#fff" stroke-width="1.5"/><circle cx="344" cy="123" r="4" fill="#f3b36f" stroke="#fff" stroke-width="1.5"/>
+              </svg>
+            </div>
+            <div class="mock-props">
+              <div class="mock-mode"><span>对象</span><span class="on">节点</span><span>页面</span></div>
+              <div class="mock-object">已选中 <b>2 个节点</b></div>
+              <div class="mock-prop-title">节点类型</div>
+              <div class="mock-actions"><span>尖角</span><span>平滑</span><span>对称</span></div>
+              <div class="mock-prop-title">角点</div>
+              <div class="mock-seg"><span>操作</span><strong>圆角⌄</strong></div>
+              <div class="mock-seg"><span>半径</span><span class="mock-field">24 px</span></div>
+              <div class="mock-range"></div>
+              <div class="mock-seg"><span>限制到相邻线段</span><strong>✓</strong></div>
+              <div class="mock-prop-title">位置</div>
+              <div class="mock-seg"><span>X</span><span class="mock-field">248.0</span></div>
+              <div class="mock-seg"><span>Y</span><span class="mock-field">176.0</span></div>
+              <div class="mock-commit"><span>预览应用</span><span>重置</span></div>
+            </div>
+          </div>
+          <div class="mock-caption">示意目标：当前选择、可用操作、参数单位、预览状态始终在同一视区内。</div>
+        </div>
+        <aside class="rules">
+          <h3>交互规则建议</h3>
+          <div class="rule"><span class="rule-num">01</span><div><strong>工具模式明确</strong><span>选择工具负责对象；节点工具负责路径。切换时保留对象选择，状态栏显示当前模式。</span></div></div>
+          <div class="rule"><span class="rule-num">02</span><div><strong>选择先于拖动</strong><span>单击选节点；拖动已选节点才移动。Shift 加选，框选多节点；Ctrl / ⌘ 快捷行为有可见提示。</span></div></div>
+          <div class="rule"><span class="rule-num">03</span><div><strong>修改有预览、撤销清晰</strong><span>滑块即时预览；松开后记为单步历史。Esc 取消预览，数值确认与撤销行为一致。</span></div></div>
+          <div class="rule"><span class="rule-num">04</span><div><strong>命令跟选择变化</strong><span>无有效节点时禁用角点操作；多节点选择时仅提供兼容的共同属性。</span></div></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <div class="section-head">
+        <div><p class="section-kicker">04 / Delivery sequence</p><h2>四步推进，先做好编辑闭环</h2></div>
+        <p class="section-desc">相对工作量用于排序，不是工期承诺。每一期都应能独立发布，并以可观察的用户任务验收。</p>
+      </div>
+      <div class="roadmap">
+        <details class="phase" open>
+          <summary><span class="phase-id">P0</span><span class="phase-title"><strong>整理节点编辑和属性面板</strong><span>把常用操作放到光标与选择附近 · 最高优先级</span></span><span class="phase-meta"><i class="priority p0">先做</i><i class="effort">相对工作量：M</i></span></summary>
+          <div class="phase-body">
+            <p>保留现有检查器四个主标签，先在属性标签内部引入对象 / 节点情境切换；同时增加节点编辑入口和明确的选中态，不先重做整套壳层。</p>
+            <div class="deliverables">
+              <div class="deliverable"><strong>节点选择</strong><span>单选、Shift 加选、矩形框选；显示选中数量和活动节点。</span></div>
+              <div class="deliverable"><strong>上下文属性</strong><span>对象、节点、多个节点分别展示适用属性；节点 X / Y 可数值编辑。</span></div>
+              <div class="deliverable"><strong>快捷操作</strong><span>插点、删除、开 / 闭、反转、平滑 / 尖角和角点操作统一分组。</span></div>
+              <div class="deliverable"><strong>数值控件规范</strong><span>滑块 + 数字框双向同步；显示 px / 文档单位；不因元素窄而把允许值限制得过小。</span></div>
+            </div>
+            <div class="acceptance"><b>验收：</b>新用户能从选中曲线进入节点模式、框选两个节点并改角点；不用滚动查找核心操作，整个手势可一次撤销。</div>
+          </div>
+        </details>
+        <details class="phase">
+          <summary><span class="phase-id">P1</span><span class="phase-title"><strong>补齐曲线与角点编辑</strong><span>从单个锚点控制升级到专业路径操作</span></span><span class="phase-meta"><i class="priority p1">核心差异</i><i class="effort">相对工作量：L</i></span></summary>
+          <div class="phase-body">
+            <p>围绕同一条曲线编辑闭环扩展操作。角点能力需明确区分节点类型（角点 / 平滑 / 对称）与角点几何操作（圆角 / 凹圆角 / 倒角），不能把两者混成一个「尖角/圆角」开关。</p>
+            <div class="deliverables">
+              <div class="deliverable"><strong>曲线段编辑</strong><span>拖拽线段、线段直线 / 曲线转换、手柄独立 / 对称长度控制。</span></div>
+              <div class="deliverable"><strong>角点 Docker</strong><span>圆角、凹圆角、倒角；适用于单点或选中节点集；实时预览后提交。</span></div>
+              <div class="deliverable"><strong>连接与断开</strong><span>两条曲线端点吸附连接、闭合、断开、反向；连接容差可见。</span></div>
+              <div class="deliverable"><strong>节点工具条</strong><span>随节点选择显示类型、角点类型、平滑、对齐和删除等高频命令。</span></div>
+            </div>
+            <div class="acceptance"><b>验收：</b>圆角操作输出可继续编辑的路径；直线倒角有平切边；开放路径端点不能误用角点命令；预览、撤销、SVG 导出一致。</div>
+          </div>
+        </details>
+        <details class="phase">
+          <summary><span class="phase-id">P2</span><span class="phase-title"><strong>把组合几何从像素结果升级为矢量结果</strong><span>专业缩放、再编辑和生产输出的基础</span></span><span class="phase-meta"><i class="priority p2">结构升级</i><i class="effort">相对工作量：L</i></span></summary>
+          <div class="phase-body">
+            <p>当前布尔流程以 Canvas 遮罩生成 PNG 资产，适合快速视觉合成，但放大后会受像素分辨率限制，也不再保留结果节点。替换前需明确路径布尔库、曲线离散精度、洞 / 子路径规则和回退策略。</p>
+            <div class="deliverables">
+              <div class="deliverable"><strong>布尔与修剪</strong><span>并集、相减、相交、排除、前减后 / 后减前、简化。</span></div>
+              <div class="deliverable"><strong>曲线路径语义</strong><span>保留子路径方向、孔洞、非零 / 奇偶填充规则和曲线节点可编辑性。</span></div>
+              <div class="deliverable"><strong>组合对象</strong><span>Combine / Break apart、多子路径、拆出子路径、结果样式继承规则。</span></div>
+              <div class="deliverable"><strong>稳健性</strong><span>处理自交、重合边、极小线段、不同缩放和复杂节点数量；失败时保留原对象。</span></div>
+            </div>
+            <div class="acceptance"><b>验收：</b>运算结果仍为矢量曲线；放大不糊、可继续编辑、可保存 / 载入、SVG / PDF 与画布轮廓一致。</div>
+          </div>
+        </details>
+        <details class="phase">
+          <summary><span class="phase-id">P3</span><span class="phase-title"><strong>建立页面、印前与专业输出</strong><span>在目标用户需要印刷生产时再投入</span></span><span class="phase-meta"><i class="priority p3">产品方向确认后</i><i class="effort">相对工作量：L</i></span></summary>
+          <div class="phase-body">
+            <p>若主要用户是屏幕设计与轻量制图，多页面与颜色管理可以后置；若走印刷图文方向，则应纳入主路线并提前做 PDF / 色彩架构验证。</p>
+            <div class="deliverables">
+              <div class="deliverable"><strong>多页面文档</strong><span>页面列表、页面尺寸 / 方向、复制页面、跨页面对象管理。</span></div>
+              <div class="deliverable"><strong>版面辅助</strong><span>单位、标尺、出血、裁切标记、页面边界和安全区。</span></div>
+              <div class="deliverable"><strong>色彩工作流</strong><span>评估 CMYK、专色、ICC 配置及屏幕预览 / 导出转换。</span></div>
+              <div class="deliverable"><strong>PDF 输出</strong><span>页面范围、字体嵌入 / 转曲、透明度、出血与输出预设。</span></div>
+            </div>
+            <div class="acceptance"><b>验收：</b>从页面设置到 PDF 交付有预览、明确单位和配置；同一项目的页面、存档与导出不丢失关系。</div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="principles">
+      <div class="section-head">
+        <div><p class="section-kicker">05 / Product decisions</p><h2>用一致性控制范围</h2></div>
+        <p class="section-desc">向 CorelDRAW 靠拢不等于一次性堆齐所有菜单。按目标用户日常任务逐步提高可编辑性和面板效率。</p>
+      </div>
+      <div class="decision">
+        <article class="decision-block do"><h3>近期值得做</h3><ul>
+          <li>将对象选择与节点选择分成可辨认的模式，仍允许快捷进入和退出。</li>
+          <li>让一个通用数值控件负责范围、精度、单位、滑块同步与撤销分组。</li>
+          <li>面板采用上下文属性：对象级、节点级、多选共享属性，切换选择不跳回无关区域。</li>
+          <li>路径修改保持参数化或保留原对象快照，支持预览取消和结果重编辑。</li>
+          <li>以用户任务验证：画一个轮廓、改多个节点、布尔挖孔、导出矢量。</li>
+        </ul></article>
+        <article class="decision-block later"><h3>可以后置评估</h3><ul>
+          <li>全量模拟 CorelDRAW 的菜单层级、快捷键和桌面工作区。</li>
+          <li>复杂印前颜色管理，除非主要用户确实依赖印刷色彩与专色。</li>
+          <li>轮廓、混合、包络、扭曲等重型效果工具；先验证目标用户和渲染性能。</li>
+          <li>把所有属性都固定常驻；默认面板应保持聚焦，长尾功能按需打开。</li>
+        </ul></article>
+      </div>
+      <div class="gates" aria-label="所有阶段的共同验收门槛">
+        <div class="gate"><b>交互可发现</b><span>选中什么、当前模式和可用操作一眼可见。</span></div>
+        <div class="gate"><b>参数可理解</b><span>单位、范围、约束原因与预览相互对应。</span></div>
+        <div class="gate"><b>修改可恢复</b><span>连续拖动形成一个逻辑撤销步骤；取消不污染模型。</span></div>
+        <div class="gate"><b>输出可一致</b><span>画布、保存 / 载入、SVG / PDF 保持相同几何。</span></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <h2>参考资料与分析范围</h2>
+      <div class="refs">
+        <a href="https://product.corel.com/help/CorelDRAW/540223850/Main/EN/Documentation/CorelDRAW-Selecting-and-moving-nodes.html" target="_blank" rel="noreferrer">CorelDRAW：选择与移动节点</a>
+        <a href="https://product.corel.com/help/CorelDRAW/540223850/Main/EN/Documentation/CorelDRAW-Manipulating-segments.html" target="_blank" rel="noreferrer">CorelDRAW：编辑曲线段</a>
+        <a href="https://product.corel.com/help/CorelDRAW/540240626/Main/EN/Doc/CorelDRAW-Fillet-scallop-and-chamfer-corners.html" target="_blank" rel="noreferrer">CorelDRAW：圆角、凹圆角与倒角</a>
+        <a href="https://product.corel.com/help/CorelDRAW/540111137/Main/EN/Documentation/CorelDRAW-Modify-objects-with-the-Properties-docker.html" target="_blank" rel="noreferrer">CorelDRAW：对象属性 Docker</a>
+        <a href="https://product.corel.com/help/CorelDRAW/540227992/Main/EN/Documentation/CorelDRAW-Welding-and-intersecting-objects.html" target="_blank" rel="noreferrer">CorelDRAW：焊接与相交</a>
+        <a href="https://product.corel.com/help/CorelDRAW/Documentation-Mac/CorelDRAW-en/CorelDRAW-Align-distribute-nodes.html" target="_blank" rel="noreferrer">CorelDRAW：对齐与均分节点</a>
+      </div>
+      <p class="method">分析范围：本地仓库的 README、页面检查器结构、路径节点类型与交互、曲线渲染、转换为曲线、布尔实现及项目类型定义；CorelDRAW 功能对照引用官方帮助文档。工作量是相对分级，需在确定目标用户和技术方案后再拆为迭代。</p>
+    </div>
+  </footer>
+</body>
+</html>
