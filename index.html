@@ -840,7 +840,7 @@
                 <div class="section-label">节点编辑 <span class="card-sub" id="curveNodeInfo"></span></div>
                 <div class="node-ops">
                   <button class="text-btn" data-act="curveOp" data-arg="add" title="在当前节点之后插入一个节点（也可双击线段）">插入节点</button>
-                  <button class="text-btn" data-act="curveOp" data-arg="del" title="删除当前节点（也可双击节点）">删除节点</button>
+                  <button class="text-btn" data-act="curveOp" data-arg="del" title="删除当前选中节点；双击节点可单独删除">删除节点</button>
                   <button class="text-btn" data-act="curveOp" data-arg="smooth" title="把当前节点转为平滑节点，两侧控制柄保持共线">平滑</button>
                   <button class="text-btn" data-act="curveOp" data-arg="cusp" title="把当前节点转为尖角节点，两侧控制柄可独立变化">尖角</button>
                   <button class="text-btn" id="curveCornerToggle" data-act="curveOp" data-arg="corner-toggle" type="button" title="切换当前节点的直角 / 圆角">圆角</button>
@@ -858,7 +858,7 @@
                   <button class="text-btn" id="btnCurveClose" data-act="curveOp" data-arg="close" title="首尾相连形成闭合路径">闭合路径</button>
                   <button class="text-btn" id="btnCurveOpen" data-act="curveOp" data-arg="open" title="断开首尾连接">断开路径</button>
                 </div>
-                <p class="hint-text" id="curveNodeHint">拖拽方块移动节点，拖拽圆形控制柄调整弧度（Alt 断开对称，Shift 15° 吸附）</p>
+                <p class="hint-text" id="curveNodeHint">Shift + 点击可多选节点；拖动已选节点可一起移动。双击线段加点，双击节点单独删除。</p>
               </div>
             </section>
 

@@ -1,6 +1,7 @@
 /* DOM 渲染层：模型 → 画布节点 */
 import { SVG_NS, STROKE_SVG_TYPES } from './constants';
 import type { CanvasElement, LineSpec, StrokeGradient, TextRun, TextStyle, TextSizeMode } from './types';
+import { curveNodeIndices } from './curve-node-selection';
 import { state, nodeMap } from './state';
 import { $, iconEl, round2 } from './utils';
 import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDashArray, curveNodeHasIn, curveNodeHasOut } from './model';
@@ -635,6 +636,7 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
     // 切线层：当前节点的两条控制柄引线
     const guides = d.querySelector<SVGSVGElement>('.curve-guides');
     const sel = (state.nodeSel && state.nodeSel.id === el.id) ? state.nodeSel.i : -1;
+    const selectedNodes = new Set(curveNodeIndices(state.nodeSel, el.id, nodes.length));
     if (guides) {
         guides.setAttribute('viewBox', `0 0 ${w} ${h}`);
         guides.setAttribute('preserveAspectRatio', 'none');
@@ -659,7 +661,8 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
         if (!n) return;
         nd.style.left = (n.x * 100) + '%';
         nd.style.top = (n.y * 100) + '%';
-        nd.classList.toggle('sel', sel === i);
+        nd.classList.toggle('sel', selectedNodes.has(i));
+        nd.classList.toggle('active-node', sel === i);
     });
     holder.querySelectorAll<HTMLDivElement>('.curve-ctrl').forEach(hd => {
         const i = Number(hd.dataset.i), n = nodes[i];
@@ -749,9 +752,11 @@ export function applySelectionClasses(): void {
 export function syncNodeSel(): void {
     const solo = state.selection.length === 1 ? getEl(state.selection[0]) : null;
     if (solo && solo.type === 'curve') {
-        if (!state.nodeSel || state.nodeSel.id !== solo.id) state.nodeSel = { id: solo.id, i: 0 };
+        if (!state.nodeSel || state.nodeSel.id !== solo.id) state.nodeSel = { id: solo.id, i: 0, indices: [0] };
         const n = solo.curve!.nodes.length;
-        if (state.nodeSel.i >= n) state.nodeSel.i = n - 1;
+        const indices = curveNodeIndices(state.nodeSel, solo.id, n);
+        if (!indices.length) state.nodeSel = { id: solo.id, i: 0, indices: [0] };
+        else state.nodeSel = { id: solo.id, i: indices.includes(state.nodeSel.i) ? state.nodeSel.i : indices[indices.length - 1], indices };
     } else {
         state.nodeSel = null;
     }

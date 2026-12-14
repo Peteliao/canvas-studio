@@ -210,6 +210,7 @@ export interface MirrorItem { id: string; x: number; y: number; rotation: number
 export interface SnapLine { vertical: boolean; at: number; }
 export type SnapPointKind = 'endpoint' | 'center' | 'golden' | 'quadrant' | 'midpoint' | 'node' | 'canvas';
 export interface SnapPoint { x: number; y: number; kind: SnapPointKind; label: string; elementId?: string; }
+export interface CurveNodeSelection { id: string; i: number; indices?: number[]; }
 
 export type Interaction =
     | { kind: 'pan'; lastX: number; lastY: number }
@@ -224,7 +225,7 @@ export type Interaction =
     | { kind: 'bucketpaint'; painted: Set<string> }
     | { kind: 'pendrag'; i: number; sx: number; sy: number }
     | { kind: 'mirroraxis'; start: Point; current: Point; active: boolean; copy: boolean; snap: SnapPoint | null; items: MirrorItem[] }
-    | { kind: 'cnode'; id: string; i: number; start: Point; ox: number; oy: number }
+    | { kind: 'cnode'; id: string; i: number; start: Point; ox: number; oy: number; nodes?: { i: number; ox: number; oy: number }[] }
     | { kind: 'cctrl'; id: string; i: number; h: HandleSide }
     | { kind: 'transparencydrag'; id: string; start: Point; current: Point }
     | { kind: 'transparencyguide'; id: string; handle: 'start' | 'end' | 'angle' | 'step'; start: Point }
@@ -275,7 +276,7 @@ export interface AppState {
     bucketSlot: BucketSlot;
     /** 二次点击选中物件后的旋转 / 倾斜变换模式 */
     transformMode: boolean;
-    nodeSel: { id: string; i: number } | null;
+    nodeSel: CurveNodeSelection | null;
     pen: PenDraft | null;
     settings: Settings;
     projectId: string | null;

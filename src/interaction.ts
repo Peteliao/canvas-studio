@@ -1,6 +1,7 @@
 /* 交互（Pointer Events + rAF）：拖拽 / 缩放 / 旋转 / 枢轴 / 曲线节点 / 钢笔 */
 import { SVG_NS, LINE_STYLES, HEX_RE } from './constants';
 import type { CanvasElement, CurveNode, Point, Interaction, LineStyle, StrokeStyle, HandleSide, PenDraft, SnapPoint } from './types';
+import { curveNodeIndices, selectCurveNode, translateCurveNodes } from './curve-node-selection';
 import { state, nodeMap } from './state';
 import { $, clamp, commitActiveInput, round2, round3, toast } from './utils';
 import { copyHexColor } from './copy-color';
@@ -701,6 +702,13 @@ function onPointerDown(e: PointerEvent): void {
         const i = Number(nodeH.getAttribute('data-i'));
         const n = el.curve!.nodes[i];
         if (!n) return;
+        const oldNodeSelection = curveNodeIndices(state.nodeSel, el.id, el.curve!.nodes.length);
+        if (e.shiftKey) {
+            state.nodeSel = selectCurveNode(state.nodeSel, el.id, i, el.curve!.nodes.length, true);
+            syncElement(el.id);
+            updateCurveNodePanel(el);
+            e.preventDefault(); return;
+        }
         if (e.ctrlKey || e.metaKey) {
             if (state.selection.includes(el.id)) {
                 const anchor = curveNodeSnapPoint(el, i);
@@ -710,11 +718,15 @@ function onPointerDown(e: PointerEvent): void {
             commit();
             e.preventDefault(); return;
         }
-        state.nodeSel = { id: el.id, i };
+        state.nodeSel = oldNodeSelection.includes(i)
+            ? { id: el.id, i, indices: oldNodeSelection }
+            : selectCurveNode(state.nodeSel, el.id, i, el.curve!.nodes.length);
+        const selectedNodes = curveNodeIndices(state.nodeSel, el.id, el.curve!.nodes.length);
         state.interaction = {
             kind: 'cnode', id: el.id, i,
             start: clientToWorld(e.clientX, e.clientY),
-            ox: n.x, oy: n.y
+            ox: n.x, oy: n.y,
+            nodes: selectedNodes.map(index => ({ i: index, ox: el.curve!.nodes[index].x, oy: el.curve!.nodes[index].y }))
         };
         nodeH.classList.add('dragging');
         markInteracting([el.id]);
@@ -1142,12 +1154,8 @@ function onPointerMove(e: PointerEvent | null): void {
         const sLoc = worldToLocalPoint(el, it.start);
         let dx = loc.x - sLoc.x, dy = loc.y - sLoc.y;
         if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-        const nx = clamp(round3(it.ox + dx / el.w), -3, 4);
-        const ny = clamp(round3(it.oy + dy / el.h), -3, 4);
-        const mx = nx - n.x, my = ny - n.y;
-        n.x = nx; n.y = ny;
-        n.ix = clamp(round3(n.ix + mx), -3, 4); n.iy = clamp(round3(n.iy + my), -3, 4);
-        n.ox = clamp(round3(n.ox + mx), -3, 4); n.oy = clamp(round3(n.oy + my), -3, 4);
+        const moved = it.nodes?.length ? it.nodes : [{ i: it.i, ox: it.ox, oy: it.oy }];
+        translateCurveNodes(el.curve.nodes, moved, dx / el.w, dy / el.h);
         syncElement(el.id);
         syncGeoInputs(el);
         drawMeasure();
@@ -1313,11 +1321,18 @@ export function insertCurveNode(el: CanvasElement, a: number, b: number, t: numb
     toast('已插入节点（形状保持不变）', 'success');
 }
 export function removeCurveNode(el: CanvasElement, i: number): void {
+    removeCurveNodes(el, [i]);
+}
+export function removeCurveNodes(el: CanvasElement, indexes: number[]): void {
     const nodes = el.curve!.nodes;
-    if (nodes.length <= 2) { toast('曲线至少保留 2 个节点', 'error'); return; }
-    nodes.splice(i, 1);
+    const remove = [...new Set(indexes)].filter(i => Number.isInteger(i) && i >= 0 && i < nodes.length).sort((a, b) => b - a);
+    if (!remove.length) return;
+    if (nodes.length - remove.length < 2) { toast('曲线至少保留 2 个节点', 'error'); return; }
+    const previous = Math.min(...remove);
+    remove.forEach(i => nodes.splice(i, 1));
     if (el.curve!.closed && nodes.length < 3) el.curve!.closed = false;
-    state.nodeSel = { id: el.id, i: clamp(i - 1, 0, nodes.length - 1) };
+    const next = clamp(previous - 1, 0, nodes.length - 1);
+    state.nodeSel = { id: el.id, i: next, indices: [next] };
     renderAll();
     updateCurveNodePanel(el);
     commit();
@@ -1370,20 +1385,25 @@ export function curveOp(action: string): void {
         insertCurveNode(el, seg[0], seg[1], 0.5);
         return;
     } else if (action === 'del') {
-        removeCurveNode(el, i);
+        removeCurveNodes(el, curveNodeIndices(state.nodeSel, el.id, c.nodes.length));
         return;
     } else if (action === 'smooth' || action === 'cusp') {
-        const n = c.nodes[i];
-        if (!n) return;
-        n.t = action;
-        if (action === 'smooth') smoothNodeHandles(el, i);
+        curveNodeIndices(state.nodeSel, el.id, c.nodes.length).forEach(index => {
+            const n = c.nodes[index];
+            if (!n) return;
+            n.t = action;
+            if (action === 'smooth') smoothNodeHandles(el, index);
+        });
     } else if (action === 'corner-toggle') {
-        const node = c.nodes[i];
-        if (node) node.radius = node.radius && node.radius > 0 ? 0 : 12 / Math.max(1, Math.min(el.w, el.h));
+        const indices = curveNodeIndices(state.nodeSel, el.id, c.nodes.length);
+        const roundAll = indices.every(index => (c.nodes[index]?.radius || 0) > 0);
+        indices.forEach(index => { c.nodes[index].radius = roundAll ? 0 : 12 / Math.max(1, Math.min(el.w, el.h)); });
     } else if (action === 'corner-radius') {
-        const node = c.nodes[i];
         const input = $('curveCornerRadius') as HTMLInputElement;
-        if (node && input) node.radius = clamp(round3(Number(input.value) / Math.max(1, Math.min(el.w, el.h))), 0, 10000);
+        if (input) {
+            const radius = clamp(round3(Number(input.value) / Math.max(1, Math.min(el.w, el.h))), 0, 10000);
+            curveNodeIndices(state.nodeSel, el.id, c.nodes.length).forEach(index => { c.nodes[index].radius = radius; });
+        }
     } else if (action === 'scissor') {
         if (!scissorCurveAtNode(el, i)) { toast('只有闭合曲线可以在节点处剪开', 'error'); return; }
         state.nodeSel = { id: el.id, i: 0 };
@@ -1393,7 +1413,8 @@ export function curveOp(action: string): void {
             const ix = n.ix, iy = n.iy;
             n.ix = n.ox; n.iy = n.oy; n.ox = ix; n.oy = iy;
         });
-        state.nodeSel = { id: el.id, i: c.nodes.length - 1 - i };
+        const indices = curveNodeIndices(state.nodeSel, el.id, c.nodes.length).map(index => c.nodes.length - 1 - index).sort((a, b) => a - b);
+        state.nodeSel = { id: el.id, i: c.nodes.length - 1 - i, indices };
     } else if (action === 'fit') {
         fitCurveBox(el);
         return;
@@ -1414,16 +1435,16 @@ export function updateCurveNodePanel(el: CanvasElement | null): void {
     if (!isCurve || !el) return;
     const c = el.curve!, n = c.nodes.length, i = curveSelectedIndex(el);
     const info = $('curveNodeInfo');
-    if (info) info.textContent = `${n} 节点 · ${c.closed ? '闭合' : '开放'} · 当前 #${i + 1}`;
+    const selected = curveNodeIndices(state.nodeSel, el.id, n);
+    if (info) info.textContent = `${n} 节点 · ${c.closed ? '闭合' : '开放'} · ${selected.length > 1 ? `已选 ${selected.length} 个 · ` : ''}当前 #${i + 1}`;
     const closeBtn = $<HTMLButtonElement>('btnCurveClose'), openBtn = $<HTMLButtonElement>('btnCurveOpen');
     if (closeBtn) closeBtn.disabled = !!c.closed || n < 2;
     if (openBtn) openBtn.disabled = !c.closed;
     block.querySelectorAll<HTMLButtonElement>('.text-btn[data-arg]').forEach(b => {
         const arg = b.dataset.arg;
-        if (arg === 'del') b.disabled = n <= 2 || el.locked;
+        if (arg === 'del') b.disabled = n - selected.length < 2 || el.locked;
         else if (arg === 'smooth' || arg === 'cusp') {
-            const cur = c.nodes[i];
-            b.classList.toggle('active', !!cur && cur.t === arg);
+            b.classList.toggle('active', selected.length > 0 && selected.every(index => c.nodes[index]?.t === arg));
         }
     });
     const corner = c.nodes[i];
@@ -1432,23 +1453,27 @@ export function updateCurveNodePanel(el: CanvasElement | null): void {
     if (radiusInput && radiusRange && corner) {
         const shortSide = Math.max(1, Math.min(el.w, el.h));
         const maxRadius = 10000;
+        const selectedRadii = selected.map(index => Math.min(maxRadius, Math.round((c.nodes[index]?.radius || 0) * shortSide)));
         const radius = Math.min(maxRadius, Math.round((corner.radius || 0) * shortSide));
         radiusInput.max = String(maxRadius);
         radiusRange.max = String(maxRadius);
-        radiusInput.value = String(radius);
+        const mixedRadius = selectedRadii.some(value => value !== selectedRadii[0]);
+        radiusInput.value = mixedRadius ? '' : String(selectedRadii[0] ?? radius);
+        radiusInput.placeholder = mixedRadius ? '多值' : '';
         radiusRange.value = String(radius);
         radiusInput.disabled = radiusRange.disabled = !!el.locked;
     }
     const cornerToggle = $('curveCornerToggle');
     if (cornerToggle) {
-        cornerToggle.textContent = corner?.radius ? '直角' : '圆角';
-        cornerToggle.classList.toggle('active', !!corner?.radius);
+        const rounded = selected.length > 0 && selected.every(index => (c.nodes[index]?.radius || 0) > 0);
+        cornerToggle.textContent = rounded ? '直角' : '圆角';
+        cornerToggle.classList.toggle('active', rounded);
         (cornerToggle as HTMLButtonElement).disabled = !!el.locked;
     }
     const hint = $('curveNodeHint');
     if (hint) hint.textContent = el.locked
         ? '元素已锁定，解锁后即可编辑节点'
-        : '点击节点后可设置直角或圆角半径；拖拽控制柄调整曲线，双击线段加点，双击节点删点';
+        : 'Shift + 点击可多选节点；拖动已选节点可一起移动。可批量设圆角 / 平滑；双击线段加点，双击节点单独删除';
 }
 
 /* -------------------- 钢笔工具（贝塞尔路径绘制） -------------------- */
