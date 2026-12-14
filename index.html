@@ -843,10 +843,12 @@
                   <button class="text-btn" data-act="curveOp" data-arg="del" title="删除当前节点（也可双击节点）">删除节点</button>
                   <button class="text-btn" data-act="curveOp" data-arg="smooth" title="把当前节点转为平滑节点，两侧控制柄保持共线">平滑</button>
                   <button class="text-btn" data-act="curveOp" data-arg="cusp" title="把当前节点转为尖角节点，两侧控制柄可独立变化">尖角</button>
+                  <button class="text-btn" id="curveCornerToggle" data-act="curveOp" data-arg="corner-toggle" type="button" title="切换当前节点的直角 / 圆角">圆角</button>
                   <button class="text-btn" data-act="curveOp" data-arg="reverse" title="反转路径方向">反转</button>
                   <button class="text-btn" data-act="curveOp" data-arg="scissor" title="在当前节点处剪开闭合路径（剪刀）">剪刀</button>
                   <button class="text-btn" data-act="curveOp" data-arg="fit" title="把元素边框收紧到路径实际范围">适配边框</button>
                 </div>
+                <label class="curve-corner-radius" id="curveCornerRadiusRow">圆角半径 <input id="curveCornerRadius" type="number" min="0" max="10000" step="1" value="0"><span>px</span></label>
                 <div class="row-gap">
                   <button class="text-btn" id="btnCurveClose" data-act="curveOp" data-arg="close" title="首尾相连形成闭合路径">闭合路径</button>
                   <button class="text-btn" id="btnCurveOpen" data-act="curveOp" data-arg="open" title="断开首尾连接">断开路径</button>

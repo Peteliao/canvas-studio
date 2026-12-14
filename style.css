@@ -947,6 +947,8 @@ select:focus { border-color: var(--primary); }
 .curve-node-block { margin-top: 12px; padding-top: 4px; border-top: 1px dashed var(--border); }
 .curve-node-block .section-label { display: flex; align-items: center; justify-content: space-between; }
 .curve-node-block .section-label .card-sub { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--text-3); }
+.curve-corner-radius { display: flex; align-items: center; gap: 7px; margin-top: 9px; color: var(--text-2); font-size: 12px; }
+.curve-corner-radius input { width: 76px; }
 .node-ops { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
 .node-ops .text-btn { padding: 5px 4px; font-size: 10.5px; }
 .node-ops .text-btn.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }

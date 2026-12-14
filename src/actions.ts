@@ -375,6 +375,7 @@ export function bindDelegates(): void {
             updateTransparency('angle');
         },
         borderRadiusInput: () => updateElementRadius(),
+        curveCornerRadius: () => curveOp('corner-radius'),
         imageFitSelect: () => updateImageFit($<HTMLSelectElement>('imageFitSelect').value as ImageFit),
         lineWidthRange: () => updateLineStyle('slider'),
         lineWidthInput: () => updateLineStyle('number'),

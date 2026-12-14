@@ -1377,6 +1377,13 @@ export function curveOp(action: string): void {
         if (!n) return;
         n.t = action;
         if (action === 'smooth') smoothNodeHandles(el, i);
+    } else if (action === 'corner-toggle') {
+        const node = c.nodes[i];
+        if (node) node.radius = node.radius && node.radius > 0 ? 0 : Math.min(12 / Math.max(1, Math.min(el.w, el.h)), 0.5);
+    } else if (action === 'corner-radius') {
+        const node = c.nodes[i];
+        const input = $('curveCornerRadius') as HTMLInputElement;
+        if (node && input) node.radius = clamp(round3(Number(input.value) / Math.max(1, Math.min(el.w, el.h))), 0, 0.5);
     } else if (action === 'scissor') {
         if (!scissorCurveAtNode(el, i)) { toast('只有闭合曲线可以在节点处剪开', 'error'); return; }
         state.nodeSel = { id: el.id, i: 0 };
@@ -1419,10 +1426,19 @@ export function updateCurveNodePanel(el: CanvasElement | null): void {
             b.classList.toggle('active', !!cur && cur.t === arg);
         }
     });
+    const corner = c.nodes[i];
+    const radiusInput = $('curveCornerRadius') as HTMLInputElement | null;
+    if (radiusInput && corner) radiusInput.value = String(Math.round((corner.radius || 0) * Math.max(1, Math.min(el.w, el.h))));
+    const cornerToggle = $('curveCornerToggle');
+    if (cornerToggle) {
+        cornerToggle.textContent = corner?.radius ? '直角' : '圆角';
+        cornerToggle.classList.toggle('active', !!corner?.radius);
+        (cornerToggle as HTMLButtonElement).disabled = !!el.locked;
+    }
     const hint = $('curveNodeHint');
     if (hint) hint.textContent = el.locked
         ? '元素已锁定，解锁后即可编辑节点'
-        : '拖拽方块移动节点，拖拽圆形控制柄调整弧度（Alt 断开对称，Shift 15° 吸附）；双击线段加点，双击节点删点';
+        : '点击节点后可设置直角或圆角半径；拖拽控制柄调整曲线，双击线段加点，双击节点删点';
 }
 
 /* -------------------- 钢笔工具（贝塞尔路径绘制） -------------------- */

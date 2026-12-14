@@ -145,7 +145,8 @@ export function makeCurveNode(raw: unknown): CurveNode {
         x, y,
         ix: pt(o.ix, x), iy: pt(o.iy, y),
         ox: pt(o.ox, x), oy: pt(o.oy, y),
-        t: enumOf<CurveNodeType>(CURVE_NODE_TYPES, o.t, 'smooth')
+        t: enumOf<CurveNodeType>(CURVE_NODE_TYPES, o.t, 'smooth'),
+        radius: clamp(round3(finite(o.radius, 0)), 0, 0.5)
     };
 }
 export function makeCurve(raw: unknown): Curve {
@@ -190,9 +191,40 @@ export function curveSegD(a: CurveNode, b: CurveNode, w: number, h: number): str
 export function curvePathD(c: Curve | null, w: number, h: number): string {
     const n = c && c.nodes;
     if (!n || !n.length) return '';
-    let d = `M ${round2(n[0].x * w)} ${round2(n[0].y * h)}`;
-    for (let i = 1; i < n.length; i++) d += curveSegD(n[i - 1], n[i], w, h);
-    if (c.closed && n.length > 1) d += curveSegD(n[n.length - 1], n[0], w, h) + ' Z';
+    const closed = c.closed && n.length > 1;
+    const scale = Math.min(w, h);
+    const point = (i: number): Point => ({ x: n[i].x * w, y: n[i].y * h });
+    const rounded = n.map((node, i) => {
+        const prevNode = n[(i - 1 + n.length) % n.length], nextNode = n[(i + 1) % n.length];
+        if (!(node.radius && node.radius > 0) || (!closed && (i === 0 || i === n.length - 1)) ||
+            curveNodeHasIn(node) || curveNodeHasOut(node) || curveNodeHasOut(prevNode) || curveNodeHasIn(nextNode)) return null;
+        const prev = point((i - 1 + n.length) % n.length), cur = point(i), next = point((i + 1) % n.length);
+        const lp = Math.hypot(prev.x - cur.x, prev.y - cur.y), ln = Math.hypot(next.x - cur.x, next.y - cur.y);
+        if (lp < 1e-6 || ln < 1e-6) return null;
+        const ux = (prev.x - cur.x) / lp, uy = (prev.y - cur.y) / lp;
+        const vx = (next.x - cur.x) / ln, vy = (next.y - cur.y) / ln;
+        const cos = Math.max(-0.999, Math.min(0.999, ux * vx + uy * vy));
+        const angle = Math.acos(cos);
+        const tangent = Math.tan(angle / 2);
+        if (!Number.isFinite(tangent) || tangent < 1e-5) return null;
+        const trim = Math.min(node.radius * scale / tangent, lp * 0.49, ln * 0.49);
+        if (trim < 0.01) return null;
+        return { entry: { x: cur.x + ux * trim, y: cur.y + uy * trim }, exit: { x: cur.x + vx * trim, y: cur.y + vy * trim }, control: cur };
+    });
+    const fmt = (p: Point): string => `${round2(p.x)} ${round2(p.y)}`;
+    const start = closed && rounded[0] ? rounded[0]!.exit : point(0);
+    let d = `M ${fmt(start)}`;
+    const first = closed ? 1 : 1;
+    for (let i = first; i < n.length; i++) {
+        const corner = rounded[i];
+        if (corner) d += ` L ${fmt(corner.entry)} Q ${fmt(corner.control)} ${fmt(corner.exit)}`;
+        else d += curveSegD(n[i - 1], n[i], w, h);
+    }
+    if (closed) {
+        const corner = rounded[0];
+        if (corner) d += ` L ${fmt(corner.entry)} Q ${fmt(corner.control)} ${fmt(corner.exit)} Z`;
+        else d += curveSegD(n[n.length - 1], n[0], w, h) + ' Z';
+    }
     return d;
 }
 /** 曲线段的端点（像素坐标），含起止控制点，用于分割与命中测试 */

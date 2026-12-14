@@ -95,6 +95,8 @@ export interface CurveNode {
     ix: number; iy: number;
     ox: number; oy: number;
     t: CurveNodeType;
+    /** Corner radius as a fraction of the element's shorter side; zero keeps a sharp corner. */
+    radius?: number;
 }
 export interface Curve { nodes: CurveNode[]; closed: boolean; filled: boolean; strokeOn: boolean; }
 export interface CropRect { x: number; y: number; w: number; h: number; }
