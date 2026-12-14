@@ -375,7 +375,14 @@ export function bindDelegates(): void {
             updateTransparency('angle');
         },
         borderRadiusInput: () => updateElementRadius(),
-        curveCornerRadius: () => curveOp('corner-radius'),
+        curveCornerRadiusRange: () => {
+            $<HTMLInputElement>('curveCornerRadius').value = $<HTMLInputElement>('curveCornerRadiusRange').value;
+            curveOp('corner-radius');
+        },
+        curveCornerRadius: () => {
+            $<HTMLInputElement>('curveCornerRadiusRange').value = $<HTMLInputElement>('curveCornerRadius').value;
+            curveOp('corner-radius');
+        },
         imageFitSelect: () => updateImageFit($<HTMLSelectElement>('imageFitSelect').value as ImageFit),
         lineWidthRange: () => updateLineStyle('slider'),
         lineWidthInput: () => updateLineStyle('number'),

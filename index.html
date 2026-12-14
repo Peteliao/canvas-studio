@@ -848,7 +848,12 @@
                   <button class="text-btn" data-act="curveOp" data-arg="scissor" title="在当前节点处剪开闭合路径（剪刀）">剪刀</button>
                   <button class="text-btn" data-act="curveOp" data-arg="fit" title="把元素边框收紧到路径实际范围">适配边框</button>
                 </div>
-                <label class="curve-corner-radius" id="curveCornerRadiusRow">圆角半径 <input id="curveCornerRadius" type="number" min="0" max="10000" step="1" value="0"><span>px</span></label>
+                <div class="curve-corner-radius" id="curveCornerRadiusRow">
+                  <label for="curveCornerRadiusRange">圆角半径</label>
+                  <input id="curveCornerRadiusRange" type="range" min="0" max="100" step="1" value="0" aria-label="圆角半径滑块">
+                  <input id="curveCornerRadius" type="number" min="0" max="100" step="1" value="0" aria-label="圆角半径数值">
+                  <span>px</span>
+                </div>
                 <div class="row-gap">
                   <button class="text-btn" id="btnCurveClose" data-act="curveOp" data-arg="close" title="首尾相连形成闭合路径">闭合路径</button>
                   <button class="text-btn" id="btnCurveOpen" data-act="curveOp" data-arg="open" title="断开首尾连接">断开路径</button>

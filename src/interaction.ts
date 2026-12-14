@@ -1428,7 +1428,17 @@ export function updateCurveNodePanel(el: CanvasElement | null): void {
     });
     const corner = c.nodes[i];
     const radiusInput = $('curveCornerRadius') as HTMLInputElement | null;
-    if (radiusInput && corner) radiusInput.value = String(Math.round((corner.radius || 0) * Math.max(1, Math.min(el.w, el.h))));
+    const radiusRange = $('curveCornerRadiusRange') as HTMLInputElement | null;
+    if (radiusInput && radiusRange && corner) {
+        const shortSide = Math.max(1, Math.min(el.w, el.h));
+        const maxRadius = Math.max(1, Math.floor(shortSide / 2));
+        const radius = Math.min(maxRadius, Math.round((corner.radius || 0) * shortSide));
+        radiusInput.max = String(maxRadius);
+        radiusRange.max = String(maxRadius);
+        radiusInput.value = String(radius);
+        radiusRange.value = String(radius);
+        radiusInput.disabled = radiusRange.disabled = !!el.locked;
+    }
     const cornerToggle = $('curveCornerToggle');
     if (cornerToggle) {
         cornerToggle.textContent = corner?.radius ? '直角' : '圆角';
