@@ -598,7 +598,9 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
             path.setAttribute('fill', fd ? fd.ref : 'none');
             path.setAttribute('stroke', sg ? `url(#csg_${el.id})` : ln.color);
             path.setAttribute('stroke-width', String(curveStrokeOn(el) ? ln.width : 0));
-            path.setAttribute('stroke-linecap', 'round');
+            // Open pen paths terminate exactly at their anchor (important for snapped endpoints).
+            // Keep round joins so corners inside the path remain smooth.
+            path.setAttribute('stroke-linecap', c.closed ? 'round' : 'butt');
             path.setAttribute('stroke-linejoin', 'round');
             const dash = lineDashArray(ln);
             if (dash) path.setAttribute('stroke-dasharray', dash);

@@ -192,7 +192,8 @@ export function buildSVG(opts: SVGExportOpts): string {
                 defs.push(strokeDefMarkup('cs' + i, el.stroke.gradient));
                 strokeRef = `url(#cs${i})`;
             }
-            inner = `<path d="${curvePathD(el.curve, el.w, el.h)}" fill="${fd ? fd.ref : 'none'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="round"${dash}/>`;
+            const linecap = el.curve?.closed ? 'round' : 'butt';
+            inner = `<path d="${curvePathD(el.curve, el.w, el.h)}" fill="${fd ? fd.ref : 'none'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="${linecap}" stroke-linejoin="round"${dash}/>`;
         } else if (el.image && state.assets[el.image.assetId]) {
             const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
             const fit = imageFitOf(el.image);
