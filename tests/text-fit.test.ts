@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 // utils / model / state 存在循环依赖，以 state 为入口先加载
 import '../src/state';
 import { makeText } from '../src/model';
-import { autoTextCap, AUTO_TEXT_MAX_WIDTH, textLineHeight, normalizeRunText } from '../src/text-baseline';
+import { autoTextCap, AUTO_TEXT_MAX_WIDTH, textLineHeight, textInkPadding, normalizeRunText } from '../src/text-baseline';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -77,6 +77,30 @@ describe('段落文本行间距调整功能', () => {
 
     it('样式刷复制文本时同步行间距', () => {
         expect(read('../src/selectiontools.ts')).toContain('t.lineSpacing = s.lineSpacing;');
+    });
+});
+
+describe('自动文本框为字形墨迹留出空间', () => {
+    it('按 CSS 基线计算上下墨迹留白', () => {
+        // 30px 行高 1.2：行框 36、基线 30（字体盒 ascent 32 / descent 8 居中）
+        // 末行降部墨迹 8 → 底部越出 2px；首行升部 24 < 30 → 顶部无需留白
+        expect(textInkPadding(36, 30, 24, 8)).toEqual({ top: 0, bottom: 2 });
+        // 行高极小时基线偏下到 16.5：升部 20 / 降部 8 上下都越出行框
+        expect(textInkPadding(9, 16.5, 20, 8)).toEqual({ top: 3.5, bottom: 15.5 });
+        // 行高充足时不留多余空白
+        expect(textInkPadding(36, 30, 21, 4)).toEqual({ top: 0, bottom: 0 });
+    });
+
+    it('自动尺寸、编辑器渲染与导出共用同一份墨迹留白', () => {
+        const render = read('../src/render.ts');
+        expect(render).toContain('export function textInkFit(el: CanvasElement, lines?: TextLine[])');
+        expect(render).toContain('if (ink.padTop > 0) para.style.paddingTop = ink.padTop');
+        expect(render).toContain('const needH = round2(Math.max(lh, lines.length * lh + paraBreaks * t.paraSpacing) + ink.padTop + ink.padBottom);');
+        const exporter = read('../src/exporter.ts');
+        expect(exporter).toContain('const ink = textInkFit(el, lines);');
+        expect(exporter).toContain('let y = ink.padTop;');
+        const vector = read('../src/vector-export.ts');
+        expect(vector).toContain('let lineY = ink.padTop;');
     });
 });
 

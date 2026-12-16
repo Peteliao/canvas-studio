@@ -220,6 +220,8 @@ export function updateTextStyle(prop: string, explicitValue?: string): void {
         applyAutoSize(e);
         syncElement(e.id);
         updateTextStats(e);
+        // 字体子集异步加载完成后按真实字体度量重测（含墨迹留白）
+        if (prop === 'font' || prop === 'weight' || prop === 'bold') refitTextAfterFonts(e);
     });
     if (els.length === 1) updatePropPanel(els[0]);
     scheduleCommit();

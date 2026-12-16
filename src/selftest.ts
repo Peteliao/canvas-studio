@@ -12,7 +12,7 @@ import { buildSVG, buildPDF } from './vector-export';
 import { SHAPE_PARAM_SPECS, shapePoints, shapeClipPath, sanitizeShapeParams } from './shapes';
 import { getAABB, setPivot, elementLocalToWorld, elementWorldToLocal } from './geometry';
 import { mirrorElementThroughAxis } from './mirror-geometry';
-import { textMeasureCtx, canvasTextWidth, applyAutoSize, repairTextFit, renderAll, syncElement, buildNode, rememberTextAutoMode } from './render';
+import { textMeasureCtx, canvasTextWidth, applyAutoSize, repairTextFit, renderAll, syncElement, buildNode, rememberTextAutoMode, textInkFit } from './render';
 import { layoutText, exportBoundsFor, textStrokeLayers } from './exporter';
 import { bucketColor, elementSlotColor, applyBucketColor } from './bucket';
 import { neighborGapsFor, alignmentMeasures, drawMeasure } from './measure';
@@ -669,6 +669,26 @@ export function runSelfTest(): void {
         assert(fixed.h >= fixedLines.length * fixed.text!.fontSize * fixed.text!.lineHeight - 1, '固定尺寸下超出内容未自动增高');
         assert(fixed.w === 120, '自适应高度不应改变固定宽度');
         return lines.length + ' 行 · 自动高度生效 · 固定宽度内容超出自动增高';
+    });
+    check('自动文本框包住字形墨迹', () => {
+        const el = buildElement('text', 0, 0);
+        el.text = makeText({ runs: [{ text: 'Brave Your Height / gjy' }] });
+        applyAutoSize(el);
+        const lh = el.text!.fontSize * el.text!.lineHeight;
+        const ink = textInkFit(el);
+        assert(el.h >= lh + ink.padTop + ink.padBottom - 0.02, '自动高度未计入字形溢出留白');
+        const d = buildNode(el);
+        const para = d.querySelector<HTMLElement>('.text-content .text-para');
+        const padTop = para ? parseFloat(para.style.paddingTop || '0') : -1;
+        assert(!!para && Math.abs(padTop - ink.padTop) < 0.05, '文本层未按墨迹留白下移');
+        el.text!.lineHeight = 0.3;
+        el.text!.runs[0].text = 'Hg中文';
+        applyAutoSize(el);
+        const tight = textInkFit(el);
+        const tightLh = el.text!.fontSize * el.text!.lineHeight;
+        assert(tight.padTop > 0 && tight.padBottom > 0, '极小行高未计算上下留白');
+        assert(el.h >= tightLh + tight.padTop + tight.padBottom - 0.02, '极小行高未扩高');
+        return '降部 / 升部墨迹留白 · 编辑器与选框一致';
     });
     check('外部文本尺寸自动修复', () => {
         const el = buildElement('text', 0, 0);

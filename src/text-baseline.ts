@@ -8,6 +8,14 @@ export function textLineBaseline(fontSize: number, lineHeight: number, ascent: n
 export function textLineHeight(fontSize: number, lineHeight: number, lineSpacing = 0): number {
     return fontSize * lineHeight + lineSpacing;
 }
+/** 字形墨迹超出行框的上下留白：baseline 为行框顶到基线的距离（CSS 半行距规则），
+ *  firstInkAscent / lastInkDescent 为首行/末行字形墨迹相对基线的上下高度 */
+export function textInkPadding(lh: number, baseline: number, firstInkAscent: number, lastInkDescent: number): { top: number; bottom: number } {
+    return {
+        top: Math.max(0, firstInkAscent - baseline),
+        bottom: Math.max(0, baseline + lastInkDescent - lh)
+    };
+}
 
 /** 自动宽高文本框的最大宽度：超过即改为定宽换行 + 自动高度，避免选取框撑满画布 */
 export const AUTO_TEXT_MAX_WIDTH = 600;

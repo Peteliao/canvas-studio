@@ -4,7 +4,7 @@ import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, sampleGradientStop, wavyDashSpec, wavyGeom } from './style';
 import { capShaftInset, drawLineCaps, lineCapPaint } from './linecaps';
-import { canvasTextWidth, repairTextFit, measureTextDom } from './render';
+import { canvasTextWidth, repairTextFit, measureTextDom, textInkFit } from './render';
 import { textLineBaseline, textLineHeight, normalizeRunText } from './text-baseline';
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
@@ -117,7 +117,8 @@ export function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, m
     ctx.textAlign = 'left';
     ctx.lineJoin = 'round';
     const lines = layoutText(el, maxW, (run, text) => canvasTextWidth(ctx, t, run, text));
-    let y = 0;
+    const ink = textInkFit(el, lines);
+    let y = ink.padTop;
     lines.forEach((tokens, lineIndex) => {
         if (lineIndex > 0 && tokens.paraStart) y += t.paraSpacing;
         const inset = tokens.paraStart ? Math.min(t.indent, el.w) : 0;

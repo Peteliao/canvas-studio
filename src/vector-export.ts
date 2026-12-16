@@ -4,7 +4,7 @@ import { finite, round2 } from './utils';
 import { curveFillOn, curvePathD, curveStrokeOn } from './model';
 import { fillStops, gradientDefMarkup, hexToRgba, lineHeightFor, strokeDefMarkup, wavyDashSpec, wavyGeom } from './style';
 import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
-import { canvasTextWidth, textMeasureCtx } from './render';
+import { canvasTextWidth, textInkFit, textMeasureCtx } from './render';
 import { layoutText } from './exporter';
 import { textLineHeight } from './text-baseline';
 import type { ExportBounds } from './export-bounds';
@@ -89,10 +89,11 @@ export function buildSVG(opts: SVGExportOpts): string {
             const t = el.text!;
             const ctx = textMeasureCtx();
             const lines = layoutText(el, el.w, (run, text) => canvasTextWidth(ctx, t, run, text));
+            const ink = textInkFit(el, lines);
             const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);
             const buildSpans = (mask: boolean, maskFill = '#fff'): string => {
                 const out: string[] = [];
-                let lineY = 0;
+                let lineY = ink.padTop;
                 lines.forEach((tokens, li) => {
                     if (li > 0 && tokens.paraStart) lineY += t.paraSpacing;
                     const inset = tokens.paraStart ? Math.min(t.indent, el.w) : 0;

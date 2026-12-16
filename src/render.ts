@@ -1,6 +1,6 @@
 /* DOM 渲染层：模型 → 画布节点 */
 import { SVG_NS, STROKE_SVG_TYPES } from './constants';
-import type { CanvasElement, LineSpec, StrokeGradient, TextRun, TextStyle, TextSizeMode } from './types';
+import type { CanvasElement, LineSpec, StrokeGradient, TextLine, TextRun, TextStyle, TextSizeMode } from './types';
 import { curveNodeIndices } from './curve-node-selection';
 import { state, nodeMap } from './state';
 import { $, iconEl, round2 } from './utils';
@@ -8,7 +8,7 @@ import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDash
 import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor, gradientToFill, lineDashMask, lineDotMask, wavyGradientDataURI } from './style';
 import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { fillDefs } from './vector-export';
-import { autoTextCap, textLineHeight, normalizeRunText } from './text-baseline';
+import { autoTextCap, textInkPadding, textLineBaseline, textLineHeight, normalizeRunText } from './text-baseline';
 import { fontForRun, layoutText, textStrokeLayers } from './exporter';
 import { finishTextEdit } from './richtext';
 import { scheduleCommit } from './history';
@@ -152,6 +152,9 @@ export function renderRuns(container: HTMLElement, el: CanvasElement): void {
     }
     let para: HTMLElement = document.createElement('div');
     para.className = 'text-para';
+    // 行高小于字体盒时升部/降部会越出行框：整段下移，避免被选框与 overflow 裁切
+    const ink = textInkFit(el);
+    if (ink.padTop > 0) para.style.paddingTop = ink.padTop + 'px';
     container.appendChild(para);
     const newPara = (): void => {
         para = document.createElement('div');
@@ -205,6 +208,47 @@ export function canvasTextWidth(ctx: CanvasRenderingContext2D, t: TextStyle, run
     for (const ch of text) w += ctx.measureText(ch).width + t.letterSpacing;
     return w;
 }
+/** 字体盒上升/下降部（优先 fontBoundingBox，回退 actual 与经验比例） */
+function fontBoxMetrics(ctx: CanvasRenderingContext2D, font: string, fontSize: number): { ascent: number; descent: number } {
+    ctx.font = font;
+    const m = ctx.measureText('中文Hg');
+    return {
+        ascent: m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || fontSize * 0.85,
+        descent: m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || fontSize * 0.15
+    };
+}
+export interface TextInkFit { padTop: number; padBottom: number; }
+/** 自动文本框的墨迹留白：CSS 半行距基线 + 首/末行字形实际墨迹，
+ *  防止行高小于字体盒时降部（g/y）或极小行高时升部越出选框被裁切 */
+export function textInkFit(el: CanvasElement, lines?: TextLine[]): TextInkFit {
+    const t = el.text!;
+    if (!t || el.legacyTextLayoutPreserved) return { padTop: 0, padBottom: 0 };
+    const ctx = textMeasureCtx();
+    const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);
+    const fonts = new Set<string>([`${t.fontWeight} ${t.fontSize}px ${t.fontFamily}`]);
+    t.runs.forEach(run => { if (run.text) fonts.add(fontForRun(run, t)); });
+    let baseline = 0;
+    fonts.forEach(font => {
+        const { ascent, descent } = fontBoxMetrics(ctx, font, t.fontSize);
+        baseline = Math.max(baseline, textLineBaseline(t.fontSize, t.lineHeight + t.lineSpacing / Math.max(1, t.fontSize), ascent, descent));
+    });
+    const rowLines = lines || layoutText(el, t.sizeMode === 'autoWH' ? 1e9 : Math.max(1, el.w),
+        (run, text) => canvasTextWidth(ctx, t, run, text));
+    const inkExtent = (line: TextLine | undefined, side: 'ascent' | 'descent'): number => {
+        let ink = 0;
+        (line || []).forEach(tok => {
+            if (!tok.text.trim()) return;
+            ctx.font = fontForRun(tok.run, t);
+            const m = ctx.measureText(tok.text);
+            ink = Math.max(ink, side === 'ascent' ? (m.actualBoundingBoxAscent || 0) : (m.actualBoundingBoxDescent || 0));
+            if (side === 'descent' && tok.run.underline) ink = Math.max(ink, t.fontSize * 0.14 + Math.max(1, t.fontSize / 16));
+        });
+        return ink;
+    };
+    const pad = textInkPadding(lh, baseline,
+        inkExtent(rowLines[0], 'ascent'), inkExtent(rowLines[rowLines.length - 1], 'descent'));
+    return { padTop: pad.top, padBottom: pad.bottom };
+}
 /** 斜体字形右伸超出 advance width 的部分，按最大字号限制上限 */
 function italicRightOverhang(t: TextStyle): number {
     const ctx = textMeasureCtx();
@@ -246,7 +290,8 @@ export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
             el.w = cap;
         } else {
             const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
-            const needH = round2(Math.max(lh, lines.length * lh + paraBreaks * t.paraSpacing));
+            const ink = textInkFit(el, lines);
+            const needH = round2(Math.max(lh, lines.length * lh + paraBreaks * t.paraSpacing) + ink.padTop + ink.padBottom);
             // 居中/右对齐时以对侧为锚补偿 x，自动紧贴不移动文字视觉位置
             if (nw !== el.w && (t.align === 'center' || t.align === 'right')) {
                 el.x = round2(el.x + (t.align === 'center' ? (el.w - nw) / 2 : el.w - nw));
@@ -262,9 +307,11 @@ export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
     const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
     // 自动高度按导出排版行数计算；固定尺寸才用 DOM 高度兜底，防止手动框裁切
     const layoutH = lines.length * lh + paraBreaks * t.paraSpacing;
+    const ink = textInkFit(el, lines);
+    const inkH = layoutH + ink.padTop + ink.padBottom;
     const needH = mode === 'fixed'
-        ? round2(Math.max(lh, measureTextDom(el, maxW).h, layoutH))
-        : round2(Math.max(lh, layoutH));
+        ? round2(Math.max(lh, measureTextDom(el, maxW).h, inkH))
+        : round2(Math.max(lh, inkH));
     if (mode === 'autoH' || needH > el.h || (shrinkFixed && needH < el.h)) el.h = needH;
 }
 
