@@ -5,7 +5,7 @@ import { state } from './state';
 import { $, toast, uid, deepCopy, round2, visibleModalId } from './utils';
 import { decodeImageFile, isImageFile } from './imageimport';
 import { insertDecodedImage } from './image';
-import { validateElement, selectedEls, nextZIndex, buildElement, makeText } from './model';
+import { validateElement, selectedEls, nextZIndex, buildElement, makeText, rekeyLightClones } from './model';
 import { renderAll } from './render';
 import { setSelection } from './selection';
 import { commit } from './history';
@@ -40,12 +40,23 @@ export async function copyToClipboardSystem(): Promise<void> {
 function pasteElements(src: readonly CanvasElement[], inPlace = false): void {
     if (!src.length) { toast('剪贴板中没有可粘贴的元素', 'error'); return; }
     const offset = inPlace ? 0 : 20;
+    const idMap = new Map<string, string>();
     const clones = src.map(e => {
         const c = validateElement(deepCopy(e));
         c.id = uid('el'); c.x = round2(c.x + offset); c.y = round2(c.y + offset);
         c.zIndex = nextZIndex(); c.locked = false;
         c.groupId = null; c.linkId = null;
-        c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null; return c;
+        c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null;
+        idMap.set(e.id, c.id);
+        return c;
+    });
+    // 光组副本：重生成 groupId、按位移平移 origin/target，并映射 bindId / clipId
+    rekeyLightClones(clones, src, idMap);
+    clones.forEach(c => {
+        if (c.clipId) {
+            if (idMap.has(c.clipId)) c.clipId = idMap.get(c.clipId)!;
+            else delete c.clipId;
+        }
     });
     state.model.elements.push(...clones);
     renderAll(); setSelection(clones.map(c => c.id)); commit();

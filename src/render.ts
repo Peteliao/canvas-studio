@@ -4,7 +4,7 @@ import type { CanvasElement, LineSpec, StrokeGradient, TextLine, TextRun, TextSt
 import { curveNodeIndices } from './curve-node-selection';
 import { state, nodeMap } from './state';
 import { $, iconEl, round2 } from './utils';
-import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDashArray, curveNodeHasIn, curveNodeHasOut } from './model';
+import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDashArray, curveNodeHasIn, curveNodeHasOut, expandAtomicUnits } from './model';
 import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor, gradientToFill, lineDashMask, lineDotMask, wavyGradientDataURI } from './style';
 import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { fillDefs } from './vector-export';
@@ -18,9 +18,10 @@ import { shapeClipPath } from './shapes';
 import { scheduleAlignHighlight } from './alignguide';
 import { refreshRotateMarks } from './rotatemarks';
 import { svgAssetURL } from './svg-edit';
-import { drawTransparencyGuides, transparencyMaskCSS, visualFill } from './transparency';
+import { drawTransparencyGuides, transparencyMaskCSS, visualFill, hasLightArcMask, lightArcMaskCSS } from './transparency';
 import { clipMaskIdSet, clipMaskOf, clipPathD, clipPointsForTarget } from './clip-mask';
 import { fitBackgroundSize, imageFitOf } from './image-fit';
+import { lightBlurPx } from './light-blur';
 
 export function buildNode(el: CanvasElement): HTMLDivElement {
     const d = document.createElement('div');
@@ -579,7 +580,31 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
             ss.maskRepeat = 'no-repeat'; ss.webkitMaskRepeat = 'no-repeat';
         }
         const filter = shapeFilter(el);
-        if (filter) ss.filter = filter;
+        const blur = el.light ? `blur(${lightBlurPx(el.light)}px)` : '';
+        const inner = d.querySelector<HTMLElement>('.clip-inner');
+        // 两类情况把高斯模糊提到外层 .clip-inner（连同描边叠加层一起模糊）：
+        // 1) 多边形形状用 clip-path 裁形（如聚光灯光锥梯形）：clip-path 在 filter 之后生效，会把模糊边缘切硬；
+        // 2) 绑定轮廓逆光：填充已关闭，光晕来自外侧描边，必须让描边叠加层也被模糊
+        const boundRimGlow = !!el.light && el.light.kind === 'rim' && el.light.role === 'rim' && !!el.light.bindId;
+        if (blur && inner && (clip || boundRimGlow)) {
+            ss.filter = filter;
+            inner.style.filter = blur;
+        } else {
+            if (inner) inner.style.filter = '';
+            const combined = [filter, blur].filter(Boolean).join(' ');
+            if (combined) ss.filter = combined;
+        }
+        // 轮廓逆光：开口月牙弧光遮罩（与 blur 叠加，模糊后仍保持偏心弧光）；绑定后清除旧遮罩
+        if (hasLightArcMask(el)) {
+            const arcMask = lightArcMaskCSS(el, el.w, renderH);
+            ss.maskImage = arcMask; ss.webkitMaskImage = arcMask;
+            ss.maskSize = '100% 100%'; ss.webkitMaskSize = '100% 100%';
+            ss.maskRepeat = 'no-repeat'; ss.webkitMaskRepeat = 'no-repeat';
+        } else if (el.light) {
+            ss.maskImage = ''; ss.webkitMaskImage = '';
+            ss.maskSize = ''; ss.webkitMaskSize = '';
+            ss.maskRepeat = ''; ss.webkitMaskRepeat = '';
+        }
     }
 
     const ov = d.querySelector<SVGSVGElement>('.stroke-overlay');
@@ -776,6 +801,9 @@ export function renderAll(): void {
     scheduleAlignHighlight();
 }
 export function applySelectionClasses(): void {
+    // 多部件光组 / 原生组合按原子联动单元整体选中：任一成员在选区内即补齐其余成员
+    const unitIds = expandAtomicUnits(state.selection);
+    if (unitIds.length !== state.selection.length || unitIds.some((id, i) => id !== state.selection[i])) state.selection = unitIds;
     const restored = syncSelectionFitOnce();
     const set = new Set(state.selection);
     const solo = state.selection.length === 1 ? state.selection[0] : null;

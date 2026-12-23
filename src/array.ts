@@ -2,7 +2,7 @@
 import { state } from './state';
 import type { CanvasElement } from './types';
 import { $, round2, toast, uid, deepCopy } from './utils';
-import { nextZIndex, selectedEls, validateElement, sanitizeClipLinks } from './model';
+import { nextZIndex, rekeyLightClones, selectedEls, validateElement, sanitizeClipLinks } from './model';
 import { selectionAABB } from './geometry';
 import { renderAll } from './render';
 import { setSelection } from './selection';
@@ -19,7 +19,7 @@ export function openArrayModal(): void {
 function cloneForOffset(src: CanvasElement[], offset: ArrayOffset): CanvasElement[] {
     const idMap = new Map(src.map(e => [e.id, uid('el')]));
     const groupMap = new Map<string, string>();
-    return src.map(e => {
+    const clones = src.map(e => {
         const c = deepCopy(e);
         c.id = idMap.get(e.id)!;
         c.x = round2(c.x + offset.x);
@@ -38,6 +38,8 @@ function cloneForOffset(src: CanvasElement[], offset: ArrayOffset): CanvasElemen
         }
         return validateElement(c);
     });
+    rekeyLightClones(clones, src, idMap);
+    return clones;
 }
 
 export function applyArrayDuplicate(): void {

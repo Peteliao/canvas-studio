@@ -1,7 +1,7 @@
 /* 选择 */
 import { state } from './state';
 import { $, setIcon, toast } from './utils';
-import { getEl, selectedEls } from './model';
+import { atomicUnitKey, expandAtomicUnits, getEl, selectedEls } from './model';
 import { lineHeightFor } from './style';
 import { selectionAABB } from './geometry';
 import { applySelectionClasses } from './render';
@@ -15,8 +15,9 @@ import { syncSelectionTools, refreshMeasure } from './selectiontools';
 
 function groupUnitIds(id: string): string[] {
     const el = getEl(id);
-    if (!el || !el.groupId) return [id];
-    return state.model.elements.filter(e => e.groupId === el.groupId).map(e => e.id);
+    const key = atomicUnitKey(el);
+    if (!key) return [id];
+    return state.model.elements.filter(e => atomicUnitKey(e) === key).map(e => e.id);
 }
 
 function refreshGeoRatio(): void {
@@ -32,7 +33,7 @@ function refreshGeoRatio(): void {
 }
 export function setSelection(ids: string[]): void {
     const valid = ids.filter(id => !!getEl(id));
-    state.selection = expandGroupIds(valid);
+    state.selection = expandAtomicUnits(expandGroupIds(valid));
     state.transformMode = false;
     refreshGeoRatio();
     applySelectionClasses();

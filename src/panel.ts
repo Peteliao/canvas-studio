@@ -12,6 +12,7 @@ import { refreshStudioUI } from './tools';
 import { syncStyleControls, defaultStrokeStops } from './swatches';
 import { syncPaintStrokeWidth } from './railstroke';
 import { syncShapeParamPanel } from './shapepanel';
+import { syncLightPanel } from './lightpanel';
 import { syncLinkTools } from './linked';
 import { renderComponentLibrary } from './components';
 import { defaultTransparency, drawTransparencyGuides, supportsTransparency } from './transparency';
@@ -280,6 +281,7 @@ export function updatePropPanel(el: CanvasElement | null): void {
         updateTextStats(el);
     }
     syncShapeParamPanel(el);
+    syncLightPanel();
 }
 export function updateUI(): void {
     const n = state.selection.length;
@@ -332,6 +334,7 @@ export function updateUI(): void {
         $('appearanceBlock').style.display = 'block';
         $<HTMLSelectElement>('elBgType').disabled = false;
         syncShapeParamPanel(null);
+        syncLightPanel();
     }
     syncStyleControls();
 }

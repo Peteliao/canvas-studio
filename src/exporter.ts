@@ -9,11 +9,12 @@ import { textLineBaseline, textLineHeight, normalizeRunText } from './text-basel
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
 import { buildPDF, buildSVG } from './vector-export';
+import { lightBlurPx } from './light-blur';
 import { buildPDFDocument } from './pdf-core';
 import { batchExport, updateExportSummary } from './actions';
 import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds } from './export-bounds';
 import { svgAssetURL } from './svg-edit';
-import { transparencyStops, visualFill } from './transparency';
+import { transparencyStops, visualFill, hasLightArcMask, lightArcMaskPaths } from './transparency';
 import { clipMaskIdSet, clipMaskOf, clipPointsForTarget } from './clip-mask';
 import { fitDrawRect, imageFitOf } from './image-fit';
 import type { ExportBounds } from './export-bounds';
@@ -309,8 +310,12 @@ async function drawElementContent(c: CanvasRenderingContext2D, el: CanvasElement
 
 export async function drawExportElement(ctx: CanvasRenderingContext2D, el: CanvasElement, originX?: number, originY?: number): Promise<void> {
     const h = el.type === 'line' ? lineHeightFor(el) : el.h;
+    // Canvas 的 ctx.filter blur 以设备像素计、不随 CTM 缩放：按导出倍率补偿，2x/3x 导出才与画布同观感
+    const sc = ctx.__exportScale || 1;
     ctx.save();
     ctx.globalAlpha = el.opacity;
+    // 光照羽化 = 真实高斯模糊（PDF 走同一套光栅链路）
+    if (el.light) ctx.filter = `blur(${lightBlurPx(el.light) * sc}px)`;
     if (el.blendMode && el.blendMode !== 'normal' && EXPORT_BLEND[el.blendMode]) {
         ctx.globalCompositeOperation = EXPORT_BLEND[el.blendMode];
     }
@@ -361,6 +366,35 @@ export async function drawExportElement(ctx: CanvasRenderingContext2D, el: Canva
             oc.globalCompositeOperation = 'source-over';
         } catch (err) { console.warn('遮罩渲染失败', (err as Error).message); }
         ctx.drawImage(off, 0, 0, el.w, el.h);
+    } else if (hasLightArcMask(el)) {
+        // 轮廓逆光：开口月牙弧光 —— 先按导出倍率画到离屏画布，再用与 DOM / SVG 同参数的羽化遮罩 destination-in 裁切；
+        // 外层 ctx.filter 在合成时再对结果做高斯模糊，所以弧光外圈不会被离屏画布边界切平
+        const sc = ctx.__exportScale || 1;
+        const w = Math.max(1, Math.round(el.w)), hh = Math.max(1, Math.round(h));
+        const off = document.createElement('canvas');
+        off.width = Math.max(1, Math.round(w * sc)); off.height = Math.max(1, Math.round(hh * sc));
+        const oc = off.getContext('2d');
+        if (!oc) throw new Error('Canvas 2D context unavailable');
+        oc.scale(sc, sc);
+        await drawElementContent(oc, el);
+        const paths = lightArcMaskPaths(el, el.w, h);
+        if (paths) {
+            // 遮罩先羽化再取交集：与 CSS mask-image / SVG <mask> 里的 feGaussianBlur 保持一致
+            const mc = document.createElement('canvas');
+            mc.width = off.width; mc.height = off.height;
+            const mctx = mc.getContext('2d');
+            if (mctx) {
+                mctx.scale(sc, sc);
+                mctx.filter = `blur(${paths.blur * sc}px)`;
+                mctx.fillStyle = '#000';
+                mctx.fill(new Path2D(paths.d));
+                oc.setTransform(1, 0, 0, 1, 0, 0);
+                oc.globalCompositeOperation = 'destination-in';
+                oc.drawImage(mc, 0, 0);
+                oc.globalCompositeOperation = 'source-over';
+            }
+        }
+        ctx.drawImage(off, 0, 0, el.w, h);
     } else {
         await drawElementContent(ctx, el);
     }

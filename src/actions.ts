@@ -43,6 +43,7 @@ import { addImage, handleImageUpload, updateImageFit } from './image';
 import { saveSettings } from './db';
 import { syncTransform, syncElement, repairTextFit, renderAll } from './render';
 import { bindShapeParamControls } from './shapepanel';
+import { bindLightPanelControls } from './lightpanel';
 import { isInputActive } from './shortcuts';
 import { createComponentFromSelection, detachSelectedComponents } from './components';
 import { showTextInventory, copyTextItem, copyAllProjectText, copySelectedProjectText, renderTextInventory, replaceProjectTextInModel, findQuery } from './text-inventory';
@@ -547,6 +548,7 @@ export function bindDelegates(): void {
     // 菜单触发器（阻止冒泡，避免被全局 click 关闭）
     bindMenus();
     bindShapeParamControls();
+    bindLightPanelControls();
 }
 
 /* -------------------- 触屏与可访问性 -------------------- */

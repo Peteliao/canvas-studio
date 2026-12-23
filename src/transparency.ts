@@ -5,11 +5,97 @@ import { getEl } from './model';
 import { getAABB } from './geometry';
 import { clamp, finite, round2 } from './utils';
 import { fillStops, fillToCSS, mixHex } from './style';
+import { drawLightRig } from './lightrig';
 import type { CanvasElement, Fill, GradientStop, Point, TransparencyGradient } from './types';
 
 /** 线条与图片没有可渐变填充区域，透明工具不接管；文字通过遮罩支持 */
 export function supportsTransparency(el: CanvasElement): boolean {
     return el.type !== 'line' && el.type !== 'image';
+}
+
+/** 轮廓逆光：开口月牙弧光遮罩是否生效（未绑定、且已设置 arc 参数） */
+export function hasLightArcMask(el: CanvasElement): boolean {
+    const a = el.light?.arc;
+    if (!a || el.light?.bindId) return false;
+    return el.type !== 'line' && el.type !== 'image' && el.type !== 'curve' && el.type !== 'text';
+}
+
+/** 月牙弧光遮罩几何（比例均相对元素框 w / h） */
+export interface ArcMaskGeom {
+    /** 外椭圆中心（相对元素框的比例） */
+    cx: number; cy: number;
+    /** 外椭圆半径（相对宽 / 高的比例） */
+    rx: number; ry: number;
+    /** 内椭圆中心（朝开口方向偏移，让月牙在背面最厚、向开口两端收尖） */
+    icx: number; icy: number;
+    /** 内椭圆半径 */
+    irx: number; iry: number;
+    /** 起始角与扫过角（度，顺时针，0° 指向右侧） */
+    start: number; sweep: number;
+}
+
+/**
+ * 由弧光参数推导月牙遮罩几何：
+ * 外椭圆半径取 0.66（盖过圆形元素半径 0.5 + 羽化外扩），内椭圆半径 0.28 + 0.12×偏心率，
+ * 偏心率越大月牙越细、内椭圆朝开口方向偏移越大（月牙在背面最厚、向开口两端收尖）。
+ */
+export function lightArcGeom(el: CanvasElement): ArcMaskGeom | null {
+    if (!hasLightArcMask(el)) return null;
+    const arc = el.light!.arc!;
+    const ecc = clamp(arc.eccentricity, 0, 1);
+    const mid = (arc.start + arc.sweep / 2) * Math.PI / 180;
+    const gapRad = mid + Math.PI; // 开口（面向光源）方向
+    const outer = 0.66;
+    const inner = 0.34 + 0.14 * ecc;
+    const shift = 0.12 * ecc;
+    return {
+        cx: 0.5, cy: 0.5,
+        rx: outer, ry: outer,
+        icx: 0.5 + Math.cos(gapRad) * shift,
+        icy: 0.5 + Math.sin(gapRad) * shift,
+        irx: inner, iry: inner,
+        start: arc.start, sweep: arc.sweep
+    };
+}
+
+function arcPoint(cx: number, cy: number, rx: number, ry: number, deg: number): Point {
+    const r = deg * Math.PI / 180;
+    return { x: cx + rx * Math.cos(r), y: cy + ry * Math.sin(r) };
+}
+
+/** 月牙弧光遮罩柔化半径（px）：让遮罩边缘柔和过渡，避免硬切出「剪纸」弧边 */
+export function lightArcMaskBlur(w: number, h: number): number {
+    return round2(clamp(Math.min(w, h) * 0.05, 4, 18));
+}
+
+/** 月牙弧光遮罩路径（白色区域 = 可见）：外椭圆扇形减去内椭圆扇形（内椭圆可偏心） */
+export function lightArcMaskPaths(el: CanvasElement, w: number, h: number): { d: string; cx: number; cy: number; blur: number } | null {
+    const g = lightArcGeom(el);
+    if (!g) return null;
+    const cx = g.cx * w, cy = g.cy * h;
+    const rx = g.rx * w, ry = g.ry * h;
+    const icx = g.icx * w, icy = g.icy * h, irx = g.irx * w, iry = g.iry * h;
+    const start = g.start, end = g.start + g.sweep;
+    const large = g.sweep > 180 ? 1 : 0;
+    const o0 = arcPoint(cx, cy, rx, ry, start), o1 = arcPoint(cx, cy, rx, ry, end);
+    const i1 = arcPoint(icx, icy, irx, iry, end), i0 = arcPoint(icx, icy, irx, iry, start);
+    const n = (v: number): string => `${round2(v)}`;
+    const d = `M ${n(o0.x)} ${n(o0.y)} A ${n(rx)} ${n(ry)} 0 ${large} 1 ${n(o1.x)} ${n(o1.y)}`
+        + ` L ${n(i1.x)} ${n(i1.y)} A ${n(irx)} ${n(iry)} 0 ${large} 0 ${n(i0.x)} ${n(i0.y)} Z`;
+    return { d, cx, cy, blur: lightArcMaskBlur(w, h) };
+}
+
+/** 月牙弧光遮罩的 CSS mask-image（内联 SVG data URI）。
+ *  注意：CSS mask-image 对图片源按 alpha 通道取遮罩（不是亮度），所以必须透明底 + 不透明弧光路径；
+ *  黑色底 + 白色路径只在 SVG <mask>（亮度模式）与 Canvas destination-in 中成立。 */
+export function lightArcMaskCSS(el: CanvasElement, w: number, h: number): string {
+    const paths = lightArcMaskPaths(el, w, h);
+    if (!paths) return '';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${round2(w)} ${round2(h)}" preserveAspectRatio="none">`
+        + `<defs><filter id="b" x="-50%" y="-50%" width="200%" height="200%">`
+        + `<feGaussianBlur stdDeviation="${paths.blur}"/></filter></defs>`
+        + `<path d="${paths.d}" fill="#ffffff" filter="url(#b)"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
 export function defaultTransparency(): TransparencyGradient {
@@ -151,6 +237,7 @@ export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'e
 
 /** 在视口层绘制透明导线：端点拖动位置、方形手柄旋转，刻度间隔由 step 决定 */
 export function drawTransparencyGuides(): void {
+    drawLightRig();
     const layer = document.getElementById('transparencyLayer') as SVGSVGElement | null;
     if (!layer) return;
     layer.textContent = '';

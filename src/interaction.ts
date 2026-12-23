@@ -35,8 +35,15 @@ import { nearestSnapPoint, elementSnapPoints, curveNodeSnapPoint, SNAP_POINT_PX 
 import { updateLineStyle } from './styles';
 import { applyDragToTransparency, applyGuideToTransparency, defaultTransparency, drawTransparencyGuides, supportsTransparency } from './transparency';
 import { scissorCurveAtNode } from './convert-curve';
+import { applyLightRigHandle, syncBoundRimLights } from './lighting';
+import { drawLightRig } from './lightrig';
 
 type RotateInteraction = Extract<Interaction, { kind: 'rotate' }>;
+
+function rotatePointAround(p: { x: number; y: number }, c: { x: number; y: number }, cos: number, sin: number): { x: number; y: number } {
+    const dx = p.x - c.x, dy = p.y - c.y;
+    return { x: round2(c.x + dx * cos - dy * sin), y: round2(c.y + dx * sin + dy * cos) };
+}
 
 let rafPending = false;
 let pendingPointer: PointerEvent | null = null;
@@ -550,6 +557,19 @@ function onPointerDown(e: PointerEvent): void {
             return;
         }
     }
+    // 光照起点 / 目标点拖拽手柄：优先于画布元素命中
+    const lightHandle = target.closest<SVGElement>('.light-rig-handle');
+    if (lightHandle) {
+        const el = getEl(lightHandle.getAttribute('data-id') || '');
+        const handle = lightHandle.getAttribute('data-handle') as 'origin' | 'target' | null;
+        if (el && !el.locked && handle) {
+            state.interaction = { kind: 'lightrig', id: el.id, handle };
+            setInteractionCursor('grabbing');
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
+    }
     // 颜料桶下尺寸标注浮层不拦截点击，交由 bucketHitElement 穿透到下方元素
     const bucketMeasure = state.tool === 'bucket' && target.closest && target.closest('.measure-tag');
     if (!bucketMeasure && isChromeUI(target)) return;   // 点击面板不退出编辑态
@@ -925,6 +945,18 @@ function onPointerMove(e: PointerEvent | null): void {
         drawTransparencyGuides();
         return;
     }
+    if (it.kind === 'lightrig') {
+        const el = getEl(it.id);
+        if (!el || !el.light) return;
+        let p = clientToWorld(e.clientX, e.clientY);
+        if (e.ctrlKey || e.metaKey) {
+            const snap = nearestSnapPoint(p, SNAP_POINT_PX / state.zoom, new Set([el.id]));
+            if (snap) { p = { x: snap.x, y: snap.y }; drawSnapGuides(null, snap); }
+            else clearSnapGuides();
+        } else clearSnapGuides();
+        applyLightRigHandle(el, it.handle, p);
+        return;
+    }
     if (it.kind === 'box') {
         const cur = clientToWorld(e.clientX, e.clientY);
         it.current = cur;
@@ -1004,8 +1036,12 @@ function onPointerMove(e: PointerEvent | null): void {
         it.items.forEach(o => {
             const el = getEl(o.id); if (!el) return;
             el.x = round2(o.x + mx); el.y = round2(o.y + my);
+            // 光照手柄随光组整体平移，避免拖拽后回弹
+            if (el.light?.origin) { el.light.origin.x = round2(el.light.origin.x + mx); el.light.origin.y = round2(el.light.origin.y + my); }
+            if (el.light?.target) { el.light.target.x = round2(el.light.target.x + mx); el.light.target.y = round2(el.light.target.y + my); }
         });
         syncElementsTransform(it.items.map(o => o.id));
+        syncBoundRimLights(it.items.map(o => o.id));
         if (it.items.length === 1) syncGeoInputs(getEl(it.items[0].id));
         drawMeasure();
         return;
@@ -1049,6 +1085,11 @@ function onPointerMove(e: PointerEvent | null): void {
             el.y = round2(ay + (o.y - ay) * sy);
             el.w = round2(Math.max(1, o.w * sx));
             el.h = round2(Math.max(1, o.h * sy));
+            // 光照起点 / 目标点按同一锚点与缩放比同步变换
+            if (el.light) {
+                if (el.light.origin) el.light.origin = { x: round2(ax + (el.light.origin.x - ax) * sx), y: round2(ay + (el.light.origin.y - ay) * sy) };
+                if (el.light.target) el.light.target = { x: round2(ax + (el.light.target.x - ax) * sx), y: round2(ay + (el.light.target.y - ay) * sy) };
+            }
             // 角点缩放文字时同步字号（行高为比例值，保持倍数不变）
             if (corner && o.text && el.type === 'text' && el.text) {
                 const m = scaleTextMetrics(o.text, textScale);
@@ -1063,6 +1104,7 @@ function onPointerMove(e: PointerEvent | null): void {
             }
             syncElement(el.id);
         });
+        syncBoundRimLights(it.items.map(o => o.id));
         if (it.items.length === 1) syncGeoInputs(getEl(it.items[0].id));
         showSizeTooltip(e.clientX, e.clientY, Math.round(b.w * sx), Math.round(b.h * sy));
         drawMeasure();
@@ -1086,8 +1128,14 @@ function onPointerMove(e: PointerEvent | null): void {
             el.x = round2(nx - o.pivotX * o.w);
             el.y = round2(ny - o.pivotY * hh);
             el.rotation = round2(o.rotation + delta);
+            // 光照起点 / 目标点随光组一起绕中心旋转，拖拽后坐标不回弹
+            if (el.light) {
+                if (el.light.origin) el.light.origin = rotatePointAround(el.light.origin, it.center, cos, sin);
+                if (el.light.target) el.light.target = rotatePointAround(el.light.target, it.center, cos, sin);
+            }
         });
         syncElementsTransform(it.items.map(o => o.id));
+        syncBoundRimLights(it.items.map(o => o.id));
         if (it.items.length === 1) syncGeoInputs(getEl(it.items[0].id));
         const singleEl = it.single ? getEl(it.items[0].id) : null;
         const shown = singleEl ? singleEl.rotation : delta;
@@ -1253,6 +1301,9 @@ export function endInteraction(e?: PointerEvent): void {
         if (el) updatePropPanel(el);
         drawTransparencyGuides();
         commit();
+    } else if (it.kind === 'lightrig') {
+        clearSnapGuides();
+        commit();
     } else if (it.kind !== 'pan') {
         // 手动缩放后文本退出自动尺寸，避免下一帧又被内容撑回去；
         // 角点缩放是按字号等比缩放，文字仍紧贴内容，保留原自动尺寸模式
@@ -1268,6 +1319,11 @@ export function endInteraction(e?: PointerEvent): void {
             if (state.selection.length === 1) updatePropPanel(getEl(state.selection[0]));
         }
         if (it.kind === 'cnode' || it.kind === 'cctrl') updateCurveNodePanel(getEl(it.id));
+        // 拖拽 / 缩放 / 旋转带 origin/target 的光组后重绘手柄，并同步绑定轮廓
+        if (it.kind === 'drag' || it.kind === 'resize' || it.kind === 'rotate') {
+            syncBoundRimLights(state.selection);
+            drawLightRig();
+        }
         commit();
     }
     hideSizeTooltip();

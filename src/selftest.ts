@@ -2,17 +2,18 @@
 import { VERSION, DB_NAME, HEX_RE, SHADOW_PRESETS, POLYGON_POINTS, CLIP_PATHS, VECTOR_SHAPE_PRESETS, TYPES } from './constants';
 import type { CanvasElement, AABB, ElementType, CurveNode, SnapPoint } from './types';
 import { state } from './state';
-import { $, iconEl } from './utils';
+import { $, iconEl, round2 } from './utils';
 import { validateProject, snapshotJSON, makeFill, makeLine, makeStroke, makeShadow, makeText, buildElement, validateElement,
     curvePathD, curveFillOn, curveStrokeOn, validateGuide, curveSegPts, splitCubic, cubicAt, sortedElements,
-    curveNodesBox, curveLocalBox, selectedEls } from './model';
+    curveNodesBox, curveLocalBox, selectedEls, expandAtomicUnits, rekeyLightClones, sanitizeLightBindings } from './model';
 import { elementSnapPoints, nearestSnapPoint, nearestPointSnap } from './snappoints';
 import { applyEffectTint, fillToCSS, shapeFilter, lineHeightFor, wavyDashSpec, wavyDataURI, strokeOverlayMarkup, boundaryMarkup, alignZoneMarkup } from './style';
+import { LIGHT_PRESETS, LIGHT_MOODS, lightBlurPx, lightBlendForBackground, relightElement, applyLightColor, updateSelectedLights, syncBoundRimLights, lightStops, layoutParts } from './lighting';
 import { buildSVG, buildPDF } from './vector-export';
 import { SHAPE_PARAM_SPECS, shapePoints, shapeClipPath, sanitizeShapeParams } from './shapes';
 import { getAABB, setPivot, elementLocalToWorld, elementWorldToLocal } from './geometry';
 import { mirrorElementThroughAxis } from './mirror-geometry';
-import { textMeasureCtx, canvasTextWidth, applyAutoSize, repairTextFit, renderAll, syncElement, buildNode, rememberTextAutoMode, textInkFit } from './render';
+import { textMeasureCtx, canvasTextWidth, applyAutoSize, repairTextFit, renderAll, syncElement, syncTransform, buildNode, rememberTextAutoMode, textInkFit } from './render';
 import { layoutText, exportBoundsFor, textStrokeLayers } from './exporter';
 import { bucketColor, elementSlotColor, applyBucketColor } from './bucket';
 import { neighborGapsFor, alignmentMeasures, drawMeasure } from './measure';
@@ -32,6 +33,10 @@ import { togglePreview } from './tools';
 import { applySnapshot } from './history';
 
 export function runSelfTest(): void {
+    // 清理残留输入焦点，并同步一次视口变换，避免字体/布局异步完成后 DOM 与 state.pan/zoom 短暂不同步
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    syncTransform();
+    refreshRotateMarks();
     const results: { name: string; ok: boolean; detail: string }[] = [];
     const check = (name: string, fn: () => string | void): void => {
         try { const detail = fn(); results.push({ name, ok: true, detail: detail || '通过' }); }
@@ -536,6 +541,8 @@ export function runSelfTest(): void {
             el!.rotation = 35;
             syncElement(el!.id);
             setSelection([el!.id]);
+            // 强制同步一次布局，避免 CSS transform 与模型旋转差一帧导致旋转手柄 seed 取到旧位置
+            document.querySelector<HTMLElement>('.canvas-element.active .rotator')?.getBoundingClientRect();
             drawMeasure();
             const tag = document.querySelector<HTMLElement>('#measureLayer .measure-tag.angle');
             assert(!!tag, '旋转后画布未显示角度数值');
@@ -617,6 +624,195 @@ export function runSelfTest(): void {
         const svg = buildSVG({ bounds: { x: 0, y: 0, w: el.w, h: el.h }, elements: [el], transparent: true });
         assert(svg.includes('radialGradient') && svg.includes('polygon'), 'SVG 导出缺少透明渐变多边形');
         return EFFECT_PRESETS.length + ' 个预设 · 换色保留渐变与透明度';
+    });
+    check('光照效果库', () => {
+        assert(LIGHT_PRESETS.length === 5 && LIGHT_MOODS.length >= 6, '光照预设/氛围数量不足');
+        const keys = new Set<string>();
+        LIGHT_PRESETS.forEach(p => {
+            assert(!keys.has(p.key), '光照 key 重复: ' + p.key);
+            keys.add(p.key);
+            assert(p.parts.length > 0 && p.parts.every(part => TYPES.includes(part.type)), p.key + ' 部件类型未注册');
+        });
+        const el = buildElement('circle', 0, 0);
+        el.light = { kind: 'point', role: 'core', mood: 'sun', intensity: 100, feather: 60, gain: 1 };
+        relightElement(el);
+        assert(el.fill.stops.length >= 5, '光照缺少多色标衰减');
+        assert(el.fill.stops[0].alpha === 1 && el.fill.stops[el.fill.stops.length - 1].alpha === 0, '光照衰减首尾色标异常');
+        assert(lightBlurPx({ ...el.light, feather: 0 }) < lightBlurPx({ ...el.light, feather: 100 }), '羽化未映射到真实高斯模糊');
+        assert(lightBlurPx({ ...el.light, role: 'coreSharp' }) < lightBlurPx({ ...el.light, role: 'core' }), '锐利光核应保持清晰');
+        const prevBg = state.model.canvas.background;
+        state.model.canvas.background = makeFill({ mode: 'solid', color: '#ffffff' });
+        const bright = lightBlendForBackground();
+        state.model.canvas.background = makeFill({ mode: 'solid', color: '#0d1220' });
+        const dark = lightBlendForBackground();
+        state.model.canvas.background = prevBg;
+        assert(bright === 'normal' && dark === 'screen', '浅色背景混合模式适配异常');
+        // 深底（screen）下自定义色直接作为光晕色写入色标
+        el.blendMode = 'screen';
+        state.model.canvas.background = makeFill({ mode: 'solid', color: '#0d1220' });
+        assert(applyLightColor(el, '#ff00aa') && el.fill.color === '#ff00aa', '光照色板换色未命中');
+        assert(el.light.customColor === '#ff00aa', '自定义换色未写入 customColor');
+        assert(el.fill.stops.some(s => s.color.toLowerCase() === '#ff00aa'), '自定义换色未反映到色标');
+        // 自定义换色在拖动强度 / 羽化滑块后保持（只有切换氛围预设才回到预设色温）
+        const prevSelC = state.selection, prevElsC = state.model.elements;
+        el.id = 'lt_color';
+        state.model.elements = [el]; state.selection = [el.id];
+        updateSelectedLights({ intensity: 140, feather: 80 }, false);
+        assert(el.light.customColor === '#ff00aa' && el.fill.stops.some(s => s.color.toLowerCase() === '#ff00aa'), '调整强度/羽化后自定义换色丢失');
+        state.model.elements = prevElsC; state.selection = prevSelC;
+        relightElement(el);
+        // 浅底（normal）下自定义色仍生效，但会压深并降低中心纯白占比
+        el.blendMode = 'normal';
+        const lightOnBright = lightStops(el.light, undefined, true);
+        assert(lightOnBright[0].color !== '#ffffff' && lightOnBright[lightOnBright.length - 1].color !== '#ffffff', '浅底光照应降低纯白占比');
+        el.blendMode = 'normal';
+        state.model.canvas.background = prevBg;
+        assert(el.shadow && el.shadow.enabled === false, '光照应关闭冗余阴影，仅靠多色标 + 高斯模糊');
+        assert(lightBlurPx({ ...el.light, role: 'bokeh' }) < lightBlurPx({ ...el.light, role: 'core' }), 'bokeh 应使用更小模糊倍率保持光斑轮廓');
+        el.light.origin = { x: 10, y: 20 }; el.light.target = { x: 100, y: 200 }; el.light.groupId = 'lg_test';
+        const round = validateElement(JSON.parse(JSON.stringify(el)));
+        assert(round.light && round.light.kind === 'point' && round.light.mood === 'sun'
+            && round.light.origin?.x === 10 && round.light.target?.y === 200
+            && round.light.customColor === '#ff00aa' && round.light.groupId === 'lg_test', '光照参数存档往返丢失');
+        const svg = buildSVG({ bounds: { x: 0, y: 0, w: el.w, h: el.h }, elements: [el], transparent: true });
+        assert(svg.includes('radialGradient') && svg.includes('stop-opacity') && svg.includes('feGaussianBlur'), 'SVG 导出缺少真实高斯模糊与透明渐变');
+        // SVG 模糊 1:1（无 /2 减半）且滤镜区域按像素外扩（非固定 -80%/260%）
+        const std = /stdDeviation="([0-9.]+)"/.exec(svg);
+        assert(!!std && Number(std[1]) === lightBlurPx(el.light), 'SVG stdDeviation 应与 lightBlurPx 1:1 一致');
+        assert(svg.includes('filterUnits="userSpaceOnUse"') && !svg.includes('x="-80%"'), 'SVG 滤镜区域应改为按元素像素外扩');
+        const thin = buildElement('rect', 0, 0);
+        thin.w = 520; thin.h = 6;
+        thin.light = { kind: 'flare', role: 'streak', mood: 'stage', intensity: 100, feather: 68, gain: 1 };
+        relightElement(thin);
+        const thinSvg = buildSVG({ bounds: { x: 0, y: 0, w: 600, h: 40 }, elements: [thin], transparent: true });
+        const fx = /<filter id="sh0" filterUnits="userSpaceOnUse" x="(-?[0-9.]+)" y="(-?[0-9.]+)" width="([0-9.]+)" height="([0-9.]+)"/.exec(thinSvg);
+        const pad = Math.ceil(lightBlurPx(thin.light) * 3.5) + 2;
+        assert(!!fx && Number(fx[1]) === -pad && Number(fx[3]) === 520 + pad * 2 && Number(fx[4]) === 6 + pad * 2,
+            'SVG 滤镜区域未按元素实际尺寸 + 3.5σ 外扩（细长光条会被截断）');
+        const thinBlur = /stdDeviation="([0-9.]+)"/.exec(thinSvg);
+        assert(!!thinBlur && Number(thinBlur[1]) === lightBlurPx(thin.light), '细长光条 SVG 模糊未 1:1 映射');
+        // 原子联动：光组选中任一部件展开整组
+        const prevEls = state.model.elements;
+        const a1 = buildElement('circle', 0, 0), a2 = buildElement('circle', 0, 0);
+        a1.id = 'lt_a1'; a2.id = 'lt_a2';
+        a1.light = { kind: 'point', role: 'core', mood: 'sun', intensity: 100, feather: 60, gain: 1, groupId: 'lg_unit' };
+        a2.light = { kind: 'point', role: 'coreSharp', mood: 'sun', intensity: 100, feather: 60, gain: 1, groupId: 'lg_unit' };
+        state.model.elements = [a1, a2];
+        const prevSel = state.selection;
+        state.selection = ['lt_a1'];
+        const unit = expandAtomicUnits(['lt_a1']);
+        assert(unit.length === 2 && unit.includes('lt_a2'), '光组选中未展开整组原子单元');
+        state.model.elements = prevEls; state.selection = prevSel;
+        // 复制隔离：副本重生成 groupId，并按位移同步 origin/target
+        const src = buildElement('circle', 10, 10);
+        src.light = { kind: 'spot', role: 'cone', mood: 'stage', intensity: 100, feather: 60, gain: 1,
+            groupId: 'lg_src', origin: { x: 10, y: 20 }, target: { x: 100, y: 200 } };
+        const clone = JSON.parse(JSON.stringify(src));
+        clone.id = 'clone_1'; clone.x += 50; clone.y += 30;
+        rekeyLightClones([clone], [src]);
+        assert(clone.light.groupId !== 'lg_src' && !!clone.light.groupId, '复制光组未重新生成 groupId');
+        assert(clone.light.origin.x === 60 && clone.light.origin.y === 50 && clone.light.target.x === 150, '复制光组未同步 origin/target 位移');
+        // 绑定清理：目标消失时删除 bindId 与 clipId
+        const rimEl = buildElement('circle', 0, 0), target = buildElement('rect', 0, 0);
+        rimEl.id = 'rim_1'; target.id = 'tgt_1';
+        rimEl.light = { kind: 'rim', role: 'rim', mood: 'cyber', intensity: 100, feather: 74, gain: 1, bindId: 'tgt_1', groupId: 'lg_rim' };
+        rimEl.clipId = 'tgt_1';
+        const list = [rimEl, target];
+        list.splice(1, 1);
+        sanitizeLightBindings(list);
+        assert(!rimEl.light.bindId && !rimEl.clipId, '被绑定元素删除后未清理 bindId/clipId');
+        // 轮廓逆光：未绑定为开口月牙弧光遮罩（非闭口圆环），已绑定为描边外发光
+        const rimPreset = LIGHT_PRESETS.find(p => p.key === 'rim')!;
+        const arcEl = buildElement('circle', 0, 0);
+        arcEl.w = 360; arcEl.h = 360;
+        arcEl.light = { kind: 'rim', role: 'rim', mood: 'cyber', intensity: 100, feather: 74, gain: 1, arc: { start: 140, sweep: 260, eccentricity: 0.55 } };
+        relightElement(arcEl);
+        const arcSvg = buildSVG({ bounds: { x: 0, y: 0, w: 360, h: 360 }, elements: [arcEl], transparent: true });
+        assert(arcSvg.includes('<mask id="arc0"') && arcSvg.includes('fill="black"'), '轮廓逆光未生成开口月牙弧光遮罩');
+        assert(arcSvg.includes('A ') && arcSvg.includes(' Z'), '月牙弧光遮罩缺少弧线路径');
+        assert(rimPreset.parts.some(p => p.role === 'rim') && rimPreset.parts.some(p => p.role === 'rimInner'), '轮廓逆光部件缺失');
+        // 光锥 / 光线：纵向线性渐淡（顶部最亮 → 尾部全透）
+        const coneEl = buildElement('circle', 0, 0);
+        coneEl.light = { kind: 'spot', role: 'cone', mood: 'stage', intensity: 100, feather: 60, gain: 0.95 };
+        relightElement(coneEl);
+        const coneStops = coneEl.fill.stops;
+        assert(coneEl.fill.mode === 'linear' && (coneStops[0]?.alpha ?? 0) > 0.8 && (coneStops[coneStops.length - 1]?.alpha ?? 1) === 0, '聚光灯光锥应为连续线性渐淡');
+        // 氛围预设切换清空自定义色
+        const moodEl = buildElement('circle', 0, 0);
+        moodEl.light = { kind: 'point', role: 'core', mood: 'sun', intensity: 100, feather: 60, gain: 1, customColor: '#00ff00' };
+        const prevEls2 = state.model.elements, prevSel2 = state.selection;
+        moodEl.id = 'lt_mood'; state.model.elements = [moodEl]; state.selection = ['lt_mood'];
+        updateSelectedLights({ mood: 'neon' }, false);
+        assert(!moodEl.light.customColor, '切换氛围预设未清空 customColor');
+        state.model.elements = prevEls2; state.selection = prevSel2;
+        // 绑定轮廓逆光：外圈与目标同源轮廓 + 固定像素外扩；目标删除后恢复月牙弧光并解除描边
+        const bindTarget = buildElement('rect', 100, 80);
+        bindTarget.id = 'lt_bind_t'; bindTarget.w = 300; bindTarget.h = 100; bindTarget.borderRadius = 12;
+        const bindOuter = buildElement('circle', 0, 0);
+        bindOuter.id = 'lt_bind_o'; bindOuter.w = 300; bindOuter.h = 100;
+        bindOuter.light = { kind: 'rim', role: 'rim', mood: 'cyber', intensity: 100, feather: 74, gain: 1, groupId: 'lg_bind', bindId: 'lt_bind_t' };
+        bindOuter.stroke = makeStroke({ enabled: true, color: '#ffffff', width: 6, align: 'outside', style: 'solid' });
+        const bindInner = buildElement('circle', 0, 0);
+        bindInner.id = 'lt_bind_i'; bindInner.light = { kind: 'rim', role: 'rimInner', mood: 'cyber', intensity: 100, feather: 74, gain: 0.55, groupId: 'lg_bind', bindId: 'lt_bind_t' };
+        const prevEls3 = state.model.elements, prevSel3 = state.selection;
+        state.model.elements = [bindTarget, bindOuter, bindInner];
+        state.selection = [];
+        syncBoundRimLights(['lt_bind_t']);
+        const bindPad = round2(Math.max(10, Math.min(34, Math.min(300, 100) * 0.07)));
+        assert(bindOuter.type === 'rect' && bindOuter.borderRadius === 12 + bindPad, '绑定轮廓逆光外圈未镜像目标轮廓');
+        assert(bindOuter.w === 300 + bindPad * 2 && bindOuter.x === 100 - bindPad, '绑定轮廓逆光外圈未按固定像素外扩');
+        assert(bindInner.clipId === 'lt_bind_t', '绑定轮廓逆光内圈未剪切到目标轮廓');
+        state.model.elements = [bindOuter, bindInner];
+        syncBoundRimLights(['lt_bind_t']);
+        assert(!bindOuter.light.bindId && !bindInner.light.bindId, '目标删除后轮廓逆光未解绑');
+        assert(bindOuter.type === 'circle' && bindOuter.stroke.width === 0 && !!bindOuter.light.arc, '解绑后未恢复开口月牙弧光并撤销描边');
+        assert(!!bindInner.light.arc && bindInner.opacity === 1, '解绑后内缘高光未恢复开口月牙或外圈未恢复不透明度');
+        state.model.elements = prevEls3; state.selection = prevSel3;
+        // ① 未绑定轮廓逆光：relightElement 给内缘高光也补 arc，消除底部闭合虚影
+        const freeInner = buildElement('circle', 0, 0);
+        freeInner.light = { kind: 'rim', role: 'rimInner', mood: 'cyber', intensity: 100, feather: 74, gain: 0.45 };
+        relightElement(freeInner);
+        assert(!!freeInner.light.arc, '未绑定内缘高光缺少 arc 开口遮罩');
+        // ②A 绑定外圈强度滑块：opacity 随 intensity 变化
+        const strEl = buildElement('circle', 0, 0);
+        strEl.light = { kind: 'rim', role: 'rim', mood: 'cyber', intensity: 40, feather: 74, gain: 1, bindId: 'lt_bind_t' };
+        relightElement(strEl);
+        const dimOp = strEl.opacity;
+        strEl.light.intensity = 100; relightElement(strEl);
+        assert(dimOp < strEl.opacity && strEl.opacity === 1, '绑定外圈不透明度未随强度变化');
+        // ②B image / text 绑定轮廓逆光回退矩形，不套椭圆圈
+        const imgTarget = buildElement('image', 60, 40);
+        imgTarget.id = 'lt_img_t'; imgTarget.w = 260; imgTarget.h = 180;
+        const imgOuter = buildElement('circle', 0, 0);
+        imgOuter.id = 'lt_img_o';
+        imgOuter.light = { kind: 'rim', role: 'rim', mood: 'cyber', intensity: 100, feather: 74, gain: 1, groupId: 'lg_img', bindId: 'lt_img_t' };
+        const prevEls4 = state.model.elements, prevSel4 = state.selection;
+        state.model.elements = [imgTarget, imgOuter]; state.selection = [];
+        syncBoundRimLights(['lt_img_t']);
+        assert(imgOuter.type === 'rect', '图片绑定轮廓逆光未回退矩形');
+        state.model.elements = prevEls4; state.selection = prevSel4;
+        // ②C 旋转目标：绑定内缘高光复用目标旋转与轴心
+        const rotTarget = buildElement('rect', 100, 80);
+        rotTarget.id = 'lt_rot_t'; rotTarget.w = 300; rotTarget.h = 100; rotTarget.rotation = 45;
+        const rotOuter = buildElement('circle', 0, 0);
+        rotOuter.id = 'lt_rot_o';
+        rotOuter.light = { kind: 'rim', role: 'rim', mood: 'cyber', intensity: 100, feather: 74, gain: 1, groupId: 'lg_rot', bindId: 'lt_rot_t' };
+        const rotInner = buildElement('circle', 0, 0);
+        rotInner.id = 'lt_rot_i';
+        rotInner.light = { kind: 'rim', role: 'rimInner', mood: 'cyber', intensity: 100, feather: 74, gain: 0.45, groupId: 'lg_rot', bindId: 'lt_rot_t' };
+        state.model.elements = [rotTarget, rotOuter, rotInner]; state.selection = [];
+        syncBoundRimLights(['lt_rot_t']);
+        assert(rotInner.rotation === 45 && rotInner.x === 100 && rotInner.y === 80 && rotInner.w === 300 && rotInner.h === 100,
+            '旋转目标的绑定内缘高光未对齐目标几何与角度');
+        state.model.elements = prevEls4; state.selection = prevSel4;
+        // ③ 聚光灯光锥：短/长距离均严格按两点距离 92% 延伸
+        const spotPreset = LIGHT_PRESETS.find(p => p.key === 'spot')!;
+        const shortCone = layoutParts(spotPreset, { x: 200, y: 100 }, { x: 200, y: 220 })[0];
+        const longCone = layoutParts(spotPreset, { x: 200, y: 100 }, { x: 200, y: 1100 })[0];
+        assert(shortCone.h === round2(120 * 0.92) && longCone.h === round2(1000 * 0.92),
+            '聚光灯光锥未严格随光源/目标距离延伸');
+        renderAll();
+        return LIGHT_PRESETS.length + ' 种光型 · ' + LIGHT_MOODS.length + ' 组氛围 · 真实模糊导出';
     });
     check('形状参数（16 种）', () => {
         const types: ElementType[] = ['rect', 'circle', 'triangle', 'star', 'hexagon', 'pentagon', 'diamond', 'trapezoid',

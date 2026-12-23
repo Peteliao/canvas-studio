@@ -2,6 +2,7 @@ import { state } from './state';
 import { $, clamp, cloneStops, finite, round2 } from './utils';
 import { makeFill, makeLine, selectedEls } from './model';
 import { applyEffectTint, fillToCSS, lineHeightFor, sampleGradientStop } from './style';
+import { applyLightColor } from './lighting';
 import { getAABB } from './geometry';
 import { syncElement } from './render';
 import { scheduleCommit } from './history';
@@ -177,7 +178,7 @@ export function updateElementColor(): void {
             if (e.type === 'line' && e.stroke) e.stroke.gradient = null;
         } else {
             e.fill.enabled = true;
-            if (!applyEffectTint(e, v)) e.fill.color = v;
+            if (!applyLightColor(e, v) && !applyEffectTint(e, v)) e.fill.color = v;
         }
         syncElement(e.id);
     });

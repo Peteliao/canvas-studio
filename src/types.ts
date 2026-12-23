@@ -15,10 +15,35 @@ export type StrokeAlign = 'outside' | 'center' | 'inside';
 export type ShadowType = 'drop' | 'glow';
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
 export type TextSizeMode = 'fixed' | 'autoH' | 'autoWH';
-export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'difference';
+export type BlendMode = 'normal' | 'multiply' | 'screen' | 'soft-light' | 'overlay' | 'darken' | 'lighten' | 'difference';
 export type CurveNodeType = 'smooth' | 'cusp';
 export type FontWeight = 100 | 300 | 400 | 500 | 700 | 900;
 export type ToolName = 'select' | 'pan' | 'text' | 'paragraphText' | 'pen' | 'bucket' | 'transparency' | 'eyedropper';
+export type LightKind = 'point' | 'spot' | 'rays' | 'rim' | 'flare';
+export type LightRole = 'core' | 'coreSharp' | 'cone' | 'lamp' | 'ray' | 'rim' | 'rimInner' | 'streak' | 'bokeh' | 'halo' | 'flare';
+/** 光照物件参数：多色标衰减 + 真实高斯模糊，复用全部渲染/导出链路 */
+export interface LightSpec {
+    kind: LightKind;
+    role: LightRole;
+    mood: string;
+    /** 光照强度 0–200（100 = 标准亮度） */
+    intensity: number;
+    /** 羽化 0–100：映射为真实 Gaussian blur 半径 */
+    feather: number;
+    /** 光组部件亮度倍率（主次层次） */
+    gain: number;
+    /** 同一光组共享的 id，便于整体拖拽与参数联动 */
+    groupId?: string | null;
+    /** 聚光灯 / 体积光的光源起点与照射目标点（世界坐标） */
+    origin?: Point | null;
+    target?: Point | null;
+    /** 轮廓逆光绑定的目标物件 id */
+    bindId?: string | null;
+    /** 色板 / 取色器自定义光晕色；优先于 mood.halo，切换氛围预设时清空 */
+    customColor?: string | null;
+    /** 轮廓逆光：开口月牙弧光的起止角（deg，顺时针，0° 指向右侧）与偏心率（0 = 同心圆环，越大越偏心） */
+    arc?: { start: number; sweep: number; eccentricity: number } | null;
+}
 export type TabName = 'design' | 'layers' | 'assets' | 'projects';
 export type BucketSlot = 'fill' | 'stroke';
 export type HandleSide = 'in' | 'out';
@@ -144,6 +169,8 @@ export interface CanvasElement {
     blendMode: BlendMode;
     /** 透明特效标记：高光混白比例（0–1），换色时据此重算渐变；null = 普通元素 */
     effectTint: number | null;
+    /** 光照效果参数；null / 缺省 = 普通元素 */
+    light?: LightSpec | null;
     /** 透明渐变导线；null / 缺省 = 未启用 */
     transparency?: TransparencyGradient | null;
     componentId: string | null;
@@ -234,6 +261,7 @@ export type Interaction =
     | { kind: 'cctrl'; id: string; i: number; h: HandleSide }
     | { kind: 'transparencydrag'; id: string; start: Point; current: Point }
     | { kind: 'transparencyguide'; id: string; handle: 'start' | 'end' | 'angle' | 'step'; start: Point }
+    | { kind: 'lightrig'; id: string; handle: 'origin' | 'target' }
     | { kind: 'crop'; mode: 'move' | 'resize'; dir: string | null; startX: number; startY: number; rect: CropRect };
 
 /** 钢笔草稿：节点为世界坐标 */

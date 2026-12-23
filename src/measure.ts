@@ -441,9 +441,11 @@ export function drawMeasure(): void {
 
         if (rotated && rot) {
             const rx = X(rot.x), ry = Y(rot.y);
-            // 固定在旋转手柄正上方并优先占位：避免被 W/H、间距、边距等数值挤到远处或盖住
-            const knob = rotateHandleSeedRects().find(s => Math.abs((s.l + s.r) / 2 - rx) < 60);
-            const ax = knob ? (knob.l + knob.r) / 2 : rx;
+            // 固定在当前物件旋转手柄正上方并优先占位：
+            // 只认与模型计算结果同心（±8px）的 seed，避免多选/残留选中态时锚到别的物件的旋转手柄
+            const knob = rotateHandleSeedRects().find(s =>
+                Math.abs((s.l + s.r) / 2 - rx) < 8 && Math.abs((s.t + s.b) / 2 - ry) < 8);
+            const ax = rx;
             const ay = knob ? knob.t - 14 : ry - 34;
             addTag('angle', d => {
                 tagKey(d, '∠');

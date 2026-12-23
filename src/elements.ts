@@ -2,7 +2,7 @@ import { MAX_CANVAS_SIDE } from './constants';
 import type { CanvasElement, ElementType } from './types';
 import { state } from './state';
 import { $, clamp, deepCopy, finite, round2, toast, uid } from './utils';
-import { buildElement, getEl, nextZIndex, sanitizeClipLinks, selectedEls, validateElement } from './model';
+import { buildElement, getEl, nextZIndex, rekeyLightClones, sanitizeClipLinks, sanitizeLightBindings, selectedEls, validateElement } from './model';
 import { lineHeightFor } from './style';
 import { renderAll, syncCanvasSize, syncElement, syncElementTransform, syncElementsTransform, updateTextStats, rememberTextAutoMode, repairTextFit } from './render';
 import { commit, scheduleCommit } from './history';
@@ -45,6 +45,7 @@ export function deleteSelected(): void {
     }
     state.model.elements = state.model.elements.filter(e => !removable.includes(e.id));
     sanitizeClipLinks(state.model.elements);
+    sanitizeLightBindings(state.model.elements);
     state.selection = [];
     renderAll(); updateUI();
     commit();
@@ -69,6 +70,8 @@ export function duplicateSelected(): void {
         }
         return validateElement(c);
     });
+    // 光组副本：重生成 groupId 并同步平移 origin / target，避免与原件联动
+    rekeyLightClones(clones, src, idMap);
     state.model.elements.push(...clones);
     sanitizeClipLinks(state.model.elements);
     renderAll(); setSelection(clones.map(c => c.id)); commit();
@@ -93,6 +96,7 @@ export function cloneSelectedInPlace(): CanvasElement[] {
         }
         return validateElement(c);
     });
+    rekeyLightClones(clones, src, idMap);
     state.model.elements.push(...clones);
     sanitizeClipLinks(state.model.elements);
     renderAll();
@@ -108,8 +112,9 @@ export function copyToClipboard(): void {
 
 export function pasteFromClipboard(): void {
     if (!state.clipboard.length) return;
-    const idMap = new Map(state.clipboard.map(e => [e.id, uid('el')]));
-    const clones = state.clipboard.map(e => {
+    const src = state.clipboard;
+    const idMap = new Map(src.map(e => [e.id, uid('el')]));
+    const clones = src.map(e => {
         const c = validateElement(deepCopy(e));
         c.id = idMap.get(e.id)!; c.x = round2(c.x + 20); c.y = round2(c.y + 20);
         c.zIndex = nextZIndex(); c.locked = false;
@@ -121,6 +126,7 @@ export function pasteFromClipboard(): void {
         }
         return c;
     });
+    rekeyLightClones(clones, src, idMap);
     state.model.elements.push(...clones);
     sanitizeClipLinks(state.model.elements);
     renderAll(); setSelection(clones.map(c => c.id)); commit();

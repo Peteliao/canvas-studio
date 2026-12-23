@@ -42,14 +42,14 @@ export const STROKE_STYLES: StrokeStyle[] = ['solid', 'dashed', 'dotted'];
 export const STROKE_ALIGNS: StrokeAlign[] = ['outside', 'center', 'inside'];
 export const STROKE_ALIGN_LABELS: Record<StrokeAlign, string> = { outside: '居外', center: '居中', inside: '居内' };
 export const SHADOW_TYPES: ShadowType[] = ['drop', 'glow'];
-export const BLEND_MODES: BlendMode[] = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'difference'];
+export const BLEND_MODES: BlendMode[] = ['normal', 'multiply', 'screen', 'soft-light', 'overlay', 'darken', 'lighten', 'difference'];
 export const TYPE_LABELS: Record<ElementType | 'group', string> = { rect: '矩形', circle: '圆形', triangle: '三角形', star: '五角星', arrow: '箭头', line: '线条', curve: '曲线', text: '文本', image: '图片', boolean: '布尔图形', group: '组合',
     hexagon: '六边形', pentagon: '五边形', diamond: '菱形', trapezoid: '梯形', parallelogram: '平行四边形', cross: '十字',
     semicircle: '半圆', heart: '心形', cloud: '云朵', moon: '月牙', speech: '对话气泡', drop: '水滴',
     blob: '流体', wave: '波浪', splash: '水花' };
 // 多边形形状的图标由 POLYGON_POINTS 实时生成，其余类型使用 SVG 符号
 export const TYPE_ICONS: Partial<Record<ElementType, string>> = { rect: 'square', circle: 'circle', triangle: 'triangle', star: 'star', arrow: 'arrow', line: 'line', curve: 'curve', text: 'font', image: 'image', boolean: 'union' };
-export const EXPORT_BLEND: Record<string, GlobalCompositeOperation> = { multiply: 'multiply', screen: 'screen', overlay: 'overlay', darken: 'darken', lighten: 'lighten', difference: 'difference' };
+export const EXPORT_BLEND: Record<string, GlobalCompositeOperation> = { multiply: 'multiply', screen: 'screen', 'soft-light': 'soft-light', overlay: 'overlay', darken: 'darken', lighten: 'lighten', difference: 'difference' };
 export const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 export const DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/;
 
@@ -78,6 +78,9 @@ export const CLIP_PATHS: Record<string, string> = Object.fromEntries(
     Object.entries(POLYGON_POINTS).map(([type, pts]) => [type, `polygon(${pts.map(([x, y]) => `${x}% ${y}%`).join(', ')})`])
 );
 export const STROKE_SVG_TYPES: ElementType[] = ['rect', 'circle', 'image', ...(Object.keys(POLYGON_POINTS) as ElementType[])];
+
+/** 轮廓逆光：未绑定时的开口月牙弧光参数（起止角 / 偏心率） */
+export const RIM_ARC_DEFAULT = { start: 170, sweep: 200, eccentricity: 0.55 };
 
 export const MAX_CURVE_NODES = 200;
 export const CURVE_NODE_TYPES: CurveNodeType[] = ['smooth', 'cusp'];

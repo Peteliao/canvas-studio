@@ -2,12 +2,12 @@
 import {
     VERSION, COMPAT_VERSIONS, TYPES, FILL_MODES, LINE_STYLES, LINE_CAP_STYLES, TEXT_ALIGNS, STROKE_STYLES, STROKE_ALIGNS,
     BLEND_MODES, SHADOW_TYPES, TYPE_LABELS, MAX_CANVAS_SIDE, MAX_CURVE_NODES, CURVE_NODE_TYPES, DATA_IMAGE_RE,
-    VECTOR_SHAPE_TYPES, VECTOR_SHAPE_PRESETS
+    VECTOR_SHAPE_TYPES, VECTOR_SHAPE_PRESETS, RIM_ARC_DEFAULT
 } from './constants';
 import type {
     Fill, Stroke, StrokeGradient, Shadow, TextStyle, TextRun, LineSpec, Curve, CurveNode,
     CanvasElement, ComponentDefinition, Guide, Model, ElementType, StrokeStyle, StrokeAlign,
-    TextSizeMode, CurveNodeType, FontWeight, Point, Box, TransparencyGradient
+    TextSizeMode, CurveNodeType, FontWeight, Point, Box, TransparencyGradient, LightSpec, LightKind, LightRole
 } from './types';
 import { state, nodeMap } from './state';
 import { sanitizeShapeParams } from './shapes';
@@ -40,6 +40,42 @@ export function makeFill(raw: unknown): Fill {
     const groupStops = normalizeStops(o.groupStops);
     if (groupStops) fill.groupStops = groupStops;
     return fill;
+}
+const LIGHT_KINDS: LightKind[] = ['point', 'spot', 'rays', 'rim', 'flare'];
+const LIGHT_ROLES: LightRole[] = ['core', 'coreSharp', 'cone', 'lamp', 'ray', 'rim', 'rimInner', 'streak', 'bokeh', 'halo', 'flare'];
+const asPoint = (raw: unknown): Point | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const p = asRecord(raw);
+    const x = finite(p.x, NaN), y = finite(p.y, NaN);
+    return Number.isFinite(x) && Number.isFinite(y) ? { x: round2(x), y: round2(y) } : null;
+};
+export function makeLight(raw: unknown): LightSpec | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const o = asRecord(raw);
+    const kind = enumOf(LIGHT_KINDS, o.kind, 'point');
+    const role = enumOf(LIGHT_ROLES, o.role, 'core');
+    const sp: LightSpec = {
+        kind, role,
+        mood: typeof o.mood === 'string' && /^[a-z0-9_-]{1,24}$/.test(o.mood) ? o.mood : 'sun',
+        intensity: clamp(round2(finite(o.intensity, 100)), 0, 200),
+        feather: clamp(round2(finite(o.feather, 60)), 0, 100),
+        gain: clamp(round2(finite(o.gain, 1)), 0.05, 2)
+    };
+    if (typeof o.groupId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(o.groupId)) sp.groupId = o.groupId;
+    if (typeof o.bindId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(o.bindId)) sp.bindId = o.bindId;
+    if (typeof o.customColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.customColor)) sp.customColor = o.customColor;
+    const arc = o.arc && typeof o.arc === 'object' ? asRecord(o.arc) : null;
+    if (arc) {
+        sp.arc = {
+            start: clamp(round2(finite(arc.start, 0)), -360, 360),
+            sweep: clamp(round2(finite(arc.sweep, 180)), 1, 360),
+            eccentricity: clamp(round2(finite(arc.eccentricity, 0.5)), 0, 1)
+        };
+    }
+    const origin = asPoint(o.origin), target = asPoint(o.target);
+    if (origin) sp.origin = origin;
+    if (target) sp.target = target;
+    return sp;
 }
 export function makeTransparency(raw: unknown): TransparencyGradient | null {
     if (!raw || typeof raw !== 'object') return null;
@@ -399,6 +435,9 @@ export function validateElement(raw: unknown): CanvasElement {
     const transparency = makeTransparency(r.transparency);
     if (transparency) el.transparency = transparency;
     else if (r.transparency === null) el.transparency = null;
+    const light = makeLight(r.light);
+    if (light) el.light = light;
+    else if (r.light === null) el.light = null;
     return el;
 }
 export function validateGuide(raw: unknown): Guide {
@@ -461,6 +500,31 @@ export function sanitizeClipLinks(elements: CanvasElement[]): void {
         }
     });
 }
+/** 清理失效的光照绑定：绑定目标被删除时解绑轮廓逆光，并移除其剪切引用 */
+export function sanitizeLightBindings(elements: CanvasElement[]): void {
+    const byId = new Map(elements.map(e => [e.id, e]));
+    elements.forEach(el => {
+        const bindId = el.light?.bindId;
+        if (!bindId) return;
+        if (bindId === el.id || !byId.has(bindId)) {
+            delete el.light!.bindId;
+            if (el.clipId === bindId) delete el.clipId;
+            // 解绑后恢复开口月牙弧光（外圈与内缘高光都补 arc，避免内圈留下闭合虚影），并撤掉绑定时附加的描边与镜像轮廓
+                if (el.light!.kind === 'rim') {
+                    if (!el.light!.arc) el.light!.arc = { ...RIM_ARC_DEFAULT };
+                    if (el.light!.role === 'rim') {
+                        if (el.stroke.width > 0 && el.stroke.align === 'outside') {
+                            el.stroke = makeStroke({ color: el.stroke.color, width: 0, style: 'solid', align: 'center' });
+                        }
+                        el.opacity = 1;
+                    }
+                    el.type = 'circle';
+                    el.shapeParams = {};
+                    el.borderRadius = 0;
+                }
+        }
+    });
+}
 /** 统一入口：自动保存快照、撤销历史条目、项目文件都经过这里 */
 export function validateProject(raw: unknown): Model {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('项目数据格式不正确');
@@ -486,6 +550,7 @@ export function validateProject(raw: unknown): Model {
         return el;
     });
     sanitizeClipLinks(elements);
+    sanitizeLightBindings(elements);
     const guides: Guide[] = [];
     if (r.guides !== undefined) {
         if (!Array.isArray(r.guides)) throw new Error('辅助线列表格式不正确');
@@ -554,6 +619,61 @@ export function defaultModel(): Model {
 }
 export function getEl(id: string): CanvasElement | null { return state.model.elements.find(e => e.id === id) || null; }
 export function selectedEls(): CanvasElement[] { return state.selection.map(getEl).filter((e): e is CanvasElement => !!e); }
+
+/** 原子联动单元 key：原生组合 groupId 或多部件光组 light.groupId 均视为整体 */
+export function atomicUnitKey(el: CanvasElement | null | undefined): string | null {
+    if (!el) return null;
+    return el.light?.groupId || el.groupId || null;
+}
+/** 把选中 id 展开到其所属的全部原子联动单元成员（包含多部件光组） */
+export function expandAtomicUnits(ids: readonly string[]): string[] {
+    const out = new Set(ids);
+    const keys = new Set<string>();
+    ids.forEach(id => { const k = atomicUnitKey(getEl(id)); if (k) keys.add(k); });
+    if (!keys.size) return Array.from(out);
+    state.model.elements.forEach(e => { const k = atomicUnitKey(e); if (k && keys.has(k)) out.add(e.id); });
+    return Array.from(out);
+}
+/** 按原子联动单元展开元素列表：光组任一成员被选中即联动整组，非联动元素原样保留 */
+export function expandAtomicMembers(els: readonly CanvasElement[]): CanvasElement[] {
+    const keys = new Set<string>();
+    const solo = new Set<string>();
+    els.forEach(el => {
+        const k = atomicUnitKey(el);
+        if (k) keys.add(k); else solo.add(el.id);
+    });
+    if (!keys.size) return els.slice();
+    return state.model.elements.filter(e => {
+        const k = atomicUnitKey(e);
+        return (k && keys.has(k)) || (!k && solo.has(e.id));
+    });
+}
+/** 复制 / 粘贴 / 阵列副本：为光照光组重生成 groupId，并按副本位移同步 origin/target 与 bindId */
+export function rekeyLightClones(
+    clones: readonly CanvasElement[],
+    sources: readonly CanvasElement[],
+    idMap?: ReadonlyMap<string, string>
+): void {
+    const groupMap = new Map<string, string>();
+    clones.forEach((c, i) => {
+        const sp = c.light;
+        if (!sp) return;
+        const src = sources[i];
+        const dx = src ? c.x - src.x : 0;
+        const dy = src ? c.y - src.y : 0;
+        if (sp.groupId) {
+            let gid = groupMap.get(sp.groupId);
+            if (!gid) { gid = uid('lg'); groupMap.set(sp.groupId, gid); }
+            sp.groupId = gid;
+        }
+        if (sp.origin) sp.origin = { x: round2(sp.origin.x + dx), y: round2(sp.origin.y + dy) };
+        if (sp.target) sp.target = { x: round2(sp.target.x + dx), y: round2(sp.target.y + dy) };
+        if (sp.bindId) {
+            if (idMap && idMap.has(sp.bindId)) sp.bindId = idMap.get(sp.bindId)!;
+            else delete sp.bindId;
+        }
+    });
+}
 export function nextZIndex(): number {
     return state.model.elements.reduce((m, e) => Math.max(m, e.zIndex), 0) + 1;
 }

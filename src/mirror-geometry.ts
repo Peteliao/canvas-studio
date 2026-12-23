@@ -21,6 +21,11 @@ export function mirrorElementThroughAxis(el: CanvasElement, axis: MirrorAxis): v
     const target = reflect(elementLocalToWorld(el, 0, 0));
 
     const h = el.type === 'line' ? lineHeightFor(el) : el.h;
+    // 光照起点 / 目标点按同一镜像轴反射（先于几何重算读取，避免旋转后坐标错位）
+    if (el.light) {
+        if (el.light.origin) { const r = reflect(el.light.origin); el.light.origin = { x: round2(r.x), y: round2(r.y) }; }
+        if (el.light.target) { const r = reflect(el.light.target); el.light.target = { x: round2(r.x), y: round2(r.y) }; }
+    }
     const norm = ((2 * axis.angle - el.rotation) % 360 + 540) % 360 - 180;
     el.rotation = round2(norm);
     el.skewX = round2(clamp(-(el.skewX || 0), -85, 85));

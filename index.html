@@ -360,10 +360,16 @@
             <span class="rail-icon-slot" aria-hidden="true"><svg class="ic"><use href="#i-sparkle"/></svg></span><span>特效</span>
           </button>
         </div>
+        <div class="rail-menu-wrap" id="railLightGroup">
+          <button class="rail-btn has-menu" id="railLightBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="光照效果：点光源、聚光灯、体积光、轮廓逆光、镜头炫光（点击展开）">
+            <span class="rail-icon-slot" aria-hidden="true"><svg class="ic"><use href="#i-sun"/></svg></span><span>光照</span>
+          </button>
+        </div>
         <div class="rail-menu rail-menu-shapes" id="railShapeMenu" role="menu" aria-label="形状库" hidden></div>
         <div class="rail-menu rail-menu-lines" id="railLineMenu" role="menu" aria-label="线条工具" hidden></div>
         <div class="rail-menu rail-menu-lines" id="railTextMenu" role="menu" aria-label="文字工具" hidden></div>
         <div class="rail-menu rail-menu-effects" id="railEffectMenu" role="menu" aria-label="透明特效图案" hidden></div>
+        <div class="rail-menu rail-menu-light" id="railLightMenu" role="menu" aria-label="光照效果" hidden></div>
         <button class="rail-btn" id="railBucket" data-act="setTool" data-arg="bucket" title="颜料桶 (B)：点内部改填充、点边缘改描边；按住拖动连续上色，Shift 强制描边，Alt+点击吸色"><svg class="ic"><use href="#i-bucket"/></svg><span>填色</span></button>
         <button class="rail-btn" id="railTransparency" data-act="setTool" data-arg="transparency" title="透明工具 (Y)：在物件上拖拽创建由实到透的渐变，可调整导线位置、角度与步长"><svg class="ic"><use href="#i-transparency"/></svg><span>透明</span></button>
         <button class="rail-btn" id="railEyedropper" data-act="setTool" data-arg="eyedropper" title="吸管 (I)：画布内外任意位置取色，滚轮缩放 / 空格平移精确定位，悬停显示放大镜，点击吸取颜色；Esc 退出"><svg class="ic"><use href="#i-eyedropper"/></svg><span>吸管</span></button>
@@ -403,6 +409,7 @@
         <div class="anchors-layer" id="anchorsLayer"></div>
         <div class="pen-layer" id="penLayer"></div>
         <svg class="transparency-layer" id="transparencyLayer" aria-hidden="true"></svg>
+        <svg class="light-rig-layer" id="lightRigLayer" aria-hidden="true"></svg>
         <div class="measure-layer" id="measureLayer"></div>
         <div class="rotate-marks-layer" id="rotateMarksLayer" hidden></div>
         <div class="selection-tools" id="selectionTools" role="toolbar" aria-label="选中物件快捷操作" hidden>
@@ -555,6 +562,26 @@
               <div class="card-body">
                 <div class="shape-param-hint" id="shapeParamHint"></div>
                 <div id="shapeParamRows"></div>
+              </div>
+            </section>
+
+            <!-- 光照参数（随选中光照物件动态显示） -->
+            <section class="panel-card collapsible collapsed" id="lightPanelCard" style="display:none;">
+              <div class="card-head" data-act="toggleCard" data-arg="lightPanelCard"><span><svg class="ic"><use href="#i-sun"/></svg> 光照参数</span><svg class="ic ic-sm chev"><use href="#i-chevron"/></svg></div>
+              <div class="card-body">
+                <div class="shape-param-hint">浅色背景可用「正常 / 柔光」保留光晕，深色背景推荐「滤色」；点击色板可自定义光晕色</div>
+                <div class="control-row"><span class="control-label">混合</span><div class="light-blend-seg" id="lightBlendRows"></div></div>
+                <div class="light-mood-grid" id="lightMoodRows"></div>
+                <div class="shape-param-row" style="margin-top:8px;">
+                  <span class="control-label">强度</span>
+                  <input type="range" id="lightIntensityInput" min="0" max="200" step="5" value="100" aria-label="光照强度">
+                  <span class="value-tag" id="lightIntensityVal">100%</span>
+                </div>
+                <div class="shape-param-row">
+                  <span class="control-label">羽化</span>
+                  <input type="range" id="lightFeatherInput" min="0" max="100" step="5" value="60" aria-label="光照羽化">
+                  <span class="value-tag" id="lightFeatherVal">60%</span>
+                </div>
               </div>
             </section>
 
@@ -770,6 +797,7 @@
                     <option value="normal">正常</option>
                     <option value="multiply">正片叠底</option>
                     <option value="screen">滤色</option>
+                    <option value="soft-light">柔光</option>
                     <option value="overlay">叠加</option>
                     <option value="darken">变暗</option>
                     <option value="lighten">变亮</option>

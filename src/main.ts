@@ -101,7 +101,6 @@ async function boot(): Promise<void> {
             refitAllTextAfterFonts(allTextEls());
         });
     }
-    fitToScreen();   // 首次打开自动适应屏幕，避免大画布被裁切
     initGradientEditors({ fill: updateElementGradientStops, curve: updateCurveGradientStops, stroke: applyStrokeGradientStops, curveStroke: updateCurveStrokeGradientStops });
     updateUI();
     updateUndoRedoButtons();
@@ -128,6 +127,7 @@ async function boot(): Promise<void> {
     switchTab(state.activeTab);
     $('inspector').classList.toggle('collapsed', !state.settings.inspectorVisible);
     syncInspectorFold();
+    fitToScreen();   // 检查器/标尺布局定型后再适应屏幕，避免 pan/zoom 与 DOM 变换错位
     window.addEventListener('resize', () => syncTransform());
     // 检查器收起/展开改变工作区尺寸（不触发 window.resize），用 ResizeObserver 同步标尺与标注
     if (typeof ResizeObserver !== 'undefined') {

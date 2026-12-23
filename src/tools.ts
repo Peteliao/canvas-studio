@@ -15,6 +15,7 @@ import { syncRailGroupForTool } from './rail';
 import { syncSelectionTools, exitIsolation } from './selectiontools';
 import { scheduleAlignHighlight } from './alignguide';
 import { drawTransparencyGuides } from './transparency';
+import { drawLightRig } from './lightrig';
 import { releaseEyedropper, warmEyedropper } from './eyedropper';
 import { finishTextEdit } from './richtext';
 import type { TabName, ToolName } from './types';
@@ -77,6 +78,7 @@ export function applyPreviewMode(): void {
         btn.setAttribute('aria-pressed', String(on));
         setIcon(btn, on ? 'eye-off' : 'eye');
     }
+    drawLightRig();
 }
 
 export function togglePreview(): void {

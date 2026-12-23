@@ -2,7 +2,7 @@
 import { SVG_NS } from './constants';
 import { state } from './state';
 import { $, deepCopy, round2, toast, uid } from './utils';
-import { getEl, nextZIndex, validateElement } from './model';
+import { getEl, nextZIndex, rekeyLightClones, validateElement } from './model';
 import { renderAll, syncElement, syncElementsTransform } from './render';
 import { commit } from './history';
 import { viewportRect } from './view';
@@ -164,15 +164,18 @@ export function finishMirrorAxis(e?: PointerEvent): void {
     if (it.active && !cancelled) {
         if (it.copy) {
             // 副本快照当前的镜像几何，原件恢复原位后并入模型
-            const clones = it.items.map(o => getEl(o.id))
-                .filter((el): el is CanvasElement => !!el)
-                .map(el => {
-                    const c = validateElement(deepCopy(el));
-                    c.id = uid('el'); c.zIndex = nextZIndex(); c.locked = false;
-                    c.groupId = null; c.linkId = null;
-                    c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null;
-                    return c;
-                });
+            const sources = it.items.map(o => getEl(o.id)).filter((el): el is CanvasElement => !!el);
+            const idMap = new Map<string, string>();
+            const clones = sources.map(el => {
+                const c = validateElement(deepCopy(el));
+                c.id = uid('el'); c.zIndex = nextZIndex(); c.locked = false;
+                c.groupId = null; c.linkId = null;
+                c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null;
+                idMap.set(el.id, c.id);
+                return c;
+            });
+            // 光组镜像副本：重生成 groupId，origin/target 已在快照中反射，bindId 映射到副本
+            rekeyLightClones(clones, sources, idMap);
             restoreMirrorItems(it.items);
             state.model.elements.push(...clones);
             renderAll();

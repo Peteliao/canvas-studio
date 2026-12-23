@@ -1,7 +1,7 @@
 import { TYPE_LABELS } from './constants';
 import { state } from './state';
 import { $, appPrompt, elementIconEl, iconEl, toast, uid } from './utils';
-import { getEl, selectedEls, sortedElements } from './model';
+import { expandAtomicUnits, getEl, sanitizeClipLinks, sanitizeLightBindings, selectedEls, sortedElements } from './model';
 import { applySelectionClasses, renderAll, syncElement } from './render';
 import { commit } from './history';
 import { normalizeZFromOrder } from './geometry';
@@ -140,8 +140,12 @@ export function renameSelected(): void {
 function deleteLayer(id: string): void {
     const el = getEl(id); if (!el) return;
     if (el.locked) { toast('图层已锁定，无法删除', 'error'); return; }
-    state.model.elements = state.model.elements.filter(e => e.id !== id);
-    state.selection = state.selection.filter(x => x !== id);
+    // 光组按原子联动单元整体删除，避免残留散件
+    const unit = new Set(expandAtomicUnits([id]));
+    state.model.elements = state.model.elements.filter(e => !unit.has(e.id));
+    sanitizeClipLinks(state.model.elements);
+    sanitizeLightBindings(state.model.elements);
+    state.selection = state.selection.filter(x => !unit.has(x));
     renderAll(); updateUI(); commit();
 }
 

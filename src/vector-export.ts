@@ -3,6 +3,7 @@ import { shapePoints } from './shapes';
 import { finite, round2 } from './utils';
 import { curveFillOn, curvePathD, curveStrokeOn } from './model';
 import { fillStops, gradientDefMarkup, hexToRgba, lineHeightFor, strokeDefMarkup, wavyDashSpec, wavyGeom } from './style';
+import { lightBlurPx } from './light-blur';
 import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { canvasTextWidth, textInkFit, textMeasureCtx } from './render';
 import { layoutText } from './exporter';
@@ -10,7 +11,7 @@ import { textLineHeight } from './text-baseline';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill } from './types';
 import { svgAssetURL } from './svg-edit';
-import { transparencyStops, visualFill } from './transparency';
+import { transparencyStops, visualFill, lightArcMaskPaths } from './transparency';
 import { clipMaskIdSet, clipPathD, clipPointsForTarget } from './clip-mask';
 export { buildPDF, buildPDFDocument } from './pdf-core';
 import { imageFitOf } from './image-fit';
@@ -80,10 +81,20 @@ export function buildSVG(opts: SVGExportOpts): string {
         const transform = `translate(${tx + px} ${ty + py}) rotate(${el.rotation})${skew} translate(${-px} ${-py})${flip}`;
         const opacity = ` opacity="${el.opacity}"`;
         const blend = el.blendMode && el.blendMode !== 'normal' ? ` style="mix-blend-mode:${el.blendMode}"` : '';
-        const shadow = el.shadow && el.shadow.enabled
-            ? `<filter id="sh${i}"><feDropShadow dx="${el.shadow.type === 'glow' ? 0 : el.shadow.x}" dy="${el.shadow.type === 'glow' ? 0 : el.shadow.y}" stdDeviation="${el.shadow.blur / 3}" flood-color="${el.shadow.color}" flood-opacity="${el.shadow.opacity}"/></filter>` : '';
-        if (shadow) defs.push(shadow);
-        const filter = shadow ? ` filter="url(#sh${i})"` : '';
+        const drop = el.shadow && el.shadow.enabled
+            ? `<feDropShadow dx="${el.shadow.type === 'glow' ? 0 : el.shadow.x}" dy="${el.shadow.type === 'glow' ? 0 : el.shadow.y}" stdDeviation="${el.shadow.blur / 3}" flood-color="${el.shadow.color}" flood-opacity="${el.shadow.opacity}"/>` : '';
+        const blurPx = el.light ? lightBlurPx(el.light) : 0;
+        const blur = blurPx > 0
+            ? `<feGaussianBlur stdDeviation="${round2(blurPx)}"/>` : '';
+        // 滤镜区域按元素实际像素尺寸 + 3.5σ 外扩，避免 streak / ray 等细长发光元素被矩形截断
+        const dropPx = drop ? el.shadow.blur / 3 * 3.5 + Math.abs(el.shadow.x) + Math.abs(el.shadow.y) : 0;
+        const padX = Math.ceil(blurPx * 3.5 + dropPx) + 2;
+        const padY = Math.ceil(blurPx * 3.5 + dropPx) + 2;
+        const filterMarkup = (drop || blur)
+            ? `<filter id="sh${i}" filterUnits="userSpaceOnUse" x="${round2(-padX)}" y="${round2(-padY)}"`
+                + ` width="${round2(el.w + padX * 2)}" height="${round2(h + padY * 2)}" color-interpolation-filters="sRGB">${blur}${drop}</filter>` : '';
+        if (filterMarkup) defs.push(filterMarkup);
+        const filter = filterMarkup ? ` filter="url(#sh${i})"` : '';
         let inner = '';
         if (el.type === 'text') {
             const t = el.text!;
@@ -210,6 +221,17 @@ export function buildSVG(opts: SVGExportOpts): string {
                 strokeRef = `url(#s${i})`;
             }
             inner = shapeSVG(el, f.ref, strokeRef, i, defs);
+            // 轮廓逆光：开口月牙弧光遮罩（白色可见 / 黑色隐藏，内建高斯柔化避免硬切弧边）
+            const arcPaths = lightArcMaskPaths(el, el.w, h);
+            if (arcPaths) {
+                const aid = 'arc' + i;
+                defs.push(`<filter id="arcf${i}" x="-50%" y="-50%" width="200%" height="200%">`
+                    + `<feGaussianBlur stdDeviation="${arcPaths.blur}"/></filter>`);
+                defs.push(`<mask id="${aid}" maskUnits="userSpaceOnUse" x="0" y="0" width="${el.w}" height="${h}">`
+                    + `<rect x="0" y="0" width="${el.w}" height="${h}" fill="black"/>`
+                    + `<path d="${arcPaths.d}" fill="white" filter="url(#arcf${i})"/></mask>`);
+                inner = `<g mask="url(#${aid})">${inner}</g>`;
+            }
         }
         let maskAttr = '';
         if (el.maskAssetId && state.assets[el.maskAssetId]) {

@@ -1,5 +1,6 @@
 import { MAX_EXPORT_PIXELS } from './constants';
 import { capInkExtent } from './linecap-geometry';
+import { lightBlurPx } from './light-blur';
 import type { Box, CanvasElement } from './types';
 
 const MAX_EXPORT_SIDE = 32767;
@@ -18,7 +19,8 @@ export function exportInkPadding(el: CanvasElement): number {
         ? Math.hypot(el.shadow.x, el.shadow.y) + Math.max(0, el.shadow.blur) * 2
         : 0;
     const textInk = el.type === 'text' ? el.text!.fontSize * 0.35 : 0;
-    return Math.max(8, textInk, strokeExtent + 4, capExtent + 4, shadow + 4);
+    const blur = el.light ? lightBlurPx(el.light) * 2 : 0;
+    return Math.max(8, textInk, strokeExtent + 4, capExtent + 4, shadow + 4, blur + 4);
 }
 
 export function padExportBounds(box: Box, padding: number): ExportBounds {

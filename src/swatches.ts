@@ -5,6 +5,7 @@ import { $, clamp, cloneStops, elementIconEl, finite, round1, round2, toast } fr
 import { copyHexColor } from './copy-color';
 import { buildElement, makeFill, makeLine, makeShadow, makeStroke, makeText, selectedEls } from './model';
 import { applyEffectTint, fillStops, mixHex } from './style';
+import { applyLightColor } from './lighting';
 import { getStrokeGradientStops, setFillGradientStops, setStrokeGradientStops } from './gradeditor';
 import { renderAll, syncElement } from './render';
 import { commit, scheduleCommit } from './history';
@@ -261,7 +262,7 @@ export function applySwatch(color: string, copied = false): void {
         else {
             e.fill.enabled = true;
             if (e.type === 'text') e.fill.mode = 'solid';
-            if (!applyEffectTint(e, color)) e.fill.color = color;
+            if (!applyLightColor(e, color) && !applyEffectTint(e, color)) e.fill.color = color;
             if (e.type === 'text') e.text!.runs.forEach(r => { r.color = ''; });
         }
         syncElement(e.id);
