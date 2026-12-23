@@ -1,6 +1,11 @@
 /* 启动入口 */
 import '@fontsource-variable/noto-sans-sc';
 import '@fontsource-variable/noto-serif-sc';
+import './builtin-fonts.css';
+import '@fontsource-variable/playfair-display/wght.css';
+import '@fontsource-variable/space-grotesk/wght.css';
+import '@fontsource-variable/fraunces/full.css';
+import '@fontsource-variable/syne/wght.css';
 import { LEGACY_KEY, TEXT_LAYOUT_REV, TEXT_LAYOUT_REV_KEY } from './constants';
 import { state } from './state';
 import { $, toast } from './utils';
