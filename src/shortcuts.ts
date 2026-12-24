@@ -14,7 +14,7 @@ import { showShortcuts } from './actions';
 import { setTool, togglePreview } from './tools';
 import { finishPen, cancelPen, renderPenDraft } from './interaction';
 import { cancelMirror } from './mirror';
-import { finishTextEdit, startTextEdit } from './richtext';
+import { finishTextEdit, startTextEdit, applyInlineStyle } from './richtext';
 import { currentGuide, guideGeom, drawGuides, deleteGuide } from './guides';
 import { drawMeasure } from './measure';
 import { endRelLayer } from './layers';
@@ -123,6 +123,12 @@ export function bindHotkeys(): void {
 
         // 编辑态一律让浏览器原生处理，避免文本内撤销误重建画布 / 丢字
         if (typing) {
+            // 编辑态拦截 Ctrl/⌘ + B/I/U，走统一的行内样式切换（替代浏览器原生 execCommand）
+            if (state.isTextEditing && ctrl && !e.altKey && (e.code === 'KeyB' || e.code === 'KeyI' || e.code === 'KeyU')) {
+                e.preventDefault();
+                applyInlineStyle(e.code === 'KeyB' ? 'b' : e.code === 'KeyI' ? 'i' : 'u', 1);
+                return;
+            }
             if (ctrl && e.key === 'Enter') {
                 e.preventDefault();
                 if (state.isTextEditing) finishTextEdit();

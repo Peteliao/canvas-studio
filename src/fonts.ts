@@ -3,7 +3,17 @@ import { state } from './state';
 import { DB_FONTS } from './constants';
 import { dbAvailable, storeAll, storePut, storeDelete } from './db';
 import { $, toast } from './utils';
-import { FONT_MAX_BYTES, fontFamilyCss, fontNameFromFile, fontOptionValue, isFontFileName, sanitizeFontFamily } from './font-core';
+import { FONT_MAX_BYTES, fontFamilyCss, fontNameFromFile, fontOptionValue, fontStackUsesFamily, isFontFileName, sanitizeFontFamily } from './font-core';
+
+/** 字体增删后重绘画布并按真实字体度量重测文本（动态引入渲染/面板，避免循环依赖） */
+async function refreshAfterFontChange(): Promise<void> {
+    const [{ renderAll, refitAllTextAfterFonts }, { updateUI }] = await Promise.all([
+        import('./render'), import('./panel')
+    ]);
+    renderAll();
+    refitAllTextAfterFonts(state.model.elements);
+    updateUI();
+}
 
 interface StoredFont { family: string; data: ArrayBuffer; addedAt: number; }
 
@@ -54,9 +64,10 @@ export function refreshFontSelect(): void {
     if (match) select.value = match.value;
 }
 
-function fontUsage(family: string): number {
+export function fontUsage(family: string): number {
     const all = [...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)];
-    return all.filter(e => e.type === 'text' && e.text && e.text.fontFamily.includes(family)).length;
+    // 解析字体栈后按家族精确匹配，避免 'Sans' 误匹配 'Noto Sans SC'
+    return all.filter(e => e.type === 'text' && e.text && fontStackUsesFamily(e.text.fontFamily, family)).length;
 }
 
 export function renderFontList(): void {
@@ -112,6 +123,8 @@ export async function importCustomFont(file: File): Promise<void> {
     if (!saved) toast('字体已临时可用，但写入本机存储失败，刷新后可能丢失', 'error');
     refreshFontSelect();
     renderFontList();
+    // 新字体就绪后立即重绘画布，并按真实字体度量重测文本框（含描边画布）
+    await refreshAfterFontChange();
     toast(`字体「${family}」已导入，可在字体下拉框中选择`, 'success');
 }
 
@@ -124,5 +137,7 @@ export async function removeCustomFont(family: string): Promise<void> {
     await storeDelete(DB_FONTS, name);
     refreshFontSelect();
     renderFontList();
+    // 字体移除后重绘画布并重测文本，避免继续沿用旧字体度量
+    await refreshAfterFontChange();
     toast(`字体「${name}」已删除`, 'success');
 }

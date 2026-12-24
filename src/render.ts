@@ -8,7 +8,7 @@ import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDash
 import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor, gradientToFill, lineDashMask, lineDotMask, wavyGradientDataURI } from './style';
 import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { fillDefs } from './vector-export';
-import { autoTextCap, textInkPadding, textLineBaseline, textLineHeight, normalizeRunText } from './text-baseline';
+import { autoTextCap, textInkPadding, textLineBaseline, textLineHeight, normalizeRunText, textRunWidth } from './text-baseline';
 import { fontForRun, layoutText, textStrokeLayers } from './exporter';
 import { finishTextEdit } from './richtext';
 import { scheduleCommit } from './history';
@@ -126,8 +126,8 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
     syncNode(el, d);
     return d;
 }
-export function renderRuns(container: HTMLElement, el: CanvasElement): void {
-    container.textContent = '';
+/** 仅同步文字容器级样式（字号 / 字体 / 行高 / 字间距 / 对齐 / 填充），不重建内部段落与 run 节点 */
+export function applyTextContainerStyle(container: HTMLElement, el: CanvasElement): void {
     container.classList.toggle('has-italic', el.text!.runs.some(r => r.italic && r.text));
     const t = el.text!;
     container.style.fontSize = t.fontSize + 'px';
@@ -151,6 +151,21 @@ export function renderRuns(container: HTMLElement, el: CanvasElement): void {
     } else {
         container.style.color = el.fill.enabled ? el.fill.color : 'transparent';
     }
+    // 同步段落级 paddingTop：首段取墨迹留白，其余段取段间距；避免编辑态回车克隆首段 padding 或改段距不刷新
+    const ink = textInkFit(el);
+    const paras = Array.from(container.children)
+        .filter(n => /^(DIV|P|LI|H[1-6]|BLOCKQUOTE|PRE)$/.test(n.tagName)) as HTMLElement[];
+    paras.forEach((p, i) => {
+        p.style.paddingTop = i === 0
+            ? (ink.padTop > 0 ? ink.padTop + 'px' : '')
+            : (t.paraSpacing > 0 ? t.paraSpacing + 'px' : '');
+    });
+}
+
+export function renderRuns(container: HTMLElement, el: CanvasElement): void {
+    container.textContent = '';
+    applyTextContainerStyle(container, el);
+    const t = el.text!;
     let para: HTMLElement = document.createElement('div');
     para.className = 'text-para';
     // 行高小于字体盒时升部/降部会越出行框：整段下移，避免被选框与 overflow 裁切
@@ -205,9 +220,8 @@ export function textMeasureCtx(): CanvasRenderingContext2D {
 }
 export function canvasTextWidth(ctx: CanvasRenderingContext2D, t: TextStyle, run: TextRun, text: string): number {
     ctx.font = fontForRun(run, t);
-    let w = 0;
-    for (const ch of text) w += ctx.measureText(ch).width + t.letterSpacing;
-    return w;
+    // 字间距只加在字符之间，末字右侧不再多算 1× letterSpacing
+    return textRunWidth(ch => ctx.measureText(ch).width, t.letterSpacing, text);
 }
 /** 字体盒上升/下降部（优先 fontBoundingBox，回退 actual 与经验比例） */
 function fontBoxMetrics(ctx: CanvasRenderingContext2D, font: string, fontSize: number): { ascent: number; descent: number } {
@@ -263,6 +277,28 @@ function italicRightOverhang(t: TextStyle): number {
     });
     return Math.min(t.fontSize * 0.25, over);
 }
+/** 编辑态末尾的空段落数量：末尾按 Enter 产生的空行不在模型 run 文本里，需要额外计入高度 */
+function editorTrailingEmptyLines(el: CanvasElement): number {
+    if (!state.isTextEditing || state.editingId !== el.id) return 0;
+    const tc = nodeMap.get(el.id)?.querySelector<HTMLElement>('.text-content');
+    if (!tc) return 0;
+    const blocks = Array.from(tc.children).filter(n => /^(DIV|P|LI|H[1-6]|BLOCKQUOTE|PRE)$/.test(n.tagName)) as HTMLElement[];
+    const units: HTMLElement[] = blocks.length ? blocks : [tc];
+    let empties = 0;
+    for (let i = units.length - 1; i >= 0; i--) {
+        if ((units[i].textContent || '').replace(/\u200B/g, '').trim() === '') empties++;
+        else break;
+    }
+    // 全部为空时第一段是基准行，其余空段才是额外换行
+    return empties === units.length ? Math.max(0, empties - 1) : empties;
+}
+
+/** autoWH 因超宽被自动降级为 autoH 的元素：记录原始意愿，内容缩回宽度上限内时自动恢复 */
+const autoWHWish = new WeakSet<CanvasElement>();
+export function forgetAutoWHWish(el: CanvasElement): void {
+    autoWHWish.delete(el);
+}
+
 /**
  * 自动尺寸：取 DOM 与导出排版两者较大值，保证编辑器和导出都不裁切。
  * shrinkFixed=true 仅在编辑文字时收回固定框的多余高度，避免删减内容后留下大空框。
@@ -272,17 +308,35 @@ export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
     let mode: TextSizeMode = t.sizeMode || 'fixed';
     const lh = textLineHeight(t.fontSize, t.lineHeight, t.lineSpacing);
     const ctx = textMeasureCtx();
-    if (mode === 'autoWH') {
-        const lines = layoutText(el, 1e9, (run, text) => canvasTextWidth(ctx, t, run, text));
+    const extraLines = editorTrailingEmptyLines(el);
+    const measureLines = (maxW: number): TextLine[] => layoutText(el, maxW, (run, text) => canvasTextWidth(ctx, t, run, text));
+    const autoWHWidthOf = (lines: TextLine[]): number => {
         const canvasW = lines.reduce((m, ln) => {
-            const total = ln.reduce((a, tok) => a + tok.w, 0);
+            // 行宽 = 各 token 宽度之和 + 相邻 token 之间的字间距（末 token 右侧不计）
+            const total = ln.reduce((a, tok) => a + tok.w, 0) + Math.max(0, ln.length - 1) * t.letterSpacing;
             return Math.max(m, total + (ln.paraStart ? t.indent : 0));
         }, 0);
         // 自动宽高以导出排版宽度为准，避免回退字体 / DOM 未加载字体时把宽度测大
-        const nw = round2(Math.max(20, canvasW) + italicRightOverhang(t));
+        return round2(Math.max(20, canvasW) + italicRightOverhang(t));
+    };
+    if (mode === 'fixed') autoWHWish.delete(el);
+    if (mode === 'autoH' && autoWHWish.has(el)) {
+        // 曾因超宽自动降级：内容删减后重新探测宽度，缩回上限内则恢复 autoWH
+        const cap = autoTextCap(state.model.canvas.w);
+        const probeW = autoWHWidthOf(measureLines(1e9));
+        if (probeW <= cap) {
+            t.sizeMode = 'autoWH';
+            mode = 'autoWH';
+            autoWHWish.delete(el);
+        }
+    }
+    if (mode === 'autoWH') {
+        const lines = measureLines(1e9);
+        const nw = autoWHWidthOf(lines);
         const cap = autoTextCap(state.model.canvas.w);
         if (nw > cap) {
-            // 长文本：不再无限横向撑开，切换到定宽 + 自动高度并换行
+            // 长文本：不再无限横向撑开，切换到定宽 + 自动高度并换行，记住原始 autoWH 意愿
+            autoWHWish.add(el);
             t.sizeMode = 'autoH';
             mode = 'autoH';
             if (t.align === 'center' || t.align === 'right') {
@@ -292,7 +346,7 @@ export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
         } else {
             const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
             const ink = textInkFit(el, lines);
-            const needH = round2(Math.max(lh, lines.length * lh + paraBreaks * t.paraSpacing) + ink.padTop + ink.padBottom);
+            const needH = round2(Math.max(lh, (lines.length + extraLines) * lh + paraBreaks * t.paraSpacing) + ink.padTop + ink.padBottom);
             // 居中/右对齐时以对侧为锚补偿 x，自动紧贴不移动文字视觉位置
             if (nw !== el.w && (t.align === 'center' || t.align === 'right')) {
                 el.x = round2(el.x + (t.align === 'center' ? (el.w - nw) / 2 : el.w - nw));
@@ -304,10 +358,10 @@ export function applyAutoSize(el: CanvasElement, shrinkFixed = false): void {
     }
     // 固定宽度下内容超出时增高；编辑文字时允许收回，避免删减内容后留下大空框
     const maxW = Math.max(1, el.w);
-    const lines = layoutText(el, maxW, (run, text) => canvasTextWidth(ctx, t, run, text));
+    const lines = measureLines(maxW);
     const paraBreaks = lines.reduce((n, ln, i) => n + (i > 0 && ln.paraStart ? 1 : 0), 0);
     // 自动高度按导出排版行数计算；固定尺寸才用 DOM 高度兜底，防止手动框裁切
-    const layoutH = lines.length * lh + paraBreaks * t.paraSpacing;
+    const layoutH = (lines.length + extraLines) * lh + paraBreaks * t.paraSpacing;
     const ink = textInkFit(el, lines);
     const inkH = layoutH + ink.padTop + ink.padBottom;
     const needH = mode === 'fixed'
@@ -390,9 +444,12 @@ export function refitTextAfterFonts(el: CanvasElement): void {
         const before = `${el.w}|${el.h}|${t.sizeMode}`;
         applyAutoSize(el, true);
         const after = `${el.w}|${el.h}|${t.sizeMode}`;
-        if (before === after) return;
+        const sizeChanged = before !== after;
+        // 宽高没变但带描边时，仍需重绘描边画布，避免继续显示回退字体
+        const hasStroke = !!(el.stroke && el.stroke.width > 0);
+        if (!sizeChanged && !hasStroke) return;
         syncElement(el.id);
-        scheduleCommit(120);
+        if (sizeChanged) scheduleCommit(120);
     };
     const fonts = typeof document !== 'undefined' ? document.fonts : null;
     if (fonts && typeof fonts.load === 'function') {
@@ -545,7 +602,11 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         ss.borderRadius = '0';
         const editing = !!(state.isTextEditing && state.editingId === el.id);
         const tc = d.querySelector<HTMLElement>('.text-content');
-        if (tc && !editing) renderRuns(tc, el);
+        if (tc) {
+            // 编辑态不重建 innerHTML（避免打断光标 / IME），但同步对齐、行高、字间距等容器级样式
+            if (editing) applyTextContainerStyle(tc, el);
+            else renderRuns(tc, el);
+        }
         syncTextStrokeCanvas(el, d);
         // 投影作用于可见文本层：无描边时是 .text-content，有描边时是整块描边画布（两者互斥显示）
         const tf = shapeFilter(el, !editing);
@@ -633,8 +694,8 @@ function syncTextStrokeCanvas(el: CanvasElement, d: HTMLDivElement): void {
     cv.style.display = 'block';
     if (cv.width !== layers.fill.width) cv.width = layers.fill.width;
     if (cv.height !== layers.fill.height) cv.height = layers.fill.height;
-    cv.style.width = (el.w + layers.pad * 2) + 'px';
-    cv.style.height = (el.h + layers.pad * 2) + 'px';
+    cv.style.width = (layers.w + layers.pad * 2) + 'px';
+    cv.style.height = (layers.h + layers.pad * 2) + 'px';
     cv.style.left = (-layers.pad) + 'px';
     cv.style.top = (-layers.pad) + 'px';
     const c = cv.getContext('2d');

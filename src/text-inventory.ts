@@ -1,6 +1,6 @@
 /* 项目文字汇总：收集、展示、查找替换并复制当前项目中的全部文字内容 */
 import { state } from './state';
-import type { CanvasElement } from './types';
+import type { CanvasElement, TextRun } from './types';
 import { $, $opt, toast } from './utils';
 
 export interface TextEntry {
@@ -77,7 +77,8 @@ function copyResult(ok: boolean, success: string): void {
 }
 
 export function findQuery(): string {
-    return ($opt<HTMLInputElement>('textFindInput')?.value || '').trim();
+    // 不做 trim：仅空字符串视为未输入，保留空格以支持查找 / 替换空格
+    return $opt<HTMLInputElement>('textFindInput')?.value || '';
 }
 
 export function renderTextInventory(): void {
@@ -117,7 +118,17 @@ export function renderTextInventory(): void {
         copy.dataset.act = 'copyTextItem';
         copy.dataset.arg = String(index);
         copy.textContent = '复制';
-        head.append(label, copy);
+        const locate = document.createElement('button');
+        locate.type = 'button';
+        locate.className = 'mini-btn';
+        locate.dataset.act = 'locateTextItem';
+        locate.dataset.arg = String(index);
+        locate.textContent = '定位';
+        locate.title = entry.source === '组件' ? '该文字位于组件模板中，尚未放置到画布' : '选中并居中定位到该文字';
+        const actions = document.createElement('span');
+        actions.className = 'btn-cluster';
+        actions.append(locate, copy);
+        head.append(label, actions);
         const area = document.createElement('textarea');
         area.className = 'text-inventory-text field-input';
         area.readOnly = true;
@@ -134,18 +145,94 @@ export function showTextInventory(): void {
     $('textInventoryModal').style.display = 'flex';
 }
 
+/** 返回定位按钮对应的画布元素；组件模板里的文字无法直接定位到画布 */
+export function textEntryElement(index: number): CanvasElement | null {
+    const entry = entries[index];
+    if (!entry) return null;
+    if (entry.source === '组件') {
+        toast('该文字位于组件模板中，尚未放置到画布', 'error');
+        return null;
+    }
+    const el = state.model.elements.find(e => e.id === entry.id);
+    if (!el) { toast('未找到对应的画布元素', 'error'); return null; }
+    return el;
+}
+
+function sameRunStyle(a: TextRun, b: TextRun): boolean {
+    return a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.color === b.color;
+}
+
+function pushStyledRun(out: TextRun[], style: TextRun, text: string): void {
+    if (!text) return;
+    const last = out[out.length - 1];
+    if (last && sameRunStyle(last, style)) last.text += text;
+    else out.push({ text, bold: style.bold, italic: style.italic, underline: style.underline, color: style.color });
+}
+
+/** 按字符区间从 runs 中切片，保留每段所属 run 的样式 */
+function sliceRuns(runs: readonly TextRun[], from: number, to: number): { style: TextRun; text: string }[] {
+    const parts: { style: TextRun; text: string }[] = [];
+    let offset = 0;
+    runs.forEach(run => {
+        const start = offset;
+        const end = offset + run.text.length;
+        offset = end;
+        const a = Math.max(from, start), b = Math.min(to, end);
+        if (b > a) parts.push({ style: run, text: run.text.slice(a - start, b - start) });
+    });
+    return parts;
+}
+
+function runStyleAt(runs: readonly TextRun[], index: number): TextRun {
+    let offset = 0;
+    for (const run of runs) {
+        const end = offset + run.text.length;
+        if (index >= offset && index < end) return run;
+        offset = end;
+    }
+    return runs[runs.length - 1];
+}
+
+/**
+ * 在 TextRun 数组内做跨 run 查找替换：按拼接后的完整文本匹配，
+ * 替换文本沿用匹配起点所在 run 的样式，未命中部分保持各自 run 的样式。
+ */
+export function replaceRunsInPlace(runs: TextRun[], find: string, replacement: string): boolean {
+    if (!find || !runs.length) return false;
+    const full = runs.map(run => run.text).join('');
+    const matches: { start: number; end: number }[] = [];
+    let from = 0;
+    while (from <= full.length) {
+        const idx = full.indexOf(find, from);
+        if (idx < 0) break;
+        matches.push({ start: idx, end: idx + find.length });
+        from = idx + find.length;
+    }
+    if (!matches.length) return false;
+    const out: TextRun[] = [];
+    let pos = 0;
+    matches.forEach(m => {
+        sliceRuns(runs, pos, m.start).forEach(part => pushStyledRun(out, part.style, part.text));
+        pushStyledRun(out, runStyleAt(runs, m.start), replacement);
+        pos = m.end;
+    });
+    sliceRuns(runs, pos, full.length).forEach(part => pushStyledRun(out, part.style, part.text));
+    const firstStyle = runs[0];
+    runs.length = 0;
+    out.forEach(run => runs.push(run));
+    // 全部内容被替换为空时保留一个空 run，避免重新载入时被 makeText 回填成占位文本
+    if (!runs.length) {
+        runs.push({ text: '', bold: firstStyle.bold, italic: firstStyle.italic, underline: firstStyle.underline, color: firstStyle.color });
+    }
+    return true;
+}
+
 /** 在画布与组件模板的文本 run 内批量替换，返回受影响的文本框（重排与提交由调用方负责） */
 export function replaceProjectTextInModel(find: string, replacement: string): CanvasElement[] {
     const touched: CanvasElement[] = [];
     const apply = (el: CanvasElement): void => {
         if (el.type !== 'text' || !el.text) return;
-        let hit = false;
-        el.text.runs.forEach(run => {
-            if (!run.text.includes(find)) return;
-            run.text = run.text.split(find).join(replacement);
-            hit = true;
-        });
-        if (hit) touched.push(el);
+        if (replaceRunsInPlace(el.text.runs, find, replacement)) touched.push(el);
     };
     state.model.elements.forEach(apply);
     (state.model.components || []).forEach(component => component.elements.forEach(apply));

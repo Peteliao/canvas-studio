@@ -1,9 +1,14 @@
 /* 左侧工具架分组：Photoshop 式一级图标 + 二级弹出菜单 */
 import { SHAPE_MENU_BASIC, TYPE_LABELS, VECTOR_SHAPE_TYPES } from './constants';
+import { state } from './state';
 import type { ElementType, ToolName } from './types';
 import { $opt, elementIconEl, iconEl } from './utils';
 import { EFFECT_PRESETS, effectThumbEl, insertEffectPreset } from './effects';
 import { LIGHT_PRESETS, lightThumbEl, insertLightPreset } from './lighting';
+import { setTool } from './tools';
+
+// 记忆上次使用的文字工具（单行 / 段落），供 #railText 单击直达
+let lastTextTool: 'text' | 'paragraphText' = 'text';
 
 let shapeBtn: HTMLButtonElement | null = null;
 let lineBtn: HTMLButtonElement | null = null;
@@ -182,8 +187,8 @@ function syncTextMenuActive(name: ToolName): void {
 /** 工具切换时同步线条组与文字组图标 */
 export function syncRailGroupForTool(name: ToolName): void {
     if (name === 'pen') setLineGlyph('pen');
-    if (name === 'text') setTextGlyph('font');
-    if (name === 'paragraphText') setTextGlyph('paragraph');
+    if (name === 'text') { lastTextTool = 'text'; setTextGlyph('font'); }
+    if (name === 'paragraphText') { lastTextTool = 'paragraphText'; setTextGlyph('paragraph'); }
     syncTextMenuActive(name);
 }
 
@@ -219,7 +224,21 @@ export function initRail(): void {
     lineBtn.addEventListener('click', e => { e.stopPropagation(); openMenu(lineMenu, lineBtn); });
     effectBtn.addEventListener('click', e => { e.stopPropagation(); openMenu(effectMenu, effectBtn); });
     lightBtn.addEventListener('click', e => { e.stopPropagation(); openMenu(lightMenu, lightBtn); });
-    textBtn.addEventListener('click', e => { e.stopPropagation(); openMenu(textMenu, textBtn); });
+    // 文字按钮：未处于文字工具时单击直达上次记忆的文字工具；已在文字工具时再次点击、
+    // 点击右下角角标区域或右键才展开二级菜单切换「单行 / 段落」
+    textBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        const inTextTool = state.tool === 'text' || state.tool === 'paragraphText';
+        const rect = textBtn!.getBoundingClientRect();
+        const onCorner = e.clientX >= rect.right - 16 && e.clientY >= rect.bottom - 16;
+        if (inTextTool || onCorner) openMenu(textMenu, textBtn);
+        else setTool(lastTextTool);
+    });
+    textBtn.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        openMenu(textMenu, textBtn);
+    });
 
     document.addEventListener('click', e => {
         const t = e.target as Node;

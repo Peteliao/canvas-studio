@@ -7,6 +7,7 @@ import { syncElement } from './render';
 import { saveSettings } from './db';
 import { commit, scheduleCommit } from './history';
 import { clientToWorld, worldToLocalPoint } from './interaction';
+import { hitTestWorld } from './hit-test';
 import { lineCenterEnds, pointSegDistance } from './geometry';
 import { syncPaintStrokeWidth, applyPaintStrokeWidth, endStrokeAlignPreview } from './railstroke';
 import { updateUI } from './panel';
@@ -296,23 +297,11 @@ function nearestLineAt(x: number, y: number): CanvasElement | null {
     return best;
 }
 
-export function bucketHitElement(x: number, y: number, target?: EventTarget | null): CanvasElement | null {
-    const t = target as HTMLElement | null;
-    let d: HTMLElement | null = t && t.closest ? t.closest<HTMLElement>('.canvas-element') : null;
-    // 尺寸标注、选框手柄等浮层可能盖在元素中心，逐层向下找真正的画布元素
-    if (!d && typeof document.elementsFromPoint === 'function') {
-        for (const n of document.elementsFromPoint(x, y)) {
-            const c = n.closest<HTMLElement>('.canvas-element');
-            if (c) { d = c; break; }
-        }
-    }
-    if (!d) {
-        const node = document.elementFromPoint(x, y);
-        if (node && node.closest) d = node.closest<HTMLElement>('.canvas-element');
-    }
-    if (d) return d ? getEl(d.dataset.id || '') : null;
-    // 线条节点只有描边宽，鼠标很难压上：DOM 未命中时按几何距离回退，
-    // 保证吸管取色后颜料桶悬停 / 点击线条附近即可激活上色
+export function bucketHitElement(x: number, y: number, _target?: EventTarget | null): CanvasElement | null {
+    // 统一世界坐标几何命中：无填充空心图形内部穿透到下层，描边带精确命中
+    const hit = hitTestWorld(clientToWorld(x, y));
+    if (hit) return hit;
+    // 线条节点只有描边宽，鼠标很难压上：几何回退保证吸管取色后点击线条附近即可激活上色
     return nearestLineAt(x, y);
 }
 

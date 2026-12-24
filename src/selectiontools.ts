@@ -10,6 +10,7 @@ import { rotateHandleSeedRects } from './rotatemarks';
 import { renderAll, syncElement, syncNode, applyAutoSize } from './render';
 import { updateUI } from './panel';
 import { commit } from './history';
+import { syncBoundRimLights } from './lighting';
 
 export type StyleMode = 'all' | 'fill' | 'clearFill' | 'strokeWidth' | 'stroke' | 'clearStroke' | 'width'
     | 'textAll' | 'textFont' | 'textSize' | 'textWeight' | 'textSpacing' | 'textAlign';
@@ -228,6 +229,8 @@ function applyTextStyleFrom(source: CanvasElement, target: CanvasElement, mode: 
     }
     if (mode === 'textAlign' || mode === 'textAll') t.align = s.align;
     applyAutoSize(target);
+    // 样式刷导致文本框尺寸变化后，刷新绑定在该文字上的轮廓逆光；预览副本不触发
+    if (getEl(target.id) === target) syncBoundRimLights([target.id]);
 }
 
 /** 纯模型操作：供交互与自检复用 */

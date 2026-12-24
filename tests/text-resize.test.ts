@@ -24,14 +24,23 @@ describe('文字角点缩放：比例换算', () => {
     });
 
     it('字号相关度量按比例换算并套用上下限，行高比例不变', () => {
-        const base = { fontSize: 30, letterSpacing: 2, paraSpacing: 8, indent: 12, strokeWidth: 2 };
+        const base = { fontSize: 30, letterSpacing: 2, lineSpacing: 6, paraSpacing: 8, indent: 12, strokeWidth: 2 };
         const big = scaleTextMetrics(base, 2);
-        expect(big).toEqual({ fontSize: 60, letterSpacing: 4, paraSpacing: 16, indent: 24, strokeWidth: 4 });
+        expect(big).toEqual({ fontSize: 60, letterSpacing: 4, lineSpacing: 12, paraSpacing: 16, indent: 24, strokeWidth: 4 });
         const small = scaleTextMetrics(base, 0.5);
         expect(small.fontSize).toBe(15);
+        expect(small.lineSpacing).toBe(3);
         expect(scaleTextMetrics({ ...base, fontSize: 400 }, 4).fontSize).toBe(500);
         expect(scaleTextMetrics({ ...base, fontSize: 1 }, 0.2).fontSize).toBe(1);
         expect(scaleTextMetrics(base, 0).fontSize).toBe(30);
+    });
+
+    it('像素行间距 lineSpacing 随字号等比缩放并限制在 0–100', () => {
+        const base = { fontSize: 20, letterSpacing: 0, lineSpacing: 8, paraSpacing: 0, indent: 0, strokeWidth: 0 };
+        expect(scaleTextMetrics(base, 1.5).lineSpacing).toBe(12);
+        expect(scaleTextMetrics(base, 0.5).lineSpacing).toBe(4);
+        expect(scaleTextMetrics({ ...base, lineSpacing: 80 }, 3).lineSpacing).toBe(100);
+        expect(scaleTextMetrics({ ...base, lineSpacing: -5 }, 2).lineSpacing).toBe(0);
     });
 });
 
@@ -43,6 +52,7 @@ describe('文字角点缩放：交互接线', () => {
         expect(baseCapture).not.toBeNull();
         expect(src).toContain('const m = scaleTextMetrics(o.text, textScale);');
         expect(src).toContain('t.fontSize = m.fontSize;');
+        expect(src).toContain('t.lineSpacing = m.lineSpacing;');
         expect(src).toContain("if (t.sizeMode && t.sizeMode !== 'fixed') applyAutoSize(el);");
     });
 

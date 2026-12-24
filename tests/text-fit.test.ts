@@ -95,7 +95,7 @@ describe('自动文本框为字形墨迹留出空间', () => {
         const render = read('../src/render.ts');
         expect(render).toContain('export function textInkFit(el: CanvasElement, lines?: TextLine[])');
         expect(render).toContain('if (ink.padTop > 0) para.style.paddingTop = ink.padTop');
-        expect(render).toContain('const needH = round2(Math.max(lh, lines.length * lh + paraBreaks * t.paraSpacing) + ink.padTop + ink.padBottom);');
+        expect(render).toContain('const needH = round2(Math.max(lh, (lines.length + extraLines) * lh + paraBreaks * t.paraSpacing) + ink.padTop + ink.padBottom);');
         const exporter = read('../src/exporter.ts');
         expect(exporter).toContain('const ink = textInkFit(el, lines);');
         expect(exporter).toContain('let y = ink.padTop;');

@@ -6,6 +6,8 @@ import { getEl, selectedEls, makeFill, makeStroke, makeTransparency } from './mo
 import { fillStops, lineHeightFor } from './style';
 import { setCurveGradientStops, setFillGradientStops, getCurveGradientStops, setCurveStrokeGradientStops, getCurveStrokeGradientStops } from './gradeditor';
 import { syncElement, updateTextStats } from './render';
+import { isWholeTextBold, isWholeTextItalic, isWholeTextUnderline } from './text-baseline';
+import { matchFontOption } from './font-core';
 import { scheduleCommit } from './history';
 import { syncPivotInputs, syncLineStyleSeg, syncWavyDashSeg, updateCurveNodePanel } from './interaction';
 import { refreshStudioUI } from './tools';
@@ -267,14 +269,22 @@ export function updatePropPanel(el: CanvasElement | null): void {
         $<HTMLInputElement>('letterSpacingInput').value = String(t.letterSpacing);
         $<HTMLInputElement>('paraSpacingInput').value = String(t.paraSpacing);
         $<HTMLInputElement>('textIndentInput').value = String(t.indent);
-        const match = `${t.fontFamily}|${t.fontWeight}`;
         const sel = $<HTMLSelectElement>('fontFamilyInput');
-        const matchOpt = Array.from(sel.options).find(o => o.value === match || o.value === `${t.fontFamily}|400`);
-        if (matchOpt) sel.value = matchOpt.value;
-        else sel.selectedIndex = 0;
-        $('btnBold').classList.toggle('active', t.fontWeight >= 700);
-        $('btnItalic').classList.toggle('active', t.runs.some(r => r.italic));
-        $('btnUnderline').classList.toggle('active', t.runs.some(r => r.underline));
+        // 清理上次回显临时插入的缺失字体项，再按「家族|字重」匹配
+        sel.querySelectorAll('option[data-missing-font]').forEach(o => o.remove());
+        const picked = matchFontOption(Array.from(sel.options).map(o => o.value), t.fontFamily, t.fontWeight);
+        if (picked.missing) {
+            // 项目使用本机未安装 / 缺失的自定义字体时，不静默跳回「默认」，临时插入并选中缺失提示项
+            const opt = document.createElement('option');
+            opt.value = picked.value;
+            opt.textContent = `${t.fontFamily}（缺失/外部字体）`;
+            opt.dataset.missingFont = '1';
+            sel.appendChild(opt);
+        }
+        sel.value = picked.value;
+        $('btnBold').classList.toggle('active', isWholeTextBold(t));
+        $('btnItalic').classList.toggle('active', isWholeTextItalic(t));
+        $('btnUnderline').classList.toggle('active', isWholeTextUnderline(t));
         (['left', 'center', 'right', 'justify'] as const).forEach(a => $('btnAlign' + a[0].toUpperCase() + a.slice(1)).classList.toggle('active', t.align === a));
         $<HTMLSelectElement>('textSizeMode').value = t.sizeMode || 'fixed';
         $<HTMLSelectElement>('fontWeightInput').value = String(t.fontWeight);

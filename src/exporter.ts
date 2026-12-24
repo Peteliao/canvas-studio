@@ -5,7 +5,7 @@ import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, sampleGradientStop, wavyDashSpec, wavyGeom } from './style';
 import { capShaftInset, drawLineCaps, lineCapPaint } from './linecaps';
 import { canvasTextWidth, repairTextFit, measureTextDom, textInkFit } from './render';
-import { textLineBaseline, textLineHeight, normalizeRunText } from './text-baseline';
+import { textLineBaseline, textLineHeight, normalizeRunText, underlineSegments } from './text-baseline';
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
 import { buildPDF, buildSVG } from './vector-export';
@@ -61,6 +61,7 @@ export function layoutText(el: CanvasElement, maxW: number, measure: (run: TextR
         cur = 0;
     };
     const cap = (): number => Math.max(1, maxW - (lines[lines.length - 1].paraStart ? el.text!.indent : 0));
+    const spacing = el.text!.letterSpacing;
     el.text!.runs.forEach((run, ri) => {
         const isLast = ri === el.text!.runs.length - 1;
         normalizeRunText(run.text, isLast).split('\n').forEach((part, pi) => {
@@ -68,21 +69,26 @@ export function layoutText(el: CanvasElement, maxW: number, measure: (run: TextR
             if (!part) return;
             (part.match(TEXT_ATOM_RE) || []).forEach(atom => {
                 const w = measure(run, atom);
-                if (cur + w > cap() + 0.5 && cur > 0) {
+                // token 宽度不再包含末字右侧字间距；行内相邻 token 之间仍保留 1× letterSpacing
+                let gap = cur > 0 ? spacing : 0;
+                if (cur + gap + w > cap() + 0.5 && cur > 0) {
                     newline();
                     if (/^\s+$/.test(atom)) return;
+                    gap = 0;
                 }
                 if (w > cap()) {
                     for (const ch of atom) {
                         const cw = measure(run, ch);
-                        if (cur + cw > cap() + 0.5 && cur > 0) newline();
+                        const chGap = cur > 0 ? spacing : 0;
+                        if (cur + chGap + cw > cap() + 0.5 && cur > 0) newline();
+                        const placedGap = cur > 0 ? spacing : 0;
                         lines[lines.length - 1].push({ run, text: ch, w: cw });
-                        cur += cw;
+                        cur += placedGap + cw;
                     }
                     return;
                 }
                 lines[lines.length - 1].push({ run, text: atom, w });
-                cur += w;
+                cur += gap + w;
             });
         });
     });
@@ -124,35 +130,50 @@ export function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, m
         if (lineIndex > 0 && tokens.paraStart) y += t.paraSpacing;
         const inset = tokens.paraStart ? Math.min(t.indent, el.w) : 0;
         const avail = Math.max(1, el.w - inset);
-        const total = tokens.reduce((a, tok) => a + tok.w, 0);
         const gaps = tokens.length - 1;
+        const spacing = t.letterSpacing;
+        // 行宽计入 token 之间的字间距，末 token 右侧不再多算 1× letterSpacing
+        const total = tokens.reduce((a, tok) => a + tok.w, 0) + Math.max(0, gaps) * spacing;
         const justify = t.align === 'justify' && lineIndex < lines.length - 1 && !lines[lineIndex].forcedEnd && gaps > 0;
         const extra = justify ? Math.max(0, avail - total) / gaps : 0;
         let x = t.align === 'center' ? inset + (avail - total) / 2 : t.align === 'right' ? el.w - total : inset;
-        tokens.forEach(tok => {
+        const tokenX: number[] = [];
+        const tokenBaseline: number[] = [];
+        tokens.forEach((tok, ti) => {
             const r = tok.run;
             ctx.font = fontForRun(r, t);
             const m = ctx.measureText('中文Hg');
             const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || t.fontSize * 0.85;
             const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || t.fontSize * 0.15;
             const baseline = y + textLineBaseline(t.fontSize, t.lineHeight + t.lineSpacing / Math.max(1, t.fontSize), ascent, descent);
+            tokenX[ti] = x;
+            tokenBaseline[ti] = baseline;
             if (mode === 'fill') {
                 const runColor = r.color || (el.fill.enabled && el.fill.mode === 'solid' ? el.fill.color : '');
                 ctx.fillStyle = textPaintStyle(ctx, el, runColor, mode);
             }
             else if (mode === 'mask') ctx.fillStyle = '#000';
-            // 逐字符绘制以支持字间距
+            // 逐字符绘制以支持字间距：字间距只加在字符之间，末字右侧不加
+            const chars = Array.from(tok.text);
             let cx = x;
-            for (const ch of tok.text) {
+            chars.forEach((ch, ci) => {
                 if (mode === 'stroke') ctx.strokeText(ch, cx, baseline);
                 else ctx.fillText(ch, cx, baseline);
-                cx += ctx.measureText(ch).width + t.letterSpacing;
-            }
-            if (mode === 'fill' && r.underline) {
-                ctx.fillRect(x, baseline + t.fontSize * 0.14, tok.w, Math.max(1, t.fontSize / 16));
-            }
-            x += tok.w + extra;
+                cx += ctx.measureText(ch).width;
+                if (ci < chars.length - 1) cx += spacing;
+            });
+            x += tok.w + (ti < tokens.length - 1 ? spacing + extra : 0);
         });
+        // 连续带下划线的相邻 token 合并为一整段，避免字间距 / 两端对齐时下划线断成虚线
+        if (mode === 'fill') {
+            const segments = underlineSegments(tokens.map(tok => !!tok.run.underline), tokenX, tokens.map(tok => tok.w));
+            segments.forEach(seg => {
+                const r0 = tokens[seg.from].run;
+                const runColor = r0.color || (el.fill.enabled && el.fill.mode === 'solid' ? el.fill.color : '');
+                ctx.fillStyle = textPaintStyle(ctx, el, runColor, mode);
+                ctx.fillRect(seg.x, tokenBaseline[seg.from] + t.fontSize * 0.14, Math.max(1, seg.end - seg.x), Math.max(1, t.fontSize / 16));
+            });
+        }
         y += lh;
     });
 }

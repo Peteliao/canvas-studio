@@ -7,7 +7,7 @@ import { $, clamp, commitActiveInput, round2, round3, toast } from './utils';
 import { copyHexColor } from './copy-color';
 import { marqueeContainsOnly } from './marquee';
 import { openCanvasContextMenu } from './contextmenu';
-import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox, curveFillOn } from './model';
+import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox } from './model';
 import { lineHeightFor } from './style';
 import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode, applyAutoSize } from './render';
 import { isCornerResize, scaleTextMetrics, textResizeScale } from './text-resize';
@@ -37,6 +37,7 @@ import { applyDragToTransparency, applyGuideToTransparency, defaultTransparency,
 import { scissorCurveAtNode } from './convert-curve';
 import { applyLightRigHandle, syncBoundRimLights } from './lighting';
 import { drawLightRig } from './lightrig';
+import { hitTestWorld, marqueeHitElement, hitTolerance } from './hit-test';
 
 type RotateInteraction = Extract<Interaction, { kind: 'rotate' }>;
 
@@ -325,7 +326,7 @@ export function initCanvasInteraction(): void {
         if (!state.isTextEditing && t.closest('input, textarea, select, [contenteditable="true"]')) return;
         if (state.mirrorPending) { cancelMirror(); return; }
         if (confirmCurrentCommand()) return;
-        openCanvasContextMenu(e);
+        openCanvasContextMenu(e, pickElementAt(e.clientX, e.clientY));
     });
     const syncAnchorCursor = (e: KeyboardEvent): void => {
         const on = !!e.ctrlKey || !!e.metaKey;
@@ -384,12 +385,10 @@ export function initCanvasInteraction(): void {
             }
             return;
         }
-        const d = t.closest && t.closest('.canvas-element');
-        if (!d) return;
-        const el = getEl(d.getAttribute('data-id') || '');
+        const el = pickElementAt(e.clientX, e.clientY);
         if (!el) return;
         if (el.type === 'curve' && !el.locked && handleCurveDoubleTap(el, e)) { e.preventDefault(); return; }
-        handleDoubleTap(el);
+        handleDoubleTap(el, e);
     });
     window.addEventListener('pointermove', e => {
         pendingPointer = e;
@@ -402,10 +401,10 @@ export function initCanvasInteraction(): void {
     window.addEventListener('blur', () => { state.spaceDown = false; endInteraction(); });
 }
 
-function handleDoubleTap(el: CanvasElement): void {
+function handleDoubleTap(el: CanvasElement, e?: MouseEvent): void {
     if (el.locked) return;
     if (state.transformMode) setTransformMode(false);
-    if (el.type === 'text') startTextEdit(el);
+    if (el.type === 'text') startTextEdit(el, e ? { clientX: e.clientX, clientY: e.clientY } : undefined);
     else if (el.type === 'curve') {
         if (state.selection.length !== 1) setSelection([el.id]);
         toast('双击线段插入节点，双击节点删除；右侧「节点编辑」可闭合/断开、平滑/尖角', 'success');
@@ -438,29 +437,12 @@ function isChromeUI(target: HTMLElement): boolean {
         target.closest('.modal') || target.closest('.toast') || target.closest('.ruler') ||
         target.closest('.measure-tag') || target.closest('.guide-ctrl') ||
         target.closest('.selection-tools') || target.closest('.style-brush-menu') ||
-        target.closest('.shape-convert-menu') || target.closest('.fit-float')));
+        target.closest('.shape-convert-menu') || target.closest('.fit-float') ||
+        target.closest('.paint-popover')));
 }
-/** 物件在点击位置是否有可见主体；无填充的图形只保留描边命中区，内部可穿透到下层 */
-function elementHasBody(el: CanvasElement): boolean {
-    if (el.type === 'line' || el.type === 'text') return true;
-    if (el.type === 'curve') return curveFillOn(el);
-    if (el.image || el.maskAssetId) return true;
-    return el.fill.enabled && (el.fill.alpha === undefined || el.fill.alpha > 0.001);
-}
-/** 从当前点击的透明物件向下寻找第一个有可见主体的物件 */
-function elementBelowAt(d: HTMLElement, clientX: number, clientY: number): HTMLElement | null {
-    if (typeof document.elementsFromPoint !== 'function') return null;
-    let passedSelf = false;
-    for (const n of document.elementsFromPoint(clientX, clientY)) {
-        const c = n.closest<HTMLElement>('.canvas-element');
-        if (!c) continue;
-        if (c === d) { passedSelf = true; continue; }
-        if (!passedSelf) continue;
-        const el = getEl(c.dataset.id || '');
-        if (!el || !el.visible || !elementHasBody(el)) continue;
-        return c;
-    }
-    return null;
+/** 统一世界坐标拾取：按 Z 序从上到下精确命中，无填充空心图形内部自动穿透到下层 */
+function pickElementAt(clientX: number, clientY: number): CanvasElement | null {
+    return hitTestWorld(clientToWorld(clientX, clientY));
 }
 function startTransparencyDrag(e: PointerEvent, el: CanvasElement): void {
     if (!supportsTransparency(el)) { toast('文字、线条与图片暂不支持透明渐变', 'error'); return; }
@@ -594,11 +576,11 @@ function onPointerDown(e: PointerEvent): void {
         e.preventDefault(); return;
     }
 
-    if (!target.closest('.canvas-element') && state.isTextEditing) finishTextEdit();
+    const hitEl = pickElementAt(e.clientX, e.clientY);
+    if (state.isTextEditing && (!hitEl || hitEl.id !== state.editingId)) finishTextEdit();
 
     if (state.layerPick) {
-        const d = target.closest('.canvas-element');
-        if (d) { handleLayerPick(d.getAttribute('data-id') || ''); e.stopPropagation(); return; }
+        if (hitEl) { handleLayerPick(hitEl.id); e.stopPropagation(); return; }
         endRelLayer(); return;
     }
     if (state.spaceDown || state.tool === 'pan') {
@@ -610,8 +592,7 @@ function onPointerDown(e: PointerEvent): void {
         if (handleStylePickPointerDown(e)) return;
     }
     if (state.tool === 'transparency') {
-        const node = target.closest<HTMLElement>('.canvas-element');
-        const el = node ? getEl(node.getAttribute('data-id') || '') : null;
+        const el = hitEl;
         if (el && !el.locked) startTransparencyDrag(e, el);
         return;
     }
@@ -653,14 +634,10 @@ function onPointerDown(e: PointerEvent): void {
         e.preventDefault(); return;
     }
     if (state.tool === 'text' || state.tool === 'paragraphText') {
-        const td = target.closest('.canvas-element');
-        if (td) {
-            const tel = getEl(td.getAttribute('data-id') || '');
-            if (tel && tel.type === 'text' && !tel.locked) {
-                setSelection([tel.id]); setTool('select'); startTextEdit(tel);
-                e.preventDefault(); return;
-            }
-        } else if (target === $('canvas') || target === $('viewport') || target === $('transformLayer')) {
+        if (hitEl && hitEl.type === 'text' && !hitEl.locked) {
+            setSelection([hitEl.id]); setTool('select'); startTextEdit(hitEl);
+            e.preventDefault(); return;
+        } else if (!hitEl && (target === $('canvas') || target === $('viewport') || target === $('transformLayer'))) {
             const world = clientToWorld(e.clientX, e.clientY);
             state.interaction = { kind: 'textcreate', start: world, current: world, paragraph: state.tool === 'paragraphText' };
             const box = $('selectionBox');
@@ -678,13 +655,6 @@ function onPointerDown(e: PointerEvent): void {
     const nodeH = target.closest('.curve-node');
     const curvePath = target.closest('.curve-svg');
     let d = target.closest<HTMLElement>('.canvas-element');
-    if (d && state.tool === 'select' && target === d) {
-        const hitEl = getEl(d.getAttribute('data-id') || '');
-        if (hitEl && !elementHasBody(hitEl)) {
-            const below = elementBelowAt(d, e.clientX, e.clientY);
-            if (below) d = below;
-        }
-    }
 
     if (pivotH && d) {
         const el = getEl(d.getAttribute('data-id') || '');
@@ -806,6 +776,7 @@ function onPointerDown(e: PointerEvent): void {
                     text: {
                         fontSize: x.text.fontSize,
                         letterSpacing: x.text.letterSpacing,
+                        lineSpacing: x.text.lineSpacing,
                         paraSpacing: x.text.paraSpacing,
                         indent: x.text.indent,
                         strokeWidth: x.stroke ? x.stroke.width : 0
@@ -830,16 +801,14 @@ function onPointerDown(e: PointerEvent): void {
             if (anchor && startAnchorDrag(e, anchor)) return;
         }
     }
-    // 锁定物件视为空白画布：允许从它上面发起框选，但不选中/拖动它本身
-    if (state.tool === 'select' && d && !resizer && !rotator && !pivotH && !ctrlH && !nodeH) {
-        const hit = getEl(d.getAttribute('data-id') || '');
-        if (hit && hit.locked) {
-            startBoxSelection(e);
-            return;
-        }
+    // 锁定物件视为空白画布：允许从它上面发起框选，但不选中/拖动它本身；
+    // 锁定的无填充空心框覆盖在 B 上方时，hitEl 已穿透到 B，故只会锁定命中描边/徽标时走此分支
+    if (state.tool === 'select' && hitEl && hitEl.locked && !resizer && !rotator && !pivotH && !ctrlH && !nodeH) {
+        startBoxSelection(e);
+        return;
     }
-    if (d) {
-        const id = d.getAttribute('data-id') || '';
+    if (hitEl) {
+        const id = hitEl.id;
         if (state.isTextEditing && state.editingId === id) return;
         if (state.isTextEditing) finishTextEdit();
         if (e.altKey) {
@@ -867,8 +836,9 @@ function onPointerDown(e: PointerEvent): void {
         e.preventDefault(); return;
     }
 
-    // 空白处：框选
-    if (target === $('canvas') || target === $('viewport') || target === $('transformLayer') || target.id === 'selectionBox') {
+    // 空白处（或命中穿透后没有下方元素）：框选；仅画布区域触发，避免 UI 浮层误发起框选
+    if (!hitEl && (target === $('canvas') || target === $('viewport') ||
+        target === $('transformLayer') || target.id === 'selectionBox' || target.closest('.canvas-element'))) {
         startBoxSelection(e);
     }
 }
@@ -965,16 +935,15 @@ function onPointerMove(e: PointerEvent | null): void {
         const box = $('selectionBox');
         box.style.left = left + 'px'; box.style.top = top + 'px';
         box.style.width = w + 'px'; box.style.height = h + 'px';
-        const rect = { left, top, right: left + w, bottom: top + h };
+        const rect = { left, top, right: left + w, bottom: top + h, w, h, cx: left + w / 2, cy: top + h / 2 };
         // 左→右：实线 + 完全包裹；右→左：虚线 + 接触即选中
         const containOnly = marqueeContainsOnly(it.start.x, cur.x);
         box.classList.toggle('dashed', !containOnly);
         let ids = it.initial.slice();
+        const tol = hitTolerance();
         (state.boxCache || []).forEach(o => {
-            const a = o.a;
-            const hit = containOnly
-                ? (a.left >= rect.left && a.right <= rect.right && a.top >= rect.top && a.bottom <= rect.bottom)
-                : !(rect.right < a.left || rect.left > a.right || rect.bottom < a.top || rect.top > a.bottom);
+            const el = getEl(o.id);
+            const hit = el ? marqueeHitElement(el, rect, containOnly, tol, o.a) : false;
             if (!hit) return;
             if (it.subtractive) ids = ids.filter(id => id !== o.id);
             else if (!ids.includes(o.id)) ids.push(o.id);
@@ -1096,6 +1065,7 @@ function onPointerMove(e: PointerEvent | null): void {
                 const t = el.text;
                 t.fontSize = m.fontSize;
                 t.letterSpacing = m.letterSpacing;
+                t.lineSpacing = m.lineSpacing;
                 t.paraSpacing = m.paraSpacing;
                 t.indent = m.indent;
                 if (m.strokeWidth > 0 && el.stroke) el.stroke.width = m.strokeWidth;
@@ -1779,12 +1749,13 @@ function createTextFromRect(a: Point, b: Point, paragraph = false): void {
         // 段落文字：固定宽度按拖出的框换行，高度随内容增长；取消选中后仍保留框宽
         el.w = round2(dragged ? Math.max(80, Math.abs(b.x - a.x)) : 240);
         el.h = round2(dragged ? Math.max(lh * 3, Math.abs(b.y - a.y)) : lh * 3);
-        el.text!.sizeMode = 'fixed';
+        // 拖框创建的段落文字保持固定尺寸；单击创建默认自动高度，与「高度随内容增长」一致
+        el.text!.sizeMode = dragged ? 'fixed' : 'autoH';
         el.text!.paraSpacing = 6;
     } else if (dragged) {
+        // 用户拖出固定宽框即意图固定宽度，不记入自动模式，取消选中时保持 fixed
         el.w = round2(Math.max(40, Math.abs(b.x - a.x)));
         el.h = round2(Math.max(lh, Math.abs(b.y - a.y)));
-        rememberTextAutoMode(el);
         el.text!.sizeMode = 'fixed';
     } else {
         el.w = 20;
@@ -1795,7 +1766,8 @@ function createTextFromRect(a: Point, b: Point, paragraph = false): void {
     renderAll();
     setSelection([el.id]);
     setTool('select');
-    commit();
+    // 不在此处提交历史：新建的仍是未确认的占位文本框，由 finishTextEdit 统一写入最终状态，
+    // 避免撤销栈出现「占位词」快照，清空退出时也不会留下幽灵记录
     startTextEdit(el);
 }
 export function syncGeoInputs(el: CanvasElement | null): void {

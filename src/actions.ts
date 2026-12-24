@@ -8,7 +8,7 @@ import { getEl, sortedElements } from './model';
 import { getAABB } from './geometry';
 import { undo, redo, commit } from './history';
 import { linkSelected, unlinkSelected } from './linked';
-import { adjustZoom, resetView, fitToScreen } from './view';
+import { adjustZoom, resetView, fitToScreen, viewportRect } from './view';
 import { setSelection, toggleSelectionLock, toggleCanvasLock } from './selection';
 import { alignElements, distributeElements, layerAction, startRelLayer } from './layers';
 import { performBoolean } from './boolean';
@@ -46,7 +46,8 @@ import { bindShapeParamControls } from './shapepanel';
 import { bindLightPanelControls } from './lightpanel';
 import { isInputActive } from './shortcuts';
 import { createComponentFromSelection, detachSelectedComponents } from './components';
-import { showTextInventory, copyTextItem, copyAllProjectText, copySelectedProjectText, renderTextInventory, replaceProjectTextInModel, findQuery } from './text-inventory';
+import { showTextInventory, copyTextItem, copyAllProjectText, copySelectedProjectText, renderTextInventory, replaceProjectTextInModel, findQuery, textEntryElement } from './text-inventory';
+import { syncBoundRimLights } from './lighting';
 import { createZip } from './zip';
 import type { ZipEntry } from './zip';
 import { createClipMask, releaseClipMask } from './clip-actions';
@@ -184,6 +185,20 @@ export const ACTIONS: Record<string, ActionFn> = {
     copyTextItem: arg => { void copyTextItem(Number(arg)); },
     copyAllProjectText: () => { void copyAllProjectText(); },
     copySelectedProjectText: () => { void copySelectedProjectText(); },
+    locateTextItem: arg => {
+        const el = textEntryElement(Number(arg));
+        if (!el) return;
+        closeModal('textInventoryModal');
+        setSelection([el.id]);
+        const box = getAABB(el);
+        const vr = viewportRect();
+        // 保持当前缩放，平移视口使目标文字居中
+        state.pan.x = vr.width / 2 - box.cx * state.zoom;
+        state.pan.y = vr.height / 2 - box.cy * state.zoom;
+        syncTransform();
+        drawGuides();
+        drawMeasure();
+    },
     findProjectText: () => renderTextInventory(),
     replaceProjectText: () => {
         const find = findQuery();
@@ -192,6 +207,8 @@ export const ACTIONS: Record<string, ActionFn> = {
         const touched = replaceProjectTextInModel(find, replacement);
         if (!touched.length) { toast('没有找到匹配的文字', 'error'); return; }
         repairTextFit(touched);
+        // 文本框尺寸变化后刷新绑定在文字上的轮廓逆光
+        syncBoundRimLights(touched.map(e => e.id));
         renderAll(); updateUI(); commit();
         renderTextInventory();
         toast(`已在 ${touched.length} 个文本框中替换「${find}」`, 'success');

@@ -1,6 +1,6 @@
 /* 内置自检 */
 import { VERSION, DB_NAME, HEX_RE, SHADOW_PRESETS, POLYGON_POINTS, CLIP_PATHS, VECTOR_SHAPE_PRESETS, TYPES } from './constants';
-import type { CanvasElement, AABB, ElementType, CurveNode, SnapPoint } from './types';
+import type { CanvasElement, AABB, ElementType, CurveNode, SnapPoint, StrokeAlign } from './types';
 import { state } from './state';
 import { $, iconEl, round2 } from './utils';
 import { validateProject, snapshotJSON, makeFill, makeLine, makeStroke, makeShadow, makeText, buildElement, validateElement,
@@ -31,6 +31,7 @@ import { beginStrokeAlignPreview, endStrokeAlignPreview } from './railstroke';
 import { showAlignPreview, resetAlignHighlight } from './alignguide';
 import { togglePreview } from './tools';
 import { applySnapshot } from './history';
+import { hitTestWorld, elementHitAt, marqueeHitElement, elementContourWorld } from './hit-test';
 
 export function runSelfTest(): void {
     // 清理残留输入焦点，并同步一次视口变换，避免字体/布局异步完成后 DOM 与 state.pan/zoom 短暂不同步
@@ -1347,6 +1348,46 @@ export function runSelfTest(): void {
         catch { dup = true; }
         assert(dup, '重复辅助线 id 应被拒绝');
         return '水平/垂直/旋转测距 · 存档往返';
+    });
+    check('无填充空心图形穿透拾取', () => {
+        const prevElements = state.model.elements, prevSelection = state.selection.slice(), prevZoom = state.zoom;
+        state.zoom = 1;
+        const mk = (id: string, type: ElementType, z: number, fillOn: boolean, strokeWidth: number, align: StrokeAlign = 'center'): CanvasElement => {
+            const el = buildElement(type, 0, 0);
+            el.id = id; el.zIndex = z; el.w = 200; el.h = 200;
+            el.fill = makeFill({ enabled: fillOn, mode: 'solid', color: '#3388ff' });
+            el.stroke = makeStroke({ width: strokeWidth, color: '#ff0000', align });
+            return el;
+        };
+        try {
+            const b = mk('ht_b', 'rect', 1, true, 0);
+            const types: ElementType[] = ['rect', 'circle', 'triangle', 'star', 'hexagon'];
+            types.forEach((type, i) => {
+                const a = mk('ht_a' + i, type, 10 + i, false, 8);
+                b.x = 60; b.y = 60; b.w = 120; b.h = 120;
+                a.x = 40; a.y = 40; a.w = 200; a.h = 200;
+                state.model.elements = [b, a];
+                state.selection = [a.id]; // 已选中 A 也应穿透到 B
+                assert(!elementHitAt(a, { x: 140, y: 140 }), type + ' 空心中心不应命中');
+                assert(hitTestWorld({ x: 140, y: 140 }) === b, type + ' 空心中心应穿透选中 B');
+                const vertex = elementContourWorld(a)[0];
+                assert(hitTestWorld(vertex) === a, type + ' 描边带应命中 A');
+            });
+            // 三种描边对齐
+            const a = mk('ht_align', 'rect', 20, false, 10, 'outside');
+            a.x = 40; a.y = 40; a.w = 200; a.h = 200;
+            state.model.elements = [b, a];
+            assert(elementHitAt(a, { x: 32, y: 140 }), 'outside 描边外侧带应命中');
+            a.stroke!.align = 'inside';
+            assert(elementHitAt(a, { x: 46, y: 140 }), 'inside 描边内侧带应命中');
+            // 交叉框选：完全位于空心内部的框选矩形不误选 A
+            const inner = { left: 100, top: 100, right: 120, bottom: 120, w: 20, h: 20, cx: 110, cy: 110 };
+            assert(!marqueeHitElement(a, inner, false), '交叉框选在空心内部不应选中 A');
+            assert(marqueeHitElement(b, inner, false), '交叉框选应选中内部 B');
+            return '矩形/圆/多边形/三对齐 · 中心穿透 · 交叉框选不误选';
+        } finally {
+            state.model.elements = prevElements; state.selection = prevSelection; state.zoom = prevZoom;
+        }
     });
     const list = $('selftestList'), sum = $('selftestSummary');
     const bad = results.filter(r => !r.ok).length;

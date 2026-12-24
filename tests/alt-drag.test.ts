@@ -7,8 +7,8 @@ describe('选择工具：Alt+拖动复制', () => {
     it('原地复制返回副本，坐标与原件一致', () => {
         const elements = read('../src/elements.ts');
         expect(elements).toContain('export function cloneSelectedInPlace(): CanvasElement[]');
-        expect(elements).toMatch(/cloneSelectedInPlace[\s\S]{0,700}c\.zIndex = nextZIndex\(\);/);
-        expect(elements).toMatch(/cloneSelectedInPlace[\s\S]{0,700}state\.model\.elements\.push\(\.\.\.clones\);/);
+        expect(elements).toMatch(/cloneSelectedInPlace[\s\S]{0,1000}c\.zIndex = nextZIndex\(\);/);
+        expect(elements).toMatch(/cloneSelectedInPlace[\s\S]{0,1000}state\.model\.elements\.push\(\.\.\.clones\);/);
     });
 
     it('按下 Alt 时复制后再拖副本，原件不动', () => {
@@ -17,7 +17,7 @@ describe('选择工具：Alt+拖动复制', () => {
         expect(src).toContain('const clones = cloneSelectedInPlace();');
         expect(src).toContain('setSelection(clones.map(c => c.id));');
         expect(src).toContain("items: clones.map(c => ({ id: c.id, x: c.x, y: c.y }))");
-        expect(src).toMatch(/if \(state\.tool === 'select' && d[\s\S]{0,900}startAltDuplicateDrag\(e\)/);
+        expect(src).toMatch(/if \(hitEl\) \{[\s\S]{0,400}startAltDuplicateDrag\(e\)/);
     });
 
     it('选择工具仍保留拖拽与框选', () => {

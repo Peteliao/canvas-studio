@@ -23,6 +23,22 @@ function repairLoadedTextFit(tighten = false): void {
     repairTextFit([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)], tighten);
 }
 
+/** 当前历史指针快照是否包含指定元素（新建文字取消退出时判断是否需要写入删除记录） */
+export function historyContainsElement(id: string): boolean {
+    if (historyIndex < 0) return false;
+    try {
+        const snap = JSON.parse(undoStack[historyIndex]) as { elements?: { id?: string }[] };
+        return Array.isArray(snap.elements) && snap.elements.some(e => !!e && e.id === id);
+    } catch {
+        return false;
+    }
+}
+
+/** 当前历史指针的快照 JSON（未初始化时返回 null） */
+export function headSnapshotJSON(): string | null {
+    return historyIndex >= 0 ? undoStack[historyIndex] : null;
+}
+
 export function updateUndoRedoButtons(): void {
     $('btnUndo').style.opacity = historyIndex > 0 ? '1' : '0.35';
     $('btnRedo').style.opacity = historyIndex < undoStack.length - 1 ? '1' : '0.35';

@@ -28,7 +28,8 @@ describe('段落文字工具', () => {
     it('段落文字使用固定宽度框并保留按框换行', () => {
         const interaction = read('../src/interaction.ts');
         expect(interaction).toContain('if (paragraph) {');
-        expect(interaction).toMatch(/el\.text!\.sizeMode = 'fixed';[\s\S]{0,120}el\.text!\.paraSpacing = 6;/);
+        expect(interaction).toContain("el.text!.sizeMode = dragged ? 'fixed' : 'autoH';");
+        expect(interaction).toContain('el.text!.paraSpacing = 6;');
         expect(interaction).not.toMatch(/if \(paragraph\) \{[\s\S]{0,400}rememberTextAutoMode\(el\)/);
     });
 

@@ -109,13 +109,14 @@ export function buildSVG(opts: SVGExportOpts): string {
                     if (li > 0 && tokens.paraStart) lineY += t.paraSpacing;
                     const inset = tokens.paraStart ? Math.min(t.indent, el.w) : 0;
                     const avail = Math.max(1, el.w - inset);
-                    const total = tokens.reduce((a, tok) => a + tok.w, 0);
                     const gaps = tokens.length - 1;
+                    // 与画布 / PNG 导出一致：字间距只计在 token 之间，末 token 右侧不计
+                    const total = tokens.reduce((a, tok) => a + tok.w, 0) + Math.max(0, gaps) * t.letterSpacing;
                     const justify = t.align === 'justify' && li < lines.length - 1 && !lines[li].forcedEnd && gaps > 0;
                     const extra = justify ? Math.max(0, avail - total) / gaps : 0;
                     let x = t.align === 'center' ? inset + (avail - total) / 2 : t.align === 'right' ? el.w - total : inset;
                     const y = round2(lineY);
-                    tokens.forEach(tok => {
+                    tokens.forEach((tok, ti) => {
                         const r = tok.run;
                         const attrs = ` x="${round2(x)}" y="${y}"`;
                         const weight = r.bold ? 700 : t.fontWeight;
@@ -123,7 +124,7 @@ export function buildSVG(opts: SVGExportOpts): string {
                         const deco = r.underline ? ' text-decoration="underline"' : '';
                         const fill = mask ? ` fill="${maskFill}"` : (r.color ? ` fill="${r.color}"` : '');
                         out.push(`<tspan${attrs} font-weight="${weight}"${style}${deco}${fill}>${xmlEscape(tok.text)}</tspan>`);
-                        x += tok.w + extra;
+                        x += tok.w + (ti < tokens.length - 1 ? t.letterSpacing + extra : 0);
                     });
                     lineY += lh;
                 });

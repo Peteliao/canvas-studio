@@ -4,6 +4,7 @@ import { iconEl } from './utils';
 import { selectedEls } from './model';
 import { setSelection } from './selection';
 import { canConvertToCurve } from './convert-curve';
+import type { CanvasElement } from './types';
 
 interface MenuItem {
     label: string;
@@ -153,7 +154,7 @@ function menuItems(): MenuItem[] {
 function fontItems(): MenuItem[] {
     const select = document.getElementById('fontFamilyInput') as HTMLSelectElement | null;
     if (!select) return [];
-    return Array.from(select.querySelectorAll('option')).map(o => ({
+    return Array.from(select.querySelectorAll<HTMLOptionElement>('option:not([data-missing-font])')).map(o => ({
         label: (o.textContent || o.value).trim(),
         act: 'setTextStyle',
         arg: 'font|' + o.value
@@ -178,7 +179,8 @@ function alignItems(): MenuItem[] {
     return [
         { label: '左对齐', act: 'textAlign', arg: 'left', icon: 'align-left' },
         { label: '居中对齐', act: 'textAlign', arg: 'center', icon: 'align-center' },
-        { label: '右对齐', act: 'textAlign', arg: 'right', icon: 'align-right' }
+        { label: '右对齐', act: 'textAlign', arg: 'right', icon: 'align-right' },
+        { label: '两端对齐', act: 'textAlign', arg: 'justify', icon: 'align-justify' }
     ];
 }
 
@@ -241,18 +243,15 @@ function openSubmenu(anchor: HTMLElement, id: string): void {
     submenuAnchor = anchor;
 }
 
-/** 在画布物件上右键时打开快捷菜单；返回是否已接管本次右键 */
-export function openCanvasContextMenu(e: MouseEvent): boolean {
+/** 在画布物件上右键时打开快捷菜单；hitEl 为世界坐标精确拾取结果（支持空心图形穿透） */
+export function openCanvasContextMenu(e: MouseEvent, hitEl?: CanvasElement | null): boolean {
     if (state.preview) return false;
     const target = e.target as HTMLElement;
     if (!target || target.closest('input, textarea, select, [contenteditable="true"]') || isChrome(target)) return false;
-    const node = target.closest<HTMLElement>('.canvas-element');
-    if (node && state.tool === 'select') {
-        const id = node.dataset.id || '';
-        if (id && !state.selection.includes(id)) setSelection([id]);
-    }
+    const el = hitEl !== undefined ? hitEl : null;
+    if (el && state.tool === 'select' && !state.selection.includes(el.id)) setSelection([el.id]);
     // 空白处右键显示画布菜单，物件上右键显示物件菜单
-    const items = node ? menuItems() : canvasMenuItems();
+    const items = el ? menuItems() : canvasMenuItems();
     if (!items.length) return false;
     const host = ensureMenu();
     closeSubmenu();

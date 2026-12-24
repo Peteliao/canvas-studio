@@ -4,6 +4,7 @@
 export interface TextResizeBase {
     fontSize: number;
     letterSpacing: number;
+    lineSpacing: number;
     paraSpacing: number;
     indent: number;
     strokeWidth: number;
@@ -36,6 +37,7 @@ export function scaleTextMetrics(base: TextResizeBase, scale: number): TextResiz
     return {
         fontSize: clampNum(base.fontSize * k, 1, 500),
         letterSpacing: clampNum(base.letterSpacing * k, -20, 100),
+        lineSpacing: clampNum((base.lineSpacing || 0) * k, 0, 100),
         paraSpacing: clampNum(base.paraSpacing * k, 0, 300),
         indent: clampNum(base.indent * k, 0, 600),
         strokeWidth: clampNum(base.strokeWidth * k, 0, 60)
