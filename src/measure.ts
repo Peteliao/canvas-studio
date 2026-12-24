@@ -5,6 +5,7 @@ import { getEl, selectedEls } from './model';
 import { toggleSelectionLock } from './selection';
 import { lineHeightFor } from './style';
 import { syncElement, rememberTextAutoMode } from './render';
+import { syncBoundRimLights } from './lighting';
 import { getAABB, pivotWorld, rotatorWorld, selectionAABB } from './geometry';
 import {
     canvasMarginsFor, measurementBounds, measurementOutline, measurementPoints,
@@ -32,22 +33,29 @@ export function measureApplySize(axis: 'w' | 'h', v: number): void {
     if (state.selection.length === 1) {
         $<HTMLInputElement>(axis === 'w' ? 'geoW' : 'geoH').value = String(v);
         updateGeo(axis);
+        syncBoundRimLights(state.selection.slice());
         return;
     }
-    // 多选：以选区左上角为锚点等比缩放，与拖拽缩放手柄一致
+    // 多选：以选区左上角为锚点缩放；开启宽高比锁定时按同一比例 s 同步另一轴与成员坐标/宽高
     const box = selectionAABB();
     const els = selectedEls().filter(e => !e.locked);
     if (!box || !els.length) return;
     const s = v / Math.max(1, axis === 'w' ? box.w : box.h);
+    const lockRatio = !!state.geoRatioLocked;
+    const sx = axis === 'w' || lockRatio ? s : 1;
+    const sy = axis === 'h' || lockRatio ? s : 1;
     els.forEach(el => {
-        if (axis === 'w') { el.x = round2(box.left + (el.x - box.left) * s); el.w = round2(Math.max(1, el.w * s)); }
-        else { el.y = round2(box.top + (el.y - box.top) * s); el.h = round2(Math.max(1, el.h * s)); }
+        el.x = round2(box.left + (el.x - box.left) * sx);
+        el.w = round2(Math.max(1, el.w * sx));
+        el.y = round2(box.top + (el.y - box.top) * sy);
+        el.h = round2(Math.max(1, el.h * sy));
         if (el.type === 'text' && el.text!.sizeMode !== 'fixed') {
             rememberTextAutoMode(el);
             el.text!.sizeMode = 'fixed';
         }
         syncElement(el.id);
     });
+    syncBoundRimLights(els.map(e => e.id));
     scheduleCommit();
 }
 
@@ -101,7 +109,9 @@ function openMeasureEditor(span: HTMLElement, value: number, apply: (v: number) 
     input.addEventListener('blur', () => finish(true));
 }
 
-function measureNum(parent: HTMLElement, value: number, apply: (v: number) => void, label: string, tip?: string): HTMLSpanElement {
+function measureNum(parent: HTMLElement, value: number, apply: (v: number) => void, label: string, tip?: string, rawValue?: number): HTMLSpanElement {
+    // value 为显示值（可取整）；rawValue 为精确原始值，供 openMeasureEditor 在 Esc 取消时无损回退
+    const exact = rawValue ?? value;
     const s = document.createElement('span');
     s.className = 'measure-num';
     s.textContent = String(value);
@@ -110,7 +120,7 @@ function measureNum(parent: HTMLElement, value: number, apply: (v: number) => vo
     s.setAttribute('aria-valuenow', String(value));
     s.setAttribute('aria-label', label);
     s.title = tip || ('点击编辑' + label + '（↑↓ 按步长微调，Shift 加速，Enter 确认，Esc 取消）');
-    const open = () => openMeasureEditor(s, value, apply, label);
+    const open = () => openMeasureEditor(s, exact, apply, label);
     s.addEventListener('click', e => { e.stopPropagation(); open(); });
     s.addEventListener('keydown', e => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open(); }
@@ -224,20 +234,23 @@ const GAP_SIDE_NAME: Record<Side, string> = { left: '左', right: '右', top: '�
 /* -------------------- 边缘对齐差（橙色标注，0=对齐，可编辑） -------------------- */
 const ALIGN_EDGE_NAME: Record<Side, string> = { top: '顶边', bottom: '底边', left: '左边', right: '右边' };
 
-/** 与最近水平/垂直邻居的四边对齐差：不要求投影重叠，斜向邻居也能数值对齐 */
+/** 边缘对齐差：同一水平行邻近元素算 top/bottom 顶底差，同一垂直列邻近元素算 left/right 左右差 */
 export function alignmentMeasures(box: AABB, elements: CanvasElement[], excludeIds: string[]): AlignMeasure[] {
-    let h: { o: CanvasElement; a: AABB; d: number } | null = null;
-    let v: { o: CanvasElement; a: AABB; d: number } | null = null;
+    let h: { o: CanvasElement; a: AABB; d: number } | null = null; // 同一水平行：|a.cy - box.cy| 小或纵向投影重叠
+    let v: { o: CanvasElement; a: AABB; d: number } | null = null; // 同一垂直列：|a.cx - box.cx| 小或横向投影重叠
     for (const o of elements) {
         if (excludeIds.includes(o.id) || o.visible === false) continue;
         const a = getAABB(o);
-        const dh = Math.abs(a.cx - box.cx), dv = Math.abs(a.cy - box.cy);
-        if (!h || dh < h.d) h = { o, a, d: dh };
-        if (!v || dv < v.d) v = { o, a, d: dv };
+        const oy = Math.min(box.bottom, a.bottom) - Math.max(box.top, a.top); // 纵向投影重叠长度
+        const ox = Math.min(box.right, a.right) - Math.max(box.left, a.left); // 横向投影重叠长度
+        const rowScore = Math.abs(a.cy - box.cy) + (oy > 2 ? 0 : 40);
+        const colScore = Math.abs(a.cx - box.cx) + (ox > 2 ? 0 : 40);
+        if (!h || rowScore < h.d) h = { o, a, d: rowScore };
+        if (!v || colScore < v.d) v = { o, a, d: colScore };
     }
-    // 每个方向只保留差值更小的一条边，避免四个数字同时出现造成干扰
+    // 每个方向只保留差值更小的一条边，避免四个数字同时出现造成干扰；对齐（0）也保留以显示“对齐”徽标
     const out: AlignMeasure[] = [];
-    if (h && h.d > 1e-6) {
+    if (h) {
         const right = h.a.cx > box.cx;
         const mx = ((right ? box.right : h.a.right) + (right ? h.a.left : box.left)) / 2;
         const cand: AlignMeasure[] = [
@@ -246,7 +259,7 @@ export function alignmentMeasures(box: AABB, elements: CanvasElement[], excludeI
         ];
         out.push(cand[Math.abs(cand[1].delta) < Math.abs(cand[0].delta) ? 1 : 0]);
     }
-    if (v && v.d > 1e-6) {
+    if (v) {
         const below = v.a.cy > box.cy;
         const my = ((below ? box.bottom : v.a.bottom) + (below ? v.a.top : box.top)) / 2;
         const cand: AlignMeasure[] = [
@@ -301,7 +314,8 @@ export function drawMeasure(): void {
     const measurePoints = measurementPoints(selectedEls());
     const single = state.selection.length === 1 ? getEl(state.selection[0]) : null;
     const singleOutline = single ? measurementOutline(single) : null;
-    const locked = !!(single && single.locked);
+    // 多选包含锁定元素时也按只读处理：锁定成员不应被尺寸编辑顺带缩放
+    const locked = single ? single.locked : selectedEls().some(e => e.locked);
     // 隔离模式只测量可见的选中物件，避免标注到已隐藏的邻居
     const measuredElements = state.isolating
         ? state.model.elements.filter(e => state.selection.includes(e.id))
@@ -351,7 +365,7 @@ export function drawMeasure(): void {
     // 只读（锁定）时输出纯文本，否则输出可点击编辑的数值
     const tagVal = (d: HTMLElement, value: number, apply: (v: number) => void, label: string, title?: string) => {
         if (locked) return measureText(d, String(Math.round(value)));
-        return measureNum(d, Math.round(value), apply, label, title);
+        return measureNum(d, Math.round(value), apply, label, title, value);
     };
 
     /* ---- 1. 自身尺寸：贴着物件自身边缘的 W / H 尺寸线（旋转后随物件倾斜） ---- */
@@ -385,10 +399,10 @@ export function drawMeasure(): void {
         const [cTL, cTR, cBR, cBL] = corner;
         // 尺寸线过分贴近视口边缘时翻到对侧，延伸线同步跟随
         const normal = (p: Point, n: Point, s: number): Point => ({ x: p.x + n.x * off * s, y: p.y + n.y * off * s });
-        const vw = $('viewport').clientWidth;
+        const vw = $('viewport').clientWidth, vh = $('viewport').clientHeight;
         let wA0 = cTL, wB0 = cTR;
         let wA = normal(wA0, upN, 1), wB = normal(wB0, upN, 1);
-        if (Math.min(wA.y, wB.y) < 12) {
+        if (Math.min(wA.y, wB.y) < 12 || Math.max(wA.y, wB.y) > vh - 12) {
             wA0 = cBL; wB0 = cBR;
             wA = normal(wA0, upN, -1); wB = normal(wB0, upN, -1);
         }

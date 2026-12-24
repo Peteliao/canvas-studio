@@ -8,6 +8,12 @@ import type { AABB, CanvasElement } from './types';
 
 interface AlignUnit { members: CanvasElement[]; box: AABB }
 
+/** 移动后同步绑定轮廓逆光（动态引入避免 Node 纯逻辑测试加载 DOM 渲染模块） */
+function syncRimLights(changedIds: string[]): void {
+    if (typeof document === 'undefined') return;
+    void import('./lighting').then(m => m.syncBoundRimLights(changedIds)).catch(() => {});
+}
+
 function unionAABB(members: readonly CanvasElement[]): AABB {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     members.forEach(el => {
@@ -67,6 +73,7 @@ export function alignElements(type: string): void {
         });
     });
     syncElementsTransform(moved.map(el => el.id));
+    syncRimLights(moved.map(el => el.id));
     commit();
 }
 
@@ -97,6 +104,7 @@ export function distributeElements(axis: 'h' | 'v'): void {
         cursor += i.a[sizeKey] + gap;
     });
     syncElementsTransform(moved.map(el => el.id));
+    syncRimLights(moved.map(el => el.id));
     commit();
 }
 

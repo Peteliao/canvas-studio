@@ -23,7 +23,7 @@ function localToWorld(el: CanvasElement, lx: number, ly: number, x: number, y: n
     };
 }
 
-export function elementSnapPoints(el: CanvasElement, x = el.x, y = el.y): SnapPoint[] {
+export function elementSnapPoints(el: CanvasElement, x = el.x, y = el.y, goldenCross = true): SnapPoint[] {
     if (!el.visible) return [];
     const w = el.w, h = lineHeightFor(el), out: SnapPoint[] = [], seen: Point[] = [];
     const add = (lx: number, ly: number, kind: SnapPoint['kind'], label: string): void => {
@@ -83,7 +83,8 @@ export function elementSnapPoints(el: CanvasElement, x = el.x, y = el.y): SnapPo
         add(0, h * k, 'golden', '黄金分割');
         add(w, h * k, 'golden', '黄金分割');
     }
-    GOLDEN.forEach(kx => GOLDEN.forEach(ky => add(w * kx, h * ky, 'golden', '黄金分割')));
+    // 元素内部的 4 个黄金分割交叉点：仅锚点模式发射，普通拖动源不发射以免截胡边缘对齐
+    if (goldenCross) GOLDEN.forEach(kx => GOLDEN.forEach(ky => add(w * kx, h * ky, 'golden', '黄金分割')));
     return out;
 }
 
@@ -120,11 +121,12 @@ export function collectSnapPoints(ignoreIds: Set<string>): SnapPoint[] {
     return out;
 }
 
-export function selectionSnapPoints(items: SnapSourceItem[]): SnapPoint[] {
+/** 拖动源特征点：普通拖动不发射内部 4 个黄金分割交叉点（goldenCross=false），锚点拖动由调用方单独构造锚点源 */
+export function selectionSnapPoints(items: SnapSourceItem[], goldenCross = false): SnapPoint[] {
     const out: SnapPoint[] = [];
     items.forEach(item => {
         const el = getEl(item.id);
-        if (el) out.push(...elementSnapPoints(el, item.x, item.y));
+        if (el) out.push(...elementSnapPoints(el, item.x, item.y, goldenCross));
     });
     return out;
 }

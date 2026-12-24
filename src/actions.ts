@@ -20,7 +20,7 @@ import { showExportModal, doExport, exportBoundsFor, renderModelToCanvas, canvas
 import { buildSVG, buildPDF } from './vector-export';
 import { exportInkPadding, padExportBounds, rasterExportScale } from './export-bounds';
 import { closeModal, cropConfirm, replaceImage, handleCropFile, setCropRatio } from './cropper';
-import { toggleTheme, toggleSetting, toggleMeasureType } from './theme';
+import { toggleTheme, toggleSetting, toggleMeasureType, setGridSize } from './theme';
 import type { MeasureKind } from './theme';
 import { drawGuides } from './guides';
 import { drawMeasure } from './measure';
@@ -154,6 +154,7 @@ export const ACTIONS: Record<string, ActionFn> = {
     toggleTheme: () => toggleTheme(),
     togglePreview: () => togglePreview(),
     toggleGrid: () => toggleSetting('grid', '网格'),
+    setGridSize: arg => setGridSize(Number(arg) || 20),
     toggleRulers: () => toggleSetting('rulers', '标尺'),
     toggleGuideLines: () => { toggleSetting('guideLines', '辅助线'); drawGuides(); drawMeasure(); },
     toggleSnap: () => toggleSetting('snap', '智能捕捉'),

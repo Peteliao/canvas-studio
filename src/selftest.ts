@@ -32,6 +32,8 @@ import { showAlignPreview, resetAlignHighlight } from './alignguide';
 import { togglePreview } from './tools';
 import { applySnapshot } from './history';
 import { hitTestWorld, elementHitAt, marqueeHitElement, elementContourWorld } from './hit-test';
+import { gridDisplayStep, rulerTickStep } from './grid';
+import { measurementOutline as measureOutlineOf } from './measure-geometry';
 
 export function runSelfTest(): void {
     // 清理残留输入焦点，并同步一次视口变换，避免字体/布局异步完成后 DOM 与 state.pan/zoom 短暂不同步
@@ -1328,7 +1330,26 @@ export function runSelfTest(): void {
         assert(hidden.length === 0, '隐藏物件不应参与对齐');
         const selfOnly = alignmentMeasures(box, [mk('X', 100, 300, 100, 4)], ['X']);
         assert(selfOnly.length === 0, '排除选区后无邻居');
-        return '每向单边带符号对齐差 · 斜向邻居 · 隐藏/排除跳过';
+        // 同一水平行（左右并排）→ top/bottom；同一垂直列（上下堆叠）→ left/right
+        const unitBox = { left: 0, top: 0, right: 100, bottom: 100, w: 100, h: 100, cx: 50, cy: 50 } as AABB;
+        const rowAl = alignmentMeasures(unitBox, [mk('R', 200, 110, 100, 80)], []);
+        assert(rowAl.some(a => (a.edge === 'top' || a.edge === 'bottom')), '并排元素应计算顶底对齐差');
+        const colAl = alignmentMeasures(unitBox, [mk('C', 105, 200, 100, 100)], []);
+        assert(colAl.some(a => a.edge === 'left' || a.edge === 'right'), '堆叠元素应计算左右对齐差');
+        return '同行顶底 / 同列左右 · 斜向邻居 · 隐藏/排除跳过';
+    });
+    check('网格与标尺自适应步长、旋转圆测量框', () => {
+        [0.1, 0.25, 0.5, 1, 2, 4].forEach(z => {
+            const px = rulerTickStep(z) * z;
+            assert(px >= 49.5 && px <= 121, '主刻度屏幕间距应在 50–120px，当前 ' + px);
+        });
+        const gs = gridDisplayStep(20, 0.1);
+        assert(gs % 20 === 0, '抽稀步长应为 gridSize 整数倍');
+        const c = buildElement('circle', 100, 100);
+        c.w = 200; c.h = 200; c.rotation = 45;
+        const b = measureOutlineOf(c).bounds;
+        assert(Math.abs(b.w - 200) < 2 && Math.abs(b.h - 200) < 2, '45° 旋转圆测量框不应虚大：' + b.w + '×' + b.h);
+        return '1-2-5 步长 · 网格整数倍抽稀 · 旋转圆精确轮廓';
     });
     check('辅助线与测距', () => {
         const gH = validateGuide({ id: 'g_h', angle: 0, x: 0, y: 100 });

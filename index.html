@@ -196,6 +196,10 @@
           <button data-act="togglePreview"><svg class="ic"><use href="#i-eye"/></svg>预览画布 <kbd>Esc</kbd></button>
           <div class="menu-sep"></div>
           <button data-act="toggleGrid"><svg class="ic"><use href="#i-grid"/></svg>显示网格 <kbd>Ctrl+'</kbd></button>
+          <button data-act="setGridSize" data-arg="10">网格间距 10px</button>
+          <button data-act="setGridSize" data-arg="20">网格间距 20px</button>
+          <button data-act="setGridSize" data-arg="40">网格间距 40px</button>
+          <button data-act="setGridSize" data-arg="50">网格间距 50px</button>
           <button data-act="toggleRulers"><svg class="ic"><use href="#i-ruler"/></svg>显示标尺</button>
           <button data-act="toggleGuideLines" title="辅助线：从标尺拖出创建，可旋转/删除，与物件双向测距"><svg class="ic"><use href="#i-guide"/></svg>显示辅助线</button>
           <button data-act="toggleSnap" title="智能捕捉：端点 / 中心 / 黄金分割 / 圆心 / 象限点，以及边缘、辅助线与网格"><svg class="ic"><use href="#i-magnet"/></svg>智能捕捉 <kbd>6</kbd></button>
@@ -1172,7 +1176,7 @@
       <button type="button" class="status-flag measure-flag on" id="statusMeasureGuide" data-act="toggleMeasure" data-arg="guide" aria-pressed="true" title="物件与辅助线的距离：点击开关，快捷键 5"><span class="measure-dot guide" aria-hidden="true"></span>辅助线<span class="measure-hot">5</span></button>
     </span>
     <button type="button" class="status-item status-flag on" id="statusSnap" data-act="toggleSnap" title="智能捕捉：端点 / 中心 / 黄金分割 / 圆心 / 象限点，以及边缘、辅助线与网格（快捷键 6）" aria-pressed="true">捕捉<span class="measure-hot">6</span></button>
-    <span class="status-item status-flag" id="statusGrid" title="网格">网格</span>
+    <button type="button" class="status-item status-flag" id="statusGrid" data-act="toggleGrid" aria-pressed="false" title="显示网格（Ctrl+'）">网格<span class="measure-hot">Ctrl+'</span></button>
     <span class="status-item status-flag on" id="statusSaved" title="离线自动保存">已自动保存</span>
     <span class="status-item status-flag offline" title="无外部网络请求"><svg class="ic"><use href="#i-check"/></svg> 完全离线</span>
   </footer>

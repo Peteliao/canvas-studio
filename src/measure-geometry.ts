@@ -1,5 +1,7 @@
 import { elementCorners, elementLocalToWorld } from './geometry';
 import { shapePoints } from './shapes';
+import { curveSegPts, cubicAt, curveLocalBox } from './model';
+import { lineHeightFor } from './style';
 import type { AABB, CanvasElement, Point } from './types';
 
 export type MeasureSide = 'left' | 'right' | 'top' | 'bottom';
@@ -17,10 +19,49 @@ function boundsFromPoints(points: readonly Point[]): AABB {
     return { left, top, right, bottom, w: right - left, h: bottom - top, cx: (left + right) / 2, cy: (top + bottom) / 2 };
 }
 
+/** 椭圆采样点（局部坐标 → 世界坐标），旋转/倾斜后仍紧贴椭圆真实轮廓 */
+function ellipsePoints(el: CanvasElement): Point[] {
+    const h = lineHeightFor(el);
+    const out: Point[] = [], N = 128;
+    for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        out.push(elementLocalToWorld(el, el.w / 2 + el.w / 2 * Math.cos(a), h / 2 + h / 2 * Math.sin(a)));
+    }
+    return out;
+}
+
+/** 贝塞尔曲线极值采样点（用真实极值盒曲线点而非外框四角，旋转后不虚大） */
+function curvePoints(el: CanvasElement): Point[] {
+    const c = el.curve!;
+    const h = lineHeightFor(el);
+    const box = curveLocalBox(el);
+    const out: Point[] = [];
+    const paths = [c.nodes, ...(c.subpaths || []).map(p => p.nodes)];
+    paths.forEach((nodes, pi) => {
+        const n = nodes.length;
+        const segs: [number, number][] = [];
+        for (let i = 1; i < n; i++) segs.push([i - 1, i]);
+        if (pi === 0 && c.closed && n > 1) segs.push([n - 1, 0]);
+        segs.forEach(([a, b]) => {
+            const cp = curveSegPts(nodes, a, b, el.w, h);
+            for (let s = 0; s <= 24; s++) {
+                const p = cubicAt(cp[0], cp[1], cp[2], cp[3], s / 24);
+                out.push(elementLocalToWorld(el, p.x, p.y));
+            }
+        });
+    });
+    // 兜底极值盒四角（局部极值盒经世界变换，保证边界覆盖）
+    out.push(elementLocalToWorld(el, box.left, box.top), elementLocalToWorld(el, box.right, box.top),
+        elementLocalToWorld(el, box.right, box.bottom), elementLocalToWorld(el, box.left, box.bottom));
+    return out;
+}
+
 export function measurementOutline(el: CanvasElement): MeasurementOutline {
     const shape = shapePoints(el);
     const points = shape
         ? shape.map(([x, y]) => elementLocalToWorld(el, x / 100 * el.w, y / 100 * el.h))
+        : el.type === 'circle' ? ellipsePoints(el)
+        : el.type === 'curve' && el.curve ? curvePoints(el)
         : elementCorners(el);
     return { points, bounds: boundsFromPoints(points) };
 }

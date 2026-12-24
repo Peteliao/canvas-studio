@@ -28,7 +28,7 @@ import { setTool, refreshStudioUI } from './tools';
 import { handleStylePickPointerDown, confirmStyleCommand } from './selectiontools';
 import { hideEyedropperHover, pickEyedropperAt, refreshEyedropperHover, updateEyedropperHover } from './eyedropper';
 import { setToggleButton } from './theme';
-import { selectGuide, drawGuides, isOverRuler, deleteGuide, guideGeom } from './guides';
+import { selectGuide, drawGuides, isOverRuler, deleteGuide, guideGeom, guideAxis, snapGuidePosition } from './guides';
 import { drawMeasure } from './measure';
 import { applyDragSnap, drawSnapGuides, clearSnapGuides, drawAnchorCandidates, clearAnchorCandidates } from './snap';
 import { nearestSnapPoint, elementSnapPoints, curveNodeSnapPoint, SNAP_POINT_PX } from './snappoints';
@@ -976,8 +976,15 @@ function onPointerMove(e: PointerEvent | null): void {
         const world = clientToWorld(e.clientX, e.clientY);
         const { n } = guideGeom(g);
         const d = n.x * (world.x - it.start.x) + n.y * (world.y - it.start.y);
-        g.x = round2(it.ox + n.x * d);
-        g.y = round2(it.oy + n.y * d);
+        let gx = it.ox + n.x * d, gy = it.oy + n.y * d;
+        // 轴线辅助线拖动且未按 Alt 时吸附到画布边缘/中心、元素边缘/中心与网格，并高亮捕捉参考线
+        if (guideAxis(g) && !e.altKey && state.settings.snap) {
+            const snapped = snapGuidePosition(g, gx, gy);
+            gx = snapped.x; gy = snapped.y;
+            drawSnapGuides(snapped.guides);
+        } else clearSnapGuides();
+        g.x = round2(gx);
+        g.y = round2(gy);
         it.deleteHint = isOverRuler(e.clientX, e.clientY);
         drawGuides();
         drawMeasure();

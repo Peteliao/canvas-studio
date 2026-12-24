@@ -13,6 +13,7 @@ import { updatePropPanel, updateUI } from './panel';
 import { syncGeoInputs, syncPivotInputs } from './interaction';
 import { drawMeasure } from './measure';
 import { canConvertToCurve, convertShapeToCurve } from './convert-curve';
+import { syncBoundRimLights } from './lighting';
 
 export function convertSelectedToCurve(): void {
     const els = selectedEls().filter(e => !e.locked && canConvertToCurve(e));
@@ -222,6 +223,7 @@ export function moveSelected(dx: number, dy: number): void {
     if (!els.length) return;
     els.forEach(e => { e.x = round2(e.x + dx); e.y = round2(e.y + dy); });
     syncElementsTransform(els.map(e => e.id));
+    syncBoundRimLights(els.map(e => e.id));
     if (els.length === 1) syncGeoInputs(els[0]);
     drawMeasure();
     scheduleCommit(160);

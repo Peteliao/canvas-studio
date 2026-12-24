@@ -1,6 +1,5 @@
 import { state } from './state';
 import { $, $opt } from './utils';
-import { getEl } from './model';
 import { getAABB, selectionAABB } from './geometry';
 import { guideAxis } from './guides';
 import { collectSnapPoints, indexSnapTargets, nearestPointSnapIndexed, selectionSnapPoints, SNAP_POINT_PX } from './snappoints';
@@ -44,6 +43,9 @@ export function snapCandidates(ignoreIds: Set<string>): { xs: number[]; ys: numb
     return { xs, ys };
 }
 
+/** 轴吸附方式：特征点 / 轴线参考线 / 网格（距离更近者优先，互不屏蔽） */
+type AxisSnap = 'point' | 'axis' | 'grid';
+
 export function applyDragSnap(it: DragInteraction, mx: number, my: number): { mx: number; my: number; guides: SnapLine[]; point: SnapPoint | null; anchor?: SnapPoint } {
     const anchorSource = it.anchor
         ? { ...it.anchor, x: it.anchor.x + mx, y: it.anchor.y + my }
@@ -52,11 +54,11 @@ export function applyDragSnap(it: DragInteraction, mx: number, my: number): { mx
     const { sources, targetIndex, axes } = snapDataFor(it);
     // Ctrl + 手柄拖动：把被抓住的角点 / 边中点作为唯一吸附源，优先精确落到特征点
     const pointSnap = nearestPointSnapIndexed(it.anchor ? [it.anchor] : sources, targetIndex, mx, my, SNAP_POINT_PX / state.zoom);
-    if (pointSnap) {
+    if (it.anchor && pointSnap) {
         const ax = mx + pointSnap.dx, ay = my + pointSnap.dy;
         return {
             mx: ax, my: ay, guides: [], point: pointSnap.target,
-            anchor: it.anchor ? { ...it.anchor, x: it.anchor.x + ax, y: it.anchor.y + ay } : undefined
+            anchor: { ...it.anchor, x: it.anchor.x + ax, y: it.anchor.y + ay }
         };
     }
     const { xs, ys } = axes;
@@ -78,21 +80,35 @@ export function applyDragSnap(it: DragInteraction, mx: number, my: number): { mx
             if (Math.abs(d) <= threshold && (!bestY || Math.abs(d) < Math.abs(bestY.d))) bestY = { d, v };
         }
     }
+    // 普通拖动：比较特征点捕捉距离与轴线对齐距离，距离更近者生效；
+    // X / Y 各轴独立择优，点捕捉与轴线可同现，不互相屏蔽
+    const pointD = pointSnap ? Math.hypot(pointSnap.dx, pointSnap.dy) : Infinity;
+    const chooseAxis = (axis: { d: number; v: number } | null): AxisSnap =>
+        pointSnap && pointD <= (axis ? Math.abs(axis.d) : Infinity) ? 'point' : axis ? 'axis' : 'grid';
+    const winX = chooseAxis(bestX), winY = chooseAxis(bestY);
     const guides: SnapLine[] = [];
-    if (bestX) { mx += bestX.d; guides.push({ vertical: true, at: bestX.v }); }
-    if (bestY) { my += bestY.d; guides.push({ vertical: false, at: bestY.v }); }
-    // 网格吸附：未命中元素/画布参考线时对齐到网格
-    if (!bestX && !bestY && state.settings.grid) {
-        const g = state.settings.gridSize;
-        if (it.items.length === 1) {
-            const el = getEl(it.items[0].id);
-            if (el) {
-                const nx = Math.round((el.x + mx) / g) * g, ny = Math.round((el.y + my) / g) * g;
-                mx += nx - (el.x + mx); my += ny - (el.y + my);
-            }
+    let point: SnapPoint | null = null;
+    if (winX === 'point') { mx += pointSnap!.dx; point = pointSnap!.target; }
+    else if (winX === 'axis') { mx += bestX!.d; guides.push({ vertical: true, at: bestX!.v }); }
+    if (winY === 'point') { my += pointSnap!.dy; point = pointSnap!.target; }
+    else if (winY === 'axis') { my += bestY!.d; guides.push({ vertical: false, at: bestY!.v }); }
+    // 网格吸附：X / Y 轴独立判断，仅对未被特征点 / 轴线占用的轴生效。
+    // 基准取拖拽初始坐标 + 当前总位移（单选取 it.items[0].x/y，多选取选区 start.left/top），
+    // 避免误用实时 el.x + mx 造成每帧双倍位移
+    if (state.settings.grid) {
+        const g = Math.max(1, state.settings.gridSize);
+        const baseX = it.items.length === 1 ? it.items[0].x : start.left;
+        const baseY = it.items.length === 1 ? it.items[0].y : start.top;
+        if (winX === 'grid') {
+            const nx = Math.round((baseX + mx) / g) * g;
+            mx += nx - (baseX + mx);
+        }
+        if (winY === 'grid') {
+            const ny = Math.round((baseY + my) / g) * g;
+            my += ny - (baseY + my);
         }
     }
-    return { mx, my, guides, point: null, anchor: it.anchor ? { ...it.anchor, x: it.anchor.x + mx, y: it.anchor.y + my } : undefined };
+    return { mx, my, guides, point, anchor: it.anchor ? { ...it.anchor, x: it.anchor.x + mx, y: it.anchor.y + my } : undefined };
 }
 
 export function drawSnapGuides(guides: SnapLine[] | null, point?: SnapPoint | null, anchor?: SnapPoint | null): void {

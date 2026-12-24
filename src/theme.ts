@@ -63,7 +63,12 @@ export function applyViewSettings(): void {
     [$('rulerH'), $('rulerV'), $('rulerCorner')].forEach(n => n.classList.toggle('hidden-ruler', !s.rulers));
     const flags = $opt('statusSnap');
     if (flags) { flags.classList.toggle('on', !!s.snap); flags.setAttribute('aria-pressed', String(!!s.snap)); }
-    const gf = $opt('statusGrid'); if (gf) gf.classList.toggle('on', !!s.grid);
+    const gf = $opt('statusGrid');
+    if (gf) {
+        gf.classList.toggle('on', !!s.grid);
+        gf.setAttribute('aria-pressed', String(!!s.grid));
+        gf.title = `显示网格（Ctrl+'） · 当前间距 ${s.gridSize}px`;
+    }
     state.alignBase = s.alignBase || 'selection';
     const ab = $opt<HTMLSelectElement>('alignBase'); if (ab) ab.value = state.alignBase;
     updateGrid();
@@ -74,4 +79,13 @@ export function toggleSetting(key: 'snap' | 'grid' | 'rulers' | 'guides' | 'guid
     state.settings[key] = !state.settings[key];
     saveSettings(); applyViewSettings();
     toast(label + (state.settings[key] ? '已开启' : '已关闭'), 'success');
+}
+
+/** 设置网格基础间距（10 / 20 / 40 / 50px 等），并立即刷新网格与标尺 */
+export function setGridSize(px: number): void {
+    const size = Math.round(Number(px));
+    if (!Number.isFinite(size) || size < 2 || size > 500) return;
+    state.settings.gridSize = size;
+    saveSettings(); applyViewSettings();
+    toast(`网格间距已设为 ${size}px`, 'success');
 }

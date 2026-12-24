@@ -7,7 +7,7 @@ import { commit, scheduleCommit } from './history';
 import { updateUI } from './panel';
 import { moveSelected } from './elements';
 import { drawMeasure } from './measure';
-import type { AABB, CanvasElement, Guide, Point } from './types';
+import type { AABB, CanvasElement, Guide, Point, SnapLine } from './types';
 
 export interface BoxGuideMeasure { dist: number; sign: number; ext: number; from: Point; to: Point; n: Point; }
 
@@ -87,6 +87,60 @@ export function applyGuideDistance(g: Guide, v: number, otherId: string): void {
     scheduleCommit(160);
 }
 
+/** 设置辅助线位置（水平线改 y、垂直线改 x） */
+export function applyGuidePosition(g: Guide, v: number): void {
+    if (!Number.isFinite(v)) return;
+    if (guideAxis(g) === 'v') g.x = round2(v);
+    else g.y = round2(v);
+    drawGuides();
+    drawMeasure();
+    scheduleCommit(160);
+}
+
+/** 辅助线角度归正：按当前角度取最近的 0° / 90°（水平或垂直） */
+export function orthoAngle(angle: number): number {
+    const m = ((angle % 180) + 180) % 180;
+    return m < 45 || m >= 135 ? 0 : 90;
+}
+
+/** 拖动辅助线时的吸附：画布边缘/中心、元素边缘/中心、其他同向辅助线与网格（未按 Alt 时由交互层调用） */
+export function snapGuidePosition(g: Guide, x: number, y: number): { x: number; y: number; guides: SnapLine[] } {
+    const axis = guideAxis(g);
+    if (!axis) return { x, y, guides: [] };
+    const horizontal = axis === 'h';
+    const cur = horizontal ? y : x;
+    const tol = 6 / (state.zoom || 1);
+    const vals: number[] = horizontal
+        ? [0, state.model.canvas.h / 2, state.model.canvas.h]
+        : [0, state.model.canvas.w / 2, state.model.canvas.w];
+    state.model.elements.forEach(e => {
+        if (e.visible === false || (state.isolating && !state.selection.includes(e.id))) return;
+        const a = getAABB(e);
+        if (horizontal) vals.push(a.top, a.cy, a.bottom);
+        else vals.push(a.left, a.cx, a.right);
+    });
+    (state.model.guides || []).forEach(o => {
+        if (o.id === g.id) return;
+        const ax = guideAxis(o);
+        if ((ax === 'h') === horizontal) vals.push(horizontal ? o.y : o.x);
+    });
+    let best: { d: number; v: number } | null = null;
+    for (const v of vals) {
+        const d = v - cur;
+        if (Math.abs(d) <= tol && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, v };
+    }
+    // 元素 / 画布边缘未命中时再回落到网格吸附
+    if (!best && state.settings.grid) {
+        const gs = Math.max(1, state.settings.gridSize);
+        const v = Math.round(cur / gs) * gs;
+        if (Math.abs(v - cur) <= tol) best = { d: v - cur, v };
+    }
+    if (!best) return { x, y, guides: [] };
+    return horizontal
+        ? { x, y: best.v, guides: [{ vertical: false, at: best.v }] }
+        : { x: best.v, y, guides: [{ vertical: true, at: best.v }] };
+}
+
 export function guideSegPath(m: BoxGuideMeasure, g: Guide, zoom: number, pan: Point): string {
     const X = (v: number) => round2(v * zoom + pan.x), Y = (v: number) => round2(v * zoom + pan.y);
     const { dir } = guideGeom(g);
@@ -149,10 +203,21 @@ function drawGuideCtrl(): void {
         inp.type = 'number'; inp.step = '1'; inp.className = 'gc-angle';
         inp.setAttribute('aria-label', '辅助线角度（度）');
         const deg = document.createElement('span'); deg.className = 'gc-label'; deg.textContent = '°';
+        // 位置坐标：水平线显示 Y，垂直线显示 X
+        const posLab = document.createElement('span'); posLab.className = 'gc-label gc-pos-label'; posLab.textContent = 'Y';
+        const posInp = document.createElement('input');
+        posInp.type = 'number'; posInp.step = '1'; posInp.className = 'gc-pos';
+        posInp.setAttribute('aria-label', '辅助线位置坐标');
+        const px = document.createElement('span'); px.className = 'gc-label'; px.textContent = 'px';
+        // 归正按钮：角度吸附到最近的 0° / 90°
+        const ortho = document.createElement('button');
+        ortho.type = 'button'; ortho.className = 'gc-ortho gc-btn'; ortho.textContent = '归正';
+        ortho.title = '归正角度到最近的 0° / 90°（水平或垂直）';
+        ortho.setAttribute('aria-label', '归正 0°/90°');
         const del = document.createElement('button');
         del.className = 'gc-del'; del.title = '删除辅助线 (Delete)';
         del.appendChild(iconEl('trash'));
-        ctrl.append(lab, inp, deg, del);
+        ctrl.append(lab, inp, deg, posLab, posInp, px, ortho, del);
         inp.addEventListener('input', () => {
             const gd = currentGuide();
             const v = finite(inp.value, NaN);
@@ -160,10 +225,22 @@ function drawGuideCtrl(): void {
             gd.angle = clamp(round2(v), -36000, 36000);
             drawGuides(); drawMeasure(); scheduleCommit(160);
         });
-        inp.addEventListener('keydown', e => {
-            e.stopPropagation();
-            if (e.key === 'Enter') inp.blur();
+        posInp.addEventListener('input', () => {
+            const gd = currentGuide();
+            const v = finite(posInp.value, NaN);
+            if (!gd || Number.isNaN(v)) return;
+            applyGuidePosition(gd, v);
         });
+        ortho.addEventListener('click', e => {
+            e.stopPropagation();
+            const gd = currentGuide();
+            if (!gd) return;
+            gd.angle = orthoAngle(gd.angle);
+            drawGuides(); drawMeasure(); scheduleCommit(160);
+        });
+        const enterBlur = (e: KeyboardEvent) => { e.stopPropagation(); if (e.key === 'Enter' && e.target instanceof HTMLElement) e.target.blur(); };
+        inp.addEventListener('keydown', enterBlur);
+        posInp.addEventListener('keydown', enterBlur);
         del.addEventListener('click', e => { e.stopPropagation(); deleteGuide(state.guideSel); });
         ctrl.addEventListener('pointerdown', e => e.stopPropagation());
         ctrl.addEventListener('dblclick', e => e.stopPropagation());
@@ -171,6 +248,16 @@ function drawGuideCtrl(): void {
     }
     const inp = ctrl.querySelector<HTMLInputElement>('.gc-angle')!;
     if (document.activeElement !== inp) inp.value = String(round2(g.angle));
+    const axis = guideAxis(g);
+    const posLab = ctrl.querySelector<HTMLElement>('.gc-pos-label')!;
+    posLab.textContent = axis === 'v' ? 'X' : 'Y';
+    const posInp = ctrl.querySelector<HTMLInputElement>('.gc-pos')!;
+    if (document.activeElement !== posInp) {
+        const pv = axis === 'v' ? g.x : g.y;
+        posInp.value = String(round2(pv));
+    }
+    const ortho = ctrl.querySelector<HTMLElement>('.gc-ortho')!;
+    ortho.title = `归正到 ${orthoAngle(g.angle)}°（当前 ${round2(g.angle)}°）`;
     const vp = $('viewport');
     const cx = vp.clientWidth / 2, cy = vp.clientHeight / 2;
     const { n } = guideGeom(g);
