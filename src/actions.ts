@@ -34,7 +34,7 @@ import { eyedropper, addSwatch, applyHexInput, useColor, applyStyleChange, apply
 import { setLineStyle, setWavyDash, curveOp, clientToWorld, endInteraction, setInteractionCursor } from './interaction';
 import { pinchViewport } from './touch';
 import { updateElementColor, updateCanvasBg, toggleElBgMode, updateElementBackground, updateElementOpacity, updateElementRadius, updateLineStyle, toggleBgMode } from './styles';
-import { updateCurveFill, updateCurveStroke, updateUI, updateTransparency, clearSelectedTransparency } from './panel';
+import { updateCurveFill, updateCurveStroke, updateUI, updateTransparency, clearSelectedTransparency, invertSelectedTransparency } from './panel';
 import { openBucketPicker, hideBucketHover, bucketEditsSelection, commitBucketPicker, previewBucketPicker, bindPaintPopoverControls, setBucketColor } from './bucket';
 import { hideEyedropperHover, invalidateEyedropperCache } from './eyedropper';
 import { bindStrokeAlignPreview } from './railstroke';
@@ -135,6 +135,7 @@ export const ACTIONS: Record<string, ActionFn> = {
     strokeAlign: arg => setStrokeAlign(arg || 'center'),
     toggleBoundaryGuide: () => toggleBoundaryGuide(),
     clearTransparency: () => clearSelectedTransparency(),
+    invertTransparency: () => invertSelectedTransparency(),
     layer: arg => layerAction(arg!),
     relLayer: arg => startRelLayer(arg as 'under' | 'above'),
     exportConfig: () => { void exportConfig(); },
@@ -400,6 +401,24 @@ export function bindDelegates(): void {
         transparencyAngleNum: () => {
             $<HTMLInputElement>('transparencyAngle').value = $<HTMLInputElement>('transparencyAngleNum').value;
             updateTransparency('angle');
+        },
+        transparencyPosX: () => updateTransparency('posX'),
+        transparencyPosY: () => updateTransparency('posY'),
+        transparencyStartAlphaRange: () => {
+            $<HTMLInputElement>('transparencyStartAlpha').value = $<HTMLInputElement>('transparencyStartAlphaRange').value;
+            updateTransparency('startAlpha');
+        },
+        transparencyStartAlpha: () => {
+            $<HTMLInputElement>('transparencyStartAlphaRange').value = $<HTMLInputElement>('transparencyStartAlpha').value;
+            updateTransparency('startAlpha');
+        },
+        transparencyEndAlphaRange: () => {
+            $<HTMLInputElement>('transparencyEndAlpha').value = $<HTMLInputElement>('transparencyEndAlphaRange').value;
+            updateTransparency('endAlpha');
+        },
+        transparencyEndAlpha: () => {
+            $<HTMLInputElement>('transparencyEndAlphaRange').value = $<HTMLInputElement>('transparencyEndAlpha').value;
+            updateTransparency('endAlpha');
         },
         borderRadiusInput: () => updateElementRadius(),
         curveCornerRadiusRange: () => {

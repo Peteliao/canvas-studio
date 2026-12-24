@@ -8,7 +8,7 @@ import { setCurveGradientStops, setFillGradientStops, getCurveGradientStops, set
 import { syncElement, updateTextStats } from './render';
 import { isWholeTextBold, isWholeTextItalic, isWholeTextUnderline } from './text-baseline';
 import { matchFontOption } from './font-core';
-import { scheduleCommit } from './history';
+import { scheduleCommit, commit } from './history';
 import { syncPivotInputs, syncLineStyleSeg, syncWavyDashSeg, updateCurveNodePanel } from './interaction';
 import { refreshStudioUI } from './tools';
 import { syncStyleControls, defaultStrokeStops } from './swatches';
@@ -17,7 +17,7 @@ import { syncShapeParamPanel } from './shapepanel';
 import { syncLightPanel } from './lightpanel';
 import { syncLinkTools } from './linked';
 import { renderComponentLibrary } from './components';
-import { defaultTransparency, drawTransparencyGuides, supportsTransparency } from './transparency';
+import { defaultTransparency, drawTransparencyGuides, invertTransparency as invertTransparencyModel, supportsTransparency, transparencyAlphas } from './transparency';
 import { syncLineCapControls } from './linecap-ui';
 import { imageFitOf } from './image-fit';
 
@@ -64,51 +64,89 @@ export function syncElBackgroundControls(f: Fill): void {
     $('elPosRow').style.display = (f.mode === 'radial' || f.mode === 'conic') ? 'flex' : 'none';
 }
 
+export type TransparencyPanelField = 'mode' | 'start' | 'end' | 'step' | 'angle' | 'posX' | 'posY' | 'startAlpha' | 'endAlpha';
+
 export function syncTransparencyControls(el: CanvasElement): void {
-    const t = el.transparency && supportsTransparency(el) ? el.transparency : null;
+    const displayEl = supportsTransparency(el) ? el : selectedEls().filter(supportsTransparency)[0];
+    const t = displayEl && displayEl.transparency ? displayEl.transparency : null;
     $<HTMLSelectElement>('transparencyMode').value = t ? t.mode : '';
     $('transparencyControls').style.opacity = t ? '1' : '.55';
-    (['transparencyStart', 'transparencyEnd', 'transparencyStep', 'transparencyStepRange', 'transparencyAngle', 'transparencyAngleNum'] as const)
+    (['transparencyStart', 'transparencyEnd', 'transparencyStep', 'transparencyStepRange',
+        'transparencyAngle', 'transparencyAngleNum', 'transparencyPosX', 'transparencyPosY',
+        'transparencyStartAlpha', 'transparencyStartAlphaRange', 'transparencyEndAlpha', 'transparencyEndAlphaRange'] as const)
         .forEach(id => { $<HTMLInputElement>(id).disabled = !t; });
+    $<HTMLButtonElement>('btnTransparencyInvert').disabled = !t;
     $('transparencyAngleRow').style.display = (t && t.mode !== 'radial') ? 'flex' : 'none';
+    $('transparencyPosRow').style.display = (t && t.mode === 'radial') ? 'flex' : 'none';
     if (!t) return;
+    const alphas = transparencyAlphas(t);
     $<HTMLInputElement>('transparencyStart').value = String(t.start);
     $<HTMLInputElement>('transparencyEnd').value = String(t.end);
     $<HTMLInputElement>('transparencyStep').value = String(t.step);
     $<HTMLInputElement>('transparencyStepRange').value = String(t.step);
     $<HTMLInputElement>('transparencyAngle').value = String(t.angle);
     $<HTMLInputElement>('transparencyAngleNum').value = String(t.angle);
+    $<HTMLInputElement>('transparencyPosX').value = String(round1(t.posX));
+    $<HTMLInputElement>('transparencyPosY').value = String(round1(t.posY));
+    const sPct = String(Math.round(alphas.startAlpha * 100));
+    const ePct = String(Math.round(alphas.endAlpha * 100));
+    $<HTMLInputElement>('transparencyStartAlpha').value = sPct;
+    $<HTMLInputElement>('transparencyStartAlphaRange').value = sPct;
+    $<HTMLInputElement>('transparencyEndAlpha').value = ePct;
+    $<HTMLInputElement>('transparencyEndAlphaRange').value = ePct;
 }
 
-export function updateTransparency(field: 'mode' | 'start' | 'end' | 'step' | 'angle'): void {
-    const el = selectedEls()[0];
-    if (!el || !supportsTransparency(el)) return;
+export function updateTransparency(field: TransparencyPanelField): void {
+    const targets = selectedEls().filter(supportsTransparency);
+    if (!targets.length) return;
+    const numVal = (id: string, fallback: number): number => finite($<HTMLInputElement>(id).value, fallback);
     if (field === 'mode') {
         const mode = $<HTMLSelectElement>('transparencyMode').value;
-        if (!mode) el.transparency = null;
-        else el.transparency = makeTransparency({ ...(el.transparency || defaultTransparency()), mode });
+        targets.forEach(el => {
+            if (!mode) el.transparency = null;
+            else el.transparency = makeTransparency({ ...(el.transparency || defaultTransparency()), mode });
+        });
     } else {
-        if (!el.transparency) el.transparency = defaultTransparency();
-        const t = el.transparency;
-        if (field === 'start') t.start = Math.min(clamp(finite($<HTMLInputElement>('transparencyStart').value, 0), -200, 300), t.end - 1);
-        else if (field === 'end') t.end = Math.max(clamp(finite($<HTMLInputElement>('transparencyEnd').value, 100), -200, 300), t.start + 1);
-        else if (field === 'step') t.step = clamp(finite($<HTMLInputElement>('transparencyStep').value, 10), 1, 50);
-        else t.angle = clamp(finite($<HTMLInputElement>('transparencyAngleNum').value, 0), 0, 360);
+        targets.forEach(el => {
+            if (!el.transparency) el.transparency = defaultTransparency();
+            const t = el.transparency;
+            if (field === 'start') t.start = Math.min(clamp(numVal('transparencyStart', 0), -200, 300), t.end - 1);
+            else if (field === 'end') t.end = Math.max(clamp(numVal('transparencyEnd', 100), -200, 300), t.start + 1);
+            else if (field === 'step') t.step = clamp(numVal('transparencyStep', 10), 1, 50);
+            else if (field === 'angle') t.angle = clamp(numVal('transparencyAngleNum', 0), 0, 360);
+            else if (field === 'posX') t.posX = clamp(numVal('transparencyPosX', 50), 0, 100);
+            else if (field === 'posY') t.posY = clamp(numVal('transparencyPosY', 50), 0, 100);
+            else if (field === 'startAlpha') t.startAlpha = clamp(numVal('transparencyStartAlpha', 100), 0, 100) / 100;
+            else if (field === 'endAlpha') t.endAlpha = clamp(numVal('transparencyEndAlpha', 0), 0, 100) / 100;
+        });
     }
-    syncElement(el.id);
-    syncTransparencyControls(el);
+    targets.forEach(el => syncElement(el.id));
+    syncTransparencyControls(targets[0]);
     drawTransparencyGuides();
     scheduleCommit(120);
 }
 
 export function clearSelectedTransparency(): void {
-    const el = selectedEls()[0];
-    if (!el) return;
-    el.transparency = null;
-    syncElement(el.id);
-    syncTransparencyControls(el);
+    const targets = selectedEls().filter(supportsTransparency);
+    if (!targets.length) return;
+    targets.forEach(el => { el.transparency = null; syncElement(el.id); });
+    syncTransparencyControls(targets[0]);
     drawTransparencyGuides();
-    scheduleCommit(120);
+    commit();
+}
+
+/** 一键反相：交换选中元素（支持多选）透明渐变的起点与终点不透明度 */
+export function invertSelectedTransparency(): void {
+    const targets = selectedEls().filter(supportsTransparency);
+    if (!targets.length) return;
+    targets.forEach(el => {
+        if (!el.transparency) el.transparency = defaultTransparency();
+        invertTransparencyModel(el.transparency);
+        syncElement(el.id);
+    });
+    syncTransparencyControls(targets[0]);
+    drawTransparencyGuides();
+    commit();
 }
 /* -------------------- 曲线填充 / 描边面板（仅曲线） -------------------- */
 export function syncCurveFillControls(el: CanvasElement | null): void {

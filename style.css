@@ -644,6 +644,9 @@ kbd { font-family: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid
 .transparency-handle { pointer-events: auto; fill: var(--bg-surface); stroke: var(--primary); stroke-width: 2; cursor: move; filter: drop-shadow(0 1px 3px rgba(0,0,0,.28)); }
 .transparency-handle.angle { fill: var(--primary); stroke: var(--bg-surface); cursor: grab; }
 .transparency-handle.step { fill: var(--accent); stroke: var(--bg-surface); cursor: ew-resize; }
+.transparency-radius-axis { stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 3 3; pointer-events: none; }
+.transparency-handle.center { fill: var(--accent); stroke: var(--bg-surface); cursor: move; }
+.transparency-handle.radius { fill: var(--bg-surface); stroke: var(--accent); cursor: ew-resize; }
 .transparency-clear { pointer-events: auto; color: var(--danger); cursor: pointer; }
 .transparency-clear circle { fill: var(--bg-surface); stroke: var(--danger); stroke-width: 1.5; }
 .transparency-clear:hover circle { fill: var(--danger-soft); }

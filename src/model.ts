@@ -82,16 +82,22 @@ export function makeTransparency(raw: unknown): TransparencyGradient | null {
     const o = asRecord(raw);
     const mode = o.mode === 'radial' ? 'radial' : o.mode === 'linear' ? 'linear' : null;
     if (!mode) return null;
-    const start = clamp(round2(finite(o.start, 0)), 0, 100);
-    const end = clamp(round2(finite(o.end, 100)), 0, 100);
+    let start = clamp(round2(finite(o.start, 0)), -200, 300);
+    let end = clamp(round2(finite(o.end, 100)), -200, 300);
+    if (end - start < 1) {
+        if (start + 1 <= 300) end = start + 1;
+        else start = end - 1;
+    }
     return {
         mode,
-        start: Math.min(start, end),
-        end: Math.max(start, end),
+        start,
+        end,
         step: clamp(round2(finite(o.step, 10)), 1, 50),
         angle: clamp(round2(finite(o.angle, 90)), 0, 360),
         posX: clamp(finite(o.posX, 50), 0, 100),
-        posY: clamp(finite(o.posY, 50), 0, 100)
+        posY: clamp(finite(o.posY, 50), 0, 100),
+        startAlpha: clamp(finite(o.startAlpha, 1), 0, 1),
+        endAlpha: clamp(finite(o.endAlpha, 0), 0, 1)
     };
 }
 export function makeStrokeGradient(raw: unknown): StrokeGradient | null {

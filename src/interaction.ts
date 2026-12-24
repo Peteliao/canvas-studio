@@ -445,12 +445,12 @@ function pickElementAt(clientX: number, clientY: number): CanvasElement | null {
     return hitTestWorld(clientToWorld(clientX, clientY));
 }
 function startTransparencyDrag(e: PointerEvent, el: CanvasElement): void {
-    if (!supportsTransparency(el)) { toast('文字、线条与图片暂不支持透明渐变', 'error'); return; }
+    if (!supportsTransparency(el)) { toast('线条暂不支持透明渐变', 'error'); return; }
     setSelection([el.id]);
     const world = clientToWorld(e.clientX, e.clientY);
-    el.transparency = defaultTransparency();
-    state.interaction = { kind: 'transparencydrag', id: el.id, start: world, current: world };
-    syncElement(el.id);
+    const hadTransparency = !!el.transparency;
+    // 按下不立即覆写已有透明渐变：拖拽满 3px 死区后才激活，轻点按原有无/有透明分别处理
+    state.interaction = { kind: 'transparencydrag', id: el.id, start: world, current: world, hadTransparency, active: false };
     updatePropPanel(el);
     drawTransparencyGuides();
     setInteractionCursor('crosshair');
@@ -458,13 +458,13 @@ function startTransparencyDrag(e: PointerEvent, el: CanvasElement): void {
 }
 function startTransparencyGuideDrag(e: PointerEvent, handle: HTMLElement): void {
     const el = getEl(handle.dataset.id || '');
-    const kind = handle.dataset.handle as 'start' | 'end' | 'angle' | 'step' | undefined;
+    const kind = handle.dataset.handle as 'start' | 'end' | 'angle' | 'step' | 'center' | 'radius' | undefined;
     if (!el || !el.transparency || !kind || el.locked) return;
     state.interaction = {
         kind: 'transparencyguide', id: el.id, handle: kind,
         start: clientToWorld(e.clientX, e.clientY)
     };
-    setInteractionCursor(kind === 'angle' ? 'grab' : kind === 'step' ? 'ew-resize' : 'move');
+    setInteractionCursor(kind === 'angle' ? 'grab' : (kind === 'step' || kind === 'radius') ? 'ew-resize' : 'move');
     e.preventDefault();
     e.stopPropagation();
 }
@@ -899,8 +899,15 @@ function onPointerMove(e: PointerEvent | null): void {
     }
     if (it.kind === 'transparencydrag') {
         const el = getEl(it.id);
-        if (!el || !el.transparency) return;
+        if (!el) return;
         it.current = clientToWorld(e.clientX, e.clientY);
+        if (!it.active) {
+            const distPx = Math.hypot((it.current.x - it.start.x) * state.zoom, (it.current.y - it.start.y) * state.zoom);
+            if (distPx < 3) return;
+            it.active = true;
+            if (!el.transparency) el.transparency = defaultTransparency();
+        }
+        if (!el.transparency) return;
         applyDragToTransparency(el, it.start, it.current, e.shiftKey);
         syncElement(it.id);
         updatePropPanel(el);
@@ -910,7 +917,7 @@ function onPointerMove(e: PointerEvent | null): void {
     if (it.kind === 'transparencyguide') {
         const el = getEl(it.id);
         if (!el || !el.transparency) return;
-        applyGuideToTransparency(el, it.handle, clientToWorld(e.clientX, e.clientY));
+        applyGuideToTransparency(el, it.handle, clientToWorld(e.clientX, e.clientY), it.handle === 'angle' && e.shiftKey);
         syncElement(it.id);
         updatePropPanel(el);
         drawTransparencyGuides();
@@ -1274,7 +1281,19 @@ export function endInteraction(e?: PointerEvent): void {
     } else if (it.kind === 'mirroraxis') {
         // 镜像轴交互自行恢复 / 提交并写入历史
         finishMirrorAxis(e);
-    } else if (it.kind === 'transparencydrag' || it.kind === 'transparencyguide') {
+    } else if (it.kind === 'transparencydrag') {
+        const el = getEl(it.id);
+        if (el && !it.active && !it.hadTransparency) {
+            // 轻点且原本无透明渐变：应用默认 0..100% 线性透明，避免生成 1% 硬切线
+            el.transparency = defaultTransparency();
+            syncElement(el.id);
+            commit();
+        } else if (it.active) {
+            commit();
+        }
+        if (el) updatePropPanel(el);
+        drawTransparencyGuides();
+    } else if (it.kind === 'transparencyguide') {
         const el = getEl(it.id);
         if (el) updatePropPanel(el);
         drawTransparencyGuides();

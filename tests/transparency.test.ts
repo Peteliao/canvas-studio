@@ -6,8 +6,8 @@ vi.mock('../src/db', () => ({ loadSettings: () => ({}), saveSettings: vi.fn(), d
 import { state } from '../src/state';
 import { buildElement, makeFill, validateElement } from '../src/model';
 import { normalizeStops } from '../src/utils';
-import { fillToCSS, gradientDefMarkup } from '../src/style';
-import { angleForDrag, applyDragToTransparency, applyGuideToTransparency, supportsTransparency, transparencyPointAt, transparencyStops, visualFill } from '../src/transparency';
+import { gradientDefMarkup } from '../src/style';
+import { angleForDrag, applyDragToTransparency, applyGuideToTransparency, supportsTransparency, transparencyMaskCSS, transparencyMaskStops, transparencyPointAt, transparencyStops } from '../src/transparency';
 import type { CanvasElement } from '../src/types';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -15,7 +15,7 @@ const read = (path: string): string => readFileSync(new URL(path, import.meta.ur
 function blackRect(): CanvasElement {
     const el = buildElement('rect', 0, 0);
     el.fill = makeFill({ mode: 'solid', color: '#000000', start: '#000000', end: '#000000' });
-    el.transparency = { mode: 'linear', start: 0, end: 100, step: 25, angle: 90, posX: 50, posY: 50 };
+    el.transparency = { mode: 'linear', start: 0, end: 100, step: 25, angle: 90, posX: 50, posY: 50, startAlpha: 1, endAlpha: 0 };
     return el;
 }
 
@@ -25,12 +25,12 @@ describe('透明渐变工具', () => {
         state.model.components = [];
     });
 
-    it('仅对有可渐变填充的对象生效', () => {
+    it('对除线条外的形状、曲线、文字与图片生效', () => {
         expect(supportsTransparency(buildElement('rect', 0, 0))).toBe(true);
         expect(supportsTransparency(buildElement('curve', 0, 0))).toBe(true);
         expect(supportsTransparency(buildElement('text', 0, 0))).toBe(true);
         expect(supportsTransparency(buildElement('line', 0, 0))).toBe(false);
-        expect(supportsTransparency(buildElement('image', 0, 0))).toBe(false);
+        expect(supportsTransparency(buildElement('image', 0, 0))).toBe(true);
     });
 
     it('色标校验与复制都会保留逐色标 alpha', () => {
@@ -72,13 +72,17 @@ describe('透明渐变工具', () => {
         expect(el.transparency!.angle).toBe(270);
     });
 
-    it('端点可以移动到物件范围之外', () => {
+    it('端点可以移动到物件范围之外且蒙版色标裁剪插值到 [0,100]', () => {
         const el = blackRect();
         applyGuideToTransparency(el, 'start', transparencyPointAt(el, -40));
         applyGuideToTransparency(el, 'end', transparencyPointAt(el, 140));
         expect(el.transparency!.start).toBeLessThan(0);
         expect(el.transparency!.end).toBeGreaterThan(100);
-        expect(fillToCSS(visualFill(el))).toContain('-40%');
+        const stops = transparencyMaskStops(el.transparency!);
+        expect(stops[0].pos).toBe(0);
+        expect(stops[stops.length - 1].pos).toBe(100);
+        expect(stops.every(s => s.pos >= 0 && s.pos <= 100)).toBe(true);
+        expect(transparencyMaskCSS(el)).not.toContain('-40%');
     });
 
     it('文字通过遮罩支持透明渐变', () => {
@@ -107,15 +111,15 @@ describe('透明渐变工具', () => {
         expect(el.transparency!.end).toBeCloseTo(75, 1);
     });
 
-    it('黑色实心物件合成出 CSS / Canvas / SVG 可用的透明渐变', () => {
+    it('蒙版色标生成 CSS / Canvas / SVG 可用的透明度渐变', () => {
         const el = blackRect();
-        const f = visualFill(el);
-        expect(f.mode).toBe('linear');
-        expect(f.stops.every(s => s.color === '#000000')).toBe(true);
-        expect(f.stops[0].alpha).toBe(1);
-        expect(f.stops[f.stops.length - 1].alpha).toBe(0);
-        expect(fillToCSS(f)).toContain('rgba(0, 0, 0, 0)');
-        expect(gradientDefMarkup('tg', f.mode, f.angle, f.posX, f.posY, f.stops))
+        const t = el.transparency!;
+        const stops = transparencyMaskStops(t);
+        expect(stops.every(s => s.color === '#000000')).toBe(true);
+        expect(stops[0].alpha).toBe(1);
+        expect(stops[stops.length - 1].alpha).toBe(0);
+        expect(transparencyMaskCSS(el)).toContain('rgba(0, 0, 0, 0)');
+        expect(gradientDefMarkup('tg', t.mode, t.angle, t.posX, t.posY, stops))
             .toContain('stop-opacity="0"');
     });
 

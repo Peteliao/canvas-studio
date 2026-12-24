@@ -19,12 +19,13 @@ describe('文字渐变填充', () => {
         expect(render).toContain("container.style.webkitTextFillColor = 'transparent';");
     });
 
-    it('PNG 导出文字填充支持渐变并与透明渐变合成', () => {
+    it('PNG 导出文字保留填充渐变并通过离屏透明度蒙版合成', () => {
         const exporter = read('../src/exporter.ts');
         expect(exporter).toContain('const hasFillGradient = paint === \'fill\' && !color');
         expect(exporter).toContain('canvasGradient(ctx, f.mode, f.angle, f.posX, f.posY, fillStops(f)');
-        expect(exporter).toContain('sampleGradientStop(fillStops(f), s.pos).color');
         expect(exporter).toContain('ctx.fillStyle = textPaintStyle(ctx, el, runColor, mode);');
+        expect(exporter).toContain('transparencyMaskStops(t, \'#ffffff\')');
+        expect(exporter).toContain("oc.globalCompositeOperation = 'destination-in'");
     });
 
     it('SVG 导出文字填充使用渐变定义', () => {

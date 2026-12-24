@@ -716,6 +716,7 @@
                     <option value="linear">线性透明</option>
                     <option value="radial">椭圆透明</option>
                   </select>
+                  <button type="button" class="mini-btn" id="btnTransparencyInvert" data-act="invertTransparency" title="交换起点与终点不透明度">反相</button>
                   <button type="button" class="mini-btn" data-act="clearTransparency">清除</button>
                 </div>
                 <div id="transparencyControls">
@@ -737,7 +738,26 @@
                     <input type="range" id="transparencyAngle" min="0" max="360" aria-label="透明渐变角度">
                     <input type="number" id="transparencyAngleNum" min="0" max="360" class="num-mini" aria-label="透明渐变角度数值">
                   </div>
-                  <p class="hint-text">在画布上拖动导线圆形端点调整起止位置，拖动方形手柄旋转方向；按键 Shift 拖拽可按 15° 吸附。步长仅调整导线刻度密度，透明度保持平滑过渡。</p>
+                  <div class="control-row" id="transparencyPosRow" style="display:none;">
+                    <span class="control-label">中心</span>
+                    <span class="unit">X</span><input type="number" id="transparencyPosX" min="0" max="100" class="num-mini" aria-label="椭圆透明中心 X">
+                    <span class="unit">%</span>
+                    <span class="unit">Y</span><input type="number" id="transparencyPosY" min="0" max="100" class="num-mini" aria-label="椭圆透明中心 Y">
+                    <span class="unit">%</span>
+                  </div>
+                  <div class="control-row">
+                    <span class="control-label">起点</span>
+                    <input type="range" id="transparencyStartAlphaRange" min="0" max="100" aria-label="起点不透明度滑块">
+                    <input type="number" id="transparencyStartAlpha" min="0" max="100" class="num-mini" aria-label="起点不透明度">
+                    <span class="unit">%</span>
+                  </div>
+                  <div class="control-row">
+                    <span class="control-label">终点</span>
+                    <input type="range" id="transparencyEndAlphaRange" min="0" max="100" aria-label="终点不透明度滑块">
+                    <input type="number" id="transparencyEndAlpha" min="0" max="100" class="num-mini" aria-label="终点不透明度">
+                    <span class="unit">%</span>
+                  </div>
+                  <p class="hint-text">透明以蒙版作用于填充、图片与描边，保留原渐变。线性模式拖动圆端点调起止、方形手柄调方向（Shift 按 15° 吸附）；椭圆模式拖动圆心手柄调位置、外圈手柄调扩散范围。支持多选同步与一键反相。</p>
                 </div>
               </div>
             </section>

@@ -77,6 +77,10 @@ export interface TransparencyGradient {
     angle: number;
     posX: number;
     posY: number;
+    /** 起点不透明度（0–1，默认 1；旧存档缺省按 1 处理） */
+    startAlpha?: number;
+    /** 终点不透明度（0–1，默认 0；旧存档缺省按 0 处理） */
+    endAlpha?: number;
 }
 export interface StrokeGradient {
     mode: Exclude<FillMode, 'solid'>;
@@ -259,8 +263,8 @@ export type Interaction =
     | { kind: 'mirroraxis'; start: Point; current: Point; active: boolean; copy: boolean; snap: SnapPoint | null; items: MirrorItem[] }
     | { kind: 'cnode'; id: string; i: number; start: Point; ox: number; oy: number; nodes?: { i: number; ox: number; oy: number }[] }
     | { kind: 'cctrl'; id: string; i: number; h: HandleSide }
-    | { kind: 'transparencydrag'; id: string; start: Point; current: Point }
-    | { kind: 'transparencyguide'; id: string; handle: 'start' | 'end' | 'angle' | 'step'; start: Point }
+    | { kind: 'transparencydrag'; id: string; start: Point; current: Point; hadTransparency?: boolean; active?: boolean }
+    | { kind: 'transparencyguide'; id: string; handle: 'start' | 'end' | 'angle' | 'step' | 'center' | 'radius'; start: Point }
     | { kind: 'lightrig'; id: string; handle: 'origin' | 'target' }
     | { kind: 'crop'; mode: 'move' | 'resize'; dir: string | null; startX: number; startY: number; rect: CropRect };
 

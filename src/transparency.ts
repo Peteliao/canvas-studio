@@ -1,16 +1,16 @@
-/* 透明渐变工具：渐变合成、导线几何与画布导线绘制 */
+/* 透明渐变工具：透明度蒙版、色标插值裁剪、本地坐标系导线几何与画布导线绘制 */
 import { SVG_NS } from './constants';
 import { state } from './state';
 import { getEl } from './model';
-import { getAABB } from './geometry';
+import { elementLocalToWorld, elementWorldToLocal } from './geometry';
 import { clamp, finite, round2 } from './utils';
-import { fillStops, fillToCSS, mixHex } from './style';
+import { clampGradientStops, fillToCSS } from './style';
 import { drawLightRig } from './lightrig';
-import type { CanvasElement, Fill, GradientStop, Point, TransparencyGradient } from './types';
+import type { CanvasElement, GradientStop, Point, TransparencyGradient } from './types';
 
-/** 线条与图片没有可渐变填充区域，透明工具不接管；文字通过遮罩支持 */
+/** 仅线条本身即纯描边不支持透明渐变；文字、形状、曲线、图片、布尔图形均通过透明度蒙版支持 */
 export function supportsTransparency(el: CanvasElement): boolean {
-    return el.type !== 'line' && el.type !== 'image';
+    return el.type !== 'line';
 }
 
 /** 轮廓逆光：开口月牙弧光遮罩是否生效（未绑定、且已设置 arc 参数） */
@@ -98,46 +98,67 @@ export function lightArcMaskCSS(el: CanvasElement, w: number, h: number): string
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
+export type TransparencyGuideHandle = 'start' | 'end' | 'angle' | 'step' | 'center' | 'radius';
+
+const round4 = (v: number): number => Math.round(v * 10000) / 10000;
+
 export function defaultTransparency(): TransparencyGradient {
-    return { mode: 'linear', start: 0, end: 100, step: 10, angle: 90, posX: 50, posY: 50 };
+    return { mode: 'linear', start: 0, end: 100, step: 10, angle: 90, posX: 50, posY: 50, startAlpha: 1, endAlpha: 0 };
 }
 
-/** 起止导线之间生成平滑透明色标；step 只用于导线刻度密度，不改变透明度曲线 */
+/** 起点/终点不透明度（0–1），旧存档缺省按 1 / 0 处理 */
+export function transparencyAlphas(t: TransparencyGradient): { startAlpha: number; endAlpha: number } {
+    return {
+        startAlpha: clamp(finite(t.startAlpha, 1), 0, 1),
+        endAlpha: clamp(finite(t.endAlpha, 0), 0, 1)
+    };
+}
+
+/** 一键反相：交换起点与终点不透明度（位置与方向保持不变，用于椭圆暗角或反向渐隐） */
+export function invertTransparency(t: TransparencyGradient): void {
+    const a = transparencyAlphas(t);
+    t.startAlpha = a.endAlpha;
+    t.endAlpha = a.startAlpha;
+}
+
+/** 起止导线之间生成平滑透明色标（位置可在 -200..300 之间）；step 只用于刻度/色标密度，不改变线性透明度曲线 */
 export function transparencyStops(t: TransparencyGradient): GradientStop[] {
     let start = clamp(finite(t.start, 0), -200, 300);
     let end = clamp(finite(t.end, 100), -200, 300);
     if (end - start < 1) {
-        if (end >= 300) start = end - 1;
-        else end = start + 1;
+        if (start + 1 <= 300) end = start + 1;
+        else start = end - 1;
     }
+    const { startAlpha, endAlpha } = transparencyAlphas(t);
     const step = clamp(finite(t.step, 10), 1, 50);
     const positions: number[] = [start];
     for (let p = start + step; p < end - 0.001; p += step) positions.push(round2(p));
     positions.push(end);
-    return positions.map(pos => ({
-        color: '#000000',
-        pos: round2(pos),
-        alpha: round2(clamp(1 - (pos - start) / (end - start), 0, 1))
+    return positions.map(pos => {
+        const frac = clamp((pos - start) / (end - start), 0, 1);
+        return {
+            color: '#000000',
+            pos: round2(pos),
+            alpha: round4(startAlpha + (endAlpha - startAlpha) * frac)
+        };
+    });
+}
+
+/** 将 transparencyStops(t) 裁剪插值到 [0, 100] 区间：精确计算并补齐 pos = 0 与 pos = 100 处的插值 alpha。
+ *  供 CSS mask-image / Canvas addColorStop / SVG <stop offset> 统一使用，避免越界色标导致报错或插值跳变。 */
+export function transparencyMaskStops(t: TransparencyGradient, color = '#000000'): GradientStop[] {
+    const clipped = clampGradientStops(transparencyStops(t), 0, 100);
+    return clipped.map(s => ({
+        color,
+        pos: clamp(round2(s.pos), 0, 100),
+        alpha: round4(clamp(finite(s.alpha, 1), 0, 1))
     }));
 }
 
-function colorAt(stops: GradientStop[], pos: number): string {
-    if (!stops.length) return '#000000';
-    if (pos <= stops[0].pos) return stops[0].color;
-    for (let i = 1; i < stops.length; i++) {
-        const a = stops[i - 1], b = stops[i];
-        if (pos <= b.pos) {
-            const span = b.pos - a.pos;
-            return span <= 0 ? b.color : mixHex(a.color, b.color, (pos - a.pos) / span);
-        }
-    }
-    return stops[stops.length - 1].color;
-}
-
-/** 文字透明遮罩：用黑色 alpha 渐变只影响可见度，不改变文字颜色 */
+/** 透明度蒙版 CSS（CSS mask-image 走 alpha 通道，颜色设黑只取 alpha）：只影响可见度，保留原填充/图片/描边 */
 export function transparencyMaskCSS(el: CanvasElement): string {
     const t = el.transparency;
-    if (!t) return '';
+    if (!t || !supportsTransparency(el)) return '';
     return fillToCSS({
         ...el.fill,
         enabled: true,
@@ -147,63 +168,52 @@ export function transparencyMaskCSS(el: CanvasElement): string {
         posY: t.posY,
         start: '#000000',
         end: '#000000',
-        stops: transparencyStops(t).map(s => ({ ...s, color: '#000000' })),
+        stops: transparencyMaskStops(t, '#000000'),
         alpha: 1
     });
 }
 
-/** 把物件原始填充与透明渐变合成为可直接交给 CSS / Canvas / SVG 的填充 */
-export function visualFill(el: CanvasElement): Fill {
-    const t = el.transparency;
-    if (!t || !supportsTransparency(el)) return el.fill;
-    const base = el.fill.mode === 'solid'
-        ? [{ color: el.fill.color, pos: 0 }, { color: el.fill.color, pos: 100 }]
-        : fillStops(el.fill);
-    const stops = transparencyStops(t).map(s => ({ ...s, color: colorAt(base, s.pos) }));
-    return {
-        ...el.fill,
-        mode: t.mode,
-        angle: t.angle,
-        posX: t.posX,
-        posY: t.posY,
-        start: stops[0].color,
-        end: stops[stops.length - 1].color,
-        stops
-    };
-}
-
 interface TransparencyAxis { dir: Point; center: Point; from: Point; to: Point; len: number }
 
-function axisOf(el: CanvasElement, t: TransparencyGradient): TransparencyAxis {
+/** 元素本地空间内的渐变轴参数：角度采用 CSS 约定（0° 向上，90° 向右），半轴长与 canvasGradient / CSS 渐变线一致 */
+function localAxisOf(el: CanvasElement, t: TransparencyGradient): { dx: number; dy: number; cx: number; cy: number; len: number } {
     const rad = t.angle * Math.PI / 180;
-    const sin = Math.sin(rad), cos = Math.cos(rad);
-    const dir = { x: sin, y: -cos };
-    const box = getAABB(el);
-    const len = Math.max(1, (Math.abs(box.w * sin) + Math.abs(box.h * cos)) / 2);
-    const center = { x: box.cx, y: box.cy };
-    return {
-        dir, center, len,
-        from: { x: center.x - dir.x * len, y: center.y - dir.y * len },
-        to: { x: center.x + dir.x * len, y: center.y + dir.y * len }
-    };
+    const dx = Math.sin(rad), dy = -Math.cos(rad);
+    const len = Math.max(1e-6, (Math.abs(el.w * dx) + Math.abs(el.h * dy)) / 2);
+    return { dx, dy, cx: el.w / 2, cy: el.h / 2, len };
+}
+
+/** 基于元素本地尺寸 (w, h) 计算轴向中心与两端点，再经本地→世界变换映射（旋转/倾斜后导线与实际蒙版严格对齐） */
+function axisOf(el: CanvasElement, t: TransparencyGradient): TransparencyAxis {
+    const la = localAxisOf(el, t);
+    const center = elementLocalToWorld(el, la.cx, la.cy);
+    const from = elementLocalToWorld(el, la.cx - la.dx * la.len, la.cy - la.dy * la.len);
+    const to = elementLocalToWorld(el, la.cx + la.dx * la.len, la.cy + la.dy * la.len);
+    const wdx = to.x - from.x, wdy = to.y - from.y;
+    const wl = Math.max(1e-6, Math.hypot(wdx, wdy));
+    return { dir: { x: wdx / wl, y: wdy / wl }, center, from, to, len: wl / 2 };
 }
 
 export function transparencyPointAt(el: CanvasElement, percent: number): Point {
     const t = el.transparency || defaultTransparency();
-    const a = axisOf(el, t);
-    const d = (clamp(percent, -200, 300) / 50 - 1) * a.len;
-    return { x: a.center.x + a.dir.x * d, y: a.center.y + a.dir.y * d };
+    const la = localAxisOf(el, t);
+    const d = (clamp(percent, -200, 300) / 50 - 1) * la.len;
+    return elementLocalToWorld(el, la.cx + la.dx * d, la.cy + la.dy * d);
 }
 
+/** 世界坐标 → 渐变起止百分比：先转回元素本地坐标，再投影到本地梯度轴（与 transparencyPointAt 严格互逆） */
 export function transparencyPercentAt(el: CanvasElement, t: TransparencyGradient, p: Point): number {
-    const a = axisOf(el, t);
-    const d = (p.x - a.center.x) * a.dir.x + (p.y - a.center.y) * a.dir.y;
-    return round2((d / a.len + 1) * 50);
+    const loc = elementWorldToLocal(el, p);
+    const la = localAxisOf(el, t);
+    const proj = (loc.x - la.cx) * la.dx + (loc.y - la.cy) * la.dy;
+    return round2((proj / la.len + 1) * 50);
 }
 
-/** 拖拽方向 → CSS 渐变角度（0° 向上，90° 向右），Shift 时按 15° 吸附 */
-export function angleForDrag(from: Point, to: Point, snap = false): number {
-    const dx = to.x - from.x, dy = to.y - from.y;
+/** 拖拽方向 → CSS 渐变角度（0° 向上，90° 向右）；传入 el 时把世界坐标转回本地空间再算角度；Shift 按 15° 吸附 */
+export function angleForDrag(from: Point, to: Point, snap = false, el?: CanvasElement): number {
+    const a = el ? elementWorldToLocal(el, from) : from;
+    const b = el ? elementWorldToLocal(el, to) : to;
+    const dx = b.x - a.x, dy = b.y - a.y;
     if (Math.hypot(dx, dy) < 2) return 90;
     let deg = Math.atan2(dx, -dy) * 180 / Math.PI;
     if (deg < 0) deg += 360;
@@ -213,7 +223,7 @@ export function angleForDrag(from: Point, to: Point, snap = false): number {
 
 export function applyDragToTransparency(el: CanvasElement, from: Point, to: Point, snap = false): void {
     const t = el.transparency || defaultTransparency();
-    t.angle = angleForDrag(from, to, snap);
+    t.angle = angleForDrag(from, to, snap, el);
     const a = transparencyPercentAt(el, t, from);
     const b = transparencyPercentAt(el, t, to);
     t.start = clamp(Math.min(a, b), -200, 300);
@@ -221,12 +231,48 @@ export function applyDragToTransparency(el: CanvasElement, from: Point, to: Poin
     if (t.end - t.start < 1) t.end = Math.min(300, t.start + 1);
 }
 
-export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'end' | 'angle' | 'step', world: Point): void {
+/** 椭圆透明本地半径基准：与 canvasGradient 的 Math.max(w, h) * 0.75 保持一致 */
+function radialRadiusPx(el: CanvasElement): number {
+    return Math.max(1, Math.max(el.w, el.h) * 0.75);
+}
+
+export function radialCenterWorld(el: CanvasElement): Point {
+    const t = el.transparency || defaultTransparency();
+    const cx = clamp(finite(t.posX, 50), 0, 100) / 100 * el.w;
+    const cy = clamp(finite(t.posY, 50), 0, 100) / 100 * el.h;
+    return elementLocalToWorld(el, cx, cy);
+}
+
+/** 椭圆透明扩散半径手柄位置：沿本地角度方向，距离中心 (pct / 100) * radialRadiusPx */
+export function radialRadiusPointAt(el: CanvasElement, t: TransparencyGradient, pct: number): Point {
+    const rad = t.angle * Math.PI / 180;
+    const cx = clamp(finite(t.posX, 50), 0, 100) / 100 * el.w;
+    const cy = clamp(finite(t.posY, 50), 0, 100) / 100 * el.h;
+    const dist = (pct / 100) * radialRadiusPx(el);
+    return elementLocalToWorld(el, cx + Math.sin(rad) * dist, cy - Math.cos(rad) * dist);
+}
+
+export function applyGuideToTransparency(el: CanvasElement, handle: TransparencyGuideHandle, world: Point, snap = false): void {
     const t = el.transparency;
     if (!t) return;
     if (handle === 'angle') {
-        const a = axisOf(el, t);
-        t.angle = angleForDrag(a.center, world);
+        const loc = elementWorldToLocal(el, world);
+        t.angle = angleForDrag({ x: el.w / 2, y: el.h / 2 }, loc, snap);
+        return;
+    }
+    if (handle === 'center') {
+        const loc = elementWorldToLocal(el, world);
+        t.posX = round2(clamp(loc.x / Math.max(1, el.w) * 100, 0, 100));
+        t.posY = round2(clamp(loc.y / Math.max(1, el.h) * 100, 0, 100));
+        return;
+    }
+    if (handle === 'radius') {
+        const loc = elementWorldToLocal(el, world);
+        const cx = clamp(finite(t.posX, 50), 0, 100) / 100 * el.w;
+        const cy = clamp(finite(t.posY, 50), 0, 100) / 100 * el.h;
+        const dist = Math.hypot(loc.x - cx, loc.y - cy);
+        const pct = clamp(round2(dist / radialRadiusPx(el) * 100), -200, 300);
+        t.end = Math.max(t.start + 1, pct);
         return;
     }
     const pct = clamp(transparencyPercentAt(el, t, world), -200, 300);
@@ -235,7 +281,7 @@ export function applyGuideToTransparency(el: CanvasElement, handle: 'start' | 'e
     else t.step = clamp(Math.round(pct - t.start), 1, 50);
 }
 
-/** 在视口层绘制透明导线：端点拖动位置、方形手柄旋转，刻度间隔由 step 决定 */
+/** 在视口层绘制透明导线：线性为端点+方形角度手柄；椭圆为中心圆点+半径手柄（隐藏无用角度手柄） */
 export function drawTransparencyGuides(): void {
     drawLightRig();
     const layer = document.getElementById('transparencyLayer') as SVGSVGElement | null;
@@ -275,12 +321,29 @@ export function drawTransparencyGuides(): void {
         });
         layer.appendChild(n);
     });
-    const angleGap = 18 / state.zoom;
-    const anglePoint = { x: a.to.x + nx * angleGap, y: a.to.y + ny * angleGap };
-    layer.appendChild(svg('rect', {
-        x: X(anglePoint.x) - 6, y: Y(anglePoint.y) - 6, width: 12, height: 12, rx: 2,
-        class: 'transparency-handle angle', 'data-id': el.id, 'data-handle': 'angle'
-    }));
+    if (t.mode === 'radial') {
+        const centerPt = radialCenterWorld(el);
+        const spreadEnd = Math.max(t.end, t.start + 20);
+        const radiusPt = radialRadiusPointAt(el, t, spreadEnd);
+        layer.appendChild(svg('line', {
+            x1: X(centerPt.x), y1: Y(centerPt.y), x2: X(radiusPt.x), y2: Y(radiusPt.y), class: 'transparency-radius-axis'
+        }));
+        layer.appendChild(svg('circle', {
+            cx: X(centerPt.x), cy: Y(centerPt.y), r: 8, class: 'transparency-handle center',
+            'data-id': el.id, 'data-handle': 'center', title: '拖动调整椭圆透明中心位置'
+        }));
+        layer.appendChild(svg('circle', {
+            cx: X(radiusPt.x), cy: Y(radiusPt.y), r: 7, class: 'transparency-handle radius',
+            'data-id': el.id, 'data-handle': 'radius', title: '拖动调整椭圆透明扩散范围'
+        }));
+    } else {
+        const angleGap = 18 / state.zoom;
+        const anglePoint = { x: a.to.x + nx * angleGap, y: a.to.y + ny * angleGap };
+        layer.appendChild(svg('rect', {
+            x: X(anglePoint.x) - 6, y: Y(anglePoint.y) - 6, width: 12, height: 12, rx: 2,
+            class: 'transparency-handle angle', 'data-id': el.id, 'data-handle': 'angle'
+        }));
+    }
     const stepAt = transparencyPointAt(el, Math.min(t.end, t.start + t.step));
     const stepGap = 13 / state.zoom;
     const stepPoint = { x: stepAt.x + nx * stepGap, y: stepAt.y + ny * stepGap };

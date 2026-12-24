@@ -2,7 +2,7 @@ import { EXPORT_BLEND, MAX_EXPORT_PIXELS } from './constants';
 import { state } from './state';
 import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
-import { canvasGradient, fillStops, hexToRgba, lineHeightFor, sampleGradientStop, wavyDashSpec, wavyGeom } from './style';
+import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
 import { capShaftInset, drawLineCaps, lineCapPaint } from './linecaps';
 import { canvasTextWidth, repairTextFit, measureTextDom, textInkFit } from './render';
 import { textLineBaseline, textLineHeight, normalizeRunText, underlineSegments } from './text-baseline';
@@ -14,7 +14,7 @@ import { buildPDFDocument } from './pdf-core';
 import { batchExport, updateExportSummary } from './actions';
 import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds } from './export-bounds';
 import { svgAssetURL } from './svg-edit';
-import { transparencyStops, visualFill, hasLightArcMask, lightArcMaskPaths } from './transparency';
+import { transparencyMaskStops, supportsTransparency, hasLightArcMask, lightArcMaskPaths } from './transparency';
 import { clipMaskIdSet, clipMaskOf, clipPointsForTarget } from './clip-mask';
 import { fitDrawRect, imageFitOf } from './image-fit';
 import type { ExportBounds } from './export-bounds';
@@ -101,20 +101,8 @@ function textPaintStyle(ctx: CanvasRenderingContext2D, el: CanvasElement, color:
     const f = el.fill;
     const base = color || 'rgba(0,0,0,0)';
     const hasFillGradient = paint === 'fill' && !color && f.enabled && f.mode !== 'solid' && f.stops && f.stops.length >= 2;
-    const fillGradient = hasFillGradient
-        ? canvasGradient(ctx, f.mode, f.angle, f.posX, f.posY, fillStops(f), finite(f.alpha, 1), el.w, el.h)
-        : null;
-    if (!hasFillGradient || !fillGradient) {
-        const t = el.transparency;
-        if (!t) return base;
-        const stops = transparencyStops(t).map(s => ({ ...s, color: base }));
-        return canvasGradient(ctx, t.mode, t.angle, t.posX, t.posY, stops, 1, el.w, el.h) || base;
-    }
-    const t = el.transparency;
-    if (!t) return fillGradient;
-    // 渐变填充 + 透明渐变：按透明色标位置采样填充色，再合成一层透明渐变
-    const stops = transparencyStops(t).map(s => ({ ...s, color: sampleGradientStop(fillStops(f), s.pos).color }));
-    return canvasGradient(ctx, t.mode, t.angle, t.posX, t.posY, stops, 1, el.w, el.h) || fillGradient;
+    if (!hasFillGradient) return base;
+    return canvasGradient(ctx, f.mode, f.angle, f.posX, f.posY, fillStops(f), finite(f.alpha, 1), el.w, el.h) || base;
 }
 
 export function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill', maxW = el.w): void {
@@ -296,7 +284,7 @@ function drawCurveElement(ctx: CanvasRenderingContext2D, el: CanvasElement): voi
     if (c.closed && nodes.length > 1) { seg(nodes[nodes.length - 1], nodes[0]); ctx.closePath(); }
     if (curveFillOn(el)) {
         ctx.save();
-        paintFill(ctx, visualFill(el), w, h);
+        paintFill(ctx, el.fill, w, h);
         ctx.fill();
         ctx.restore();
     }
@@ -322,7 +310,7 @@ async function drawElementContent(c: CanvasRenderingContext2D, el: CanvasElement
         } catch (err) { console.warn('图片渲染失败', (err as Error).message); }
     } else {
         c.save();
-        paintFill(c, visualFill(el), el.w, el.h);
+        paintFill(c, el.fill, el.w, el.h);
         c.fillRect(0, 0, el.w, el.h);
         c.restore();
     }
@@ -372,79 +360,99 @@ export async function drawExportElement(ctx: CanvasRenderingContext2D, el: Canva
         }
     }
 
-    if (el.maskAssetId && state.assets[el.maskAssetId]) {
-        // 布尔结果：先绘内容到离屏画布，再以遮罩裁剪，避免污染主画布合成状态
+    const hasAssetMask = !!(el.maskAssetId && state.assets[el.maskAssetId]);
+    const hasArcMask = hasLightArcMask(el);
+    const t = el.transparency;
+    const hasTransMask = !!(t && supportsTransparency(el));
+    if (hasAssetMask || hasArcMask || hasTransMask) {
+        // 统一透明度/资产/月牙蒙版：内容 + 描边先画入离屏画布，依次 destination-in 取交集后再贴回主画布。
+        // 外扩 pad 容纳居外描边与描边渐变；外层 ctx.filter / 阴影 / 不透明度在 drawImage 时统一作用于已蒙版结果。
+        const stW = el.stroke && el.stroke.width > 0 && el.type !== 'text' && el.type !== 'line' && !el.svgEditable
+            ? Math.min(el.stroke.width, 40) : 0;
+        const pad = Math.ceil(stW * 1.5 + 24);
         const off = document.createElement('canvas');
-        off.width = Math.max(1, Math.round(el.w));
-        off.height = Math.max(1, Math.round(el.h));
+        off.width = Math.max(1, Math.round((el.w + pad * 2) * sc));
+        off.height = Math.max(1, Math.round((h + pad * 2) * sc));
         const oc = off.getContext('2d');
         if (!oc) throw new Error('Canvas 2D context unavailable');
+        oc.setTransform(sc, 0, 0, sc, pad * sc, pad * sc);
         await drawElementContent(oc, el);
-        try {
-            const maskImg = await loadImage(state.assets[el.maskAssetId]);
-            oc.globalCompositeOperation = 'destination-in';
-            oc.drawImage(maskImg, 0, 0, el.w, el.h);
-            oc.globalCompositeOperation = 'source-over';
-        } catch (err) { console.warn('遮罩渲染失败', (err as Error).message); }
-        ctx.drawImage(off, 0, 0, el.w, el.h);
-    } else if (hasLightArcMask(el)) {
-        // 轮廓逆光：开口月牙弧光 —— 先按导出倍率画到离屏画布，再用与 DOM / SVG 同参数的羽化遮罩 destination-in 裁切；
-        // 外层 ctx.filter 在合成时再对结果做高斯模糊，所以弧光外圈不会被离屏画布边界切平
-        const sc = ctx.__exportScale || 1;
-        const w = Math.max(1, Math.round(el.w)), hh = Math.max(1, Math.round(h));
-        const off = document.createElement('canvas');
-        off.width = Math.max(1, Math.round(w * sc)); off.height = Math.max(1, Math.round(hh * sc));
-        const oc = off.getContext('2d');
-        if (!oc) throw new Error('Canvas 2D context unavailable');
-        oc.scale(sc, sc);
-        await drawElementContent(oc, el);
-        const paths = lightArcMaskPaths(el, el.w, h);
+        drawShapeStroke(oc, el, h);
+
+        if (hasAssetMask) {
+            try {
+                const maskImg = await loadImage(state.assets[el.maskAssetId!]);
+                oc.setTransform(1, 0, 0, 1, 0, 0);
+                oc.globalCompositeOperation = 'destination-in';
+                oc.drawImage(maskImg, pad * sc, pad * sc, el.w * sc, h * sc);
+            } catch (err) { console.warn('遮罩渲染失败', (err as Error).message); }
+        }
+        const paths = hasArcMask ? lightArcMaskPaths(el, el.w, h) : null;
         if (paths) {
             // 遮罩先羽化再取交集：与 CSS mask-image / SVG <mask> 里的 feGaussianBlur 保持一致
             const mc = document.createElement('canvas');
             mc.width = off.width; mc.height = off.height;
             const mctx = mc.getContext('2d');
             if (mctx) {
-                mctx.scale(sc, sc);
+                mctx.setTransform(sc, 0, 0, sc, pad * sc, pad * sc);
                 mctx.filter = `blur(${paths.blur * sc}px)`;
-                mctx.fillStyle = '#000';
+                mctx.fillStyle = '#ffffff';
                 mctx.fill(new Path2D(paths.d));
                 oc.setTransform(1, 0, 0, 1, 0, 0);
                 oc.globalCompositeOperation = 'destination-in';
                 oc.drawImage(mc, 0, 0);
-                oc.globalCompositeOperation = 'source-over';
             }
         }
-        ctx.drawImage(off, 0, 0, el.w, h);
+        if (t && hasTransMask) {
+            const tc = document.createElement('canvas');
+            tc.width = off.width; tc.height = off.height;
+            const tctx = tc.getContext('2d');
+            if (tctx) {
+                tctx.setTransform(sc, 0, 0, sc, pad * sc, pad * sc);
+                const g = canvasGradient(tctx, t.mode, t.angle, t.posX, t.posY, transparencyMaskStops(t, '#ffffff'), 1, el.w, h);
+                if (g) {
+                    tctx.fillStyle = g;
+                    tctx.fillRect(-pad, -pad, el.w + pad * 2, h + pad * 2);
+                    oc.setTransform(1, 0, 0, 1, 0, 0);
+                    oc.globalCompositeOperation = 'destination-in';
+                    oc.drawImage(tc, 0, 0);
+                }
+            }
+        }
+        oc.globalCompositeOperation = 'source-over';
+        ctx.drawImage(off, -pad, -pad, el.w + pad * 2, h + pad * 2);
     } else {
         await drawElementContent(ctx, el);
+        drawShapeStroke(ctx, el, h);
     }
-    // N5：描边（支持居外 / 居中 / 居内三种对齐）
-    if (el.stroke && el.stroke.width > 0 && el.type !== 'text' && el.type !== 'line' && !el.svgEditable) {
-        ctx.save();
-        ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-        const st = el.stroke, align = st.align || 'center';
-        const sg = st.gradient;
-        ctx.strokeStyle = (sg && canvasGradient(ctx, sg.mode, sg.angle, sg.posX, sg.posY, sg.stops, 1, el.w, h)) || st.color;
-        const baseW = Math.min(st.width, 40);
-        ctx.lineWidth = align === 'center' ? baseW : baseW * 2;
-        if (st.style === 'dashed') ctx.setLineDash([st.width * 3, st.width * 2]);
-        else if (st.style === 'dotted') ctx.setLineDash([st.width, st.width * 1.5]);
-        if (align !== 'center') {
-            const pad = baseW * 2 + 8;
-            shapePath(ctx, el, el.w, el.h);
-            if (align === 'outside') {
-                ctx.rect(-pad, -pad, el.w + pad * 2, h + pad * 2);
-                ctx.clip('evenodd');
-            } else {
-                ctx.clip();
-            }
-        }
+    ctx.restore();
+}
+
+/** 描边（支持居外 / 居中 / 居内三种对齐）：与内容共用同一离屏层，保证透明蒙版同步作用于描边 */
+function drawShapeStroke(ctx: CanvasRenderingContext2D, el: CanvasElement, h: number): void {
+    if (!el.stroke || el.stroke.width <= 0 || el.type === 'text' || el.type === 'line' || el.svgEditable) return;
+    ctx.save();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
+    const st = el.stroke, align = st.align || 'center';
+    const sg = st.gradient;
+    ctx.strokeStyle = (sg && canvasGradient(ctx, sg.mode, sg.angle, sg.posX, sg.posY, sg.stops, 1, el.w, h)) || st.color;
+    const baseW = Math.min(st.width, 40);
+    ctx.lineWidth = align === 'center' ? baseW : baseW * 2;
+    if (st.style === 'dashed') ctx.setLineDash([st.width * 3, st.width * 2]);
+    else if (st.style === 'dotted') ctx.setLineDash([st.width, st.width * 1.5]);
+    if (align !== 'center') {
+        const pad = baseW * 2 + 8;
         shapePath(ctx, el, el.w, el.h);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
+        if (align === 'outside') {
+            ctx.rect(-pad, -pad, el.w + pad * 2, h + pad * 2);
+            ctx.clip('evenodd');
+        } else {
+            ctx.clip();
+        }
     }
+    shapePath(ctx, el, el.w, el.h);
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
 }
 

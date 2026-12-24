@@ -11,7 +11,7 @@ import { textLineHeight } from './text-baseline';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill } from './types';
 import { svgAssetURL } from './svg-edit';
-import { transparencyStops, visualFill, lightArcMaskPaths } from './transparency';
+import { transparencyMaskStops, supportsTransparency, lightArcMaskPaths } from './transparency';
 import { clipMaskIdSet, clipPathD, clipPointsForTarget } from './clip-mask';
 export { buildPDF, buildPDFDocument } from './pdf-core';
 import { imageFitOf } from './image-fit';
@@ -160,13 +160,6 @@ export function buildSVG(opts: SVGExportOpts): string {
                     inner = `${head}${fill} stroke="${strokeRef}" stroke-width="${sw}" stroke-linejoin="round">${buildSpans(false)}</text>`;
                 }
             }
-            if (el.transparency) {
-                const t = el.transparency;
-                const stops = transparencyStops(t).map(s => ({ ...s, color: '#ffffff' }));
-                defs.push(gradientDefMarkup(`tmg${i}`, t.mode, t.angle, t.posX, t.posY, stops, 1));
-                defs.push(`<mask id="txtm${i}" maskUnits="userSpaceOnUse" x="0" y="0" width="${el.w}" height="${el.h}" style="mask-type:alpha"><rect x="0" y="0" width="${el.w}" height="${el.h}" fill="url(#tmg${i})"/></mask>`);
-                inner = `<g mask="url(#txtm${i})">${inner}</g>`;
-            }
         } else if (el.type === 'line') {
             const ln = el.line!, y = h / 2;
             // 线条渐变：写入 <defs>，描边用 url(#…) 引用
@@ -199,7 +192,7 @@ export function buildSVG(opts: SVGExportOpts): string {
             const ln = el.line!;
             const dash = ln.style === 'dashed' ? ` stroke-dasharray="${ln.width * 3} ${ln.width * 2}"`
                 : ln.style === 'dotted' ? ` stroke-dasharray="0.1 ${ln.width * 1.8}"` : '';
-            const fd = curveFillOn(el) ? fillDefs('g' + i, visualFill(el)) : null;
+            const fd = curveFillOn(el) ? fillDefs('g' + i, el.fill) : null;
             if (fd && fd.def) defs.push(fd.def);
             let strokeRef = ln.color;
             if (curveStrokeOn(el) && el.stroke.gradient) {
@@ -214,7 +207,7 @@ export function buildSVG(opts: SVGExportOpts): string {
             const par = fit === 'fill' ? 'none' : fit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
             inner = `<image x="0" y="0" width="${el.w}" height="${el.h}" preserveAspectRatio="${par}" href="${xmlEscape(svgAssetURL(el, source))}"/>`;
         } else {
-            const f = fillDefs('g' + i, visualFill(el));
+            const f = fillDefs('g' + i, el.fill);
             defs.push(f.def);
             let strokeRef = el.stroke.color;
             if (el.stroke.gradient) {
@@ -248,6 +241,26 @@ export function buildSVG(opts: SVGExportOpts): string {
                 defs.push(`<clipPath id="cp${i}" clipPathUnits="userSpaceOnUse"><path d="${d}"/></clipPath>`);
                 inner = `<g clip-path="url(#cp${i})">${inner}</g>`;
             }
+        }
+        // 统一透明度蒙版：填充、图片、曲线与描边一并渐隐，保留原填充渐变方向；与月牙遮罩 / 剪切蒙版分层嵌套取交集
+        if (el.transparency && supportsTransparency(el)) {
+            const t = el.transparency;
+            const stopXml = transparencyMaskStops(t, '#ffffff').map(s => {
+                const sa = Math.round(Math.max(0, Math.min(1, finite(s.alpha, 1))) * 10000) / 10000;
+                return `<stop offset="${round2(s.pos)}%" stop-color="#ffffff"${sa < 1 ? ` stop-opacity="${sa}"` : ''}/>`;
+            }).join('');
+            if (t.mode === 'radial') {
+                defs.push(`<radialGradient id="tmg${i}" gradientUnits="userSpaceOnUse" cx="${round2(el.w * t.posX / 100)}" cy="${round2(h * t.posY / 100)}" r="${round2(Math.max(el.w, h) * 0.75)}">${stopXml}</radialGradient>`);
+            } else {
+                const rad = t.angle * Math.PI / 180, sin = Math.sin(rad), cos = Math.cos(rad);
+                const len = Math.max(1e-6, (Math.abs(el.w * sin) + Math.abs(h * cos)) / 2);
+                const cx = el.w / 2, cy = h / 2, dx = sin * len, dy = -cos * len;
+                defs.push(`<linearGradient id="tmg${i}" gradientUnits="userSpaceOnUse" x1="${round2(cx - dx)}" y1="${round2(cy - dy)}" x2="${round2(cx + dx)}" y2="${round2(cy + dy)}">${stopXml}</linearGradient>`);
+            }
+            const mp = Math.ceil((el.stroke && el.type !== 'line' ? Math.min(el.stroke.width, 60) : 0) + 8);
+            const mw = round2(el.w + mp * 2), mh = round2(h + mp * 2);
+            defs.push(`<mask id="tmask${i}" maskUnits="userSpaceOnUse" x="${-mp}" y="${-mp}" width="${mw}" height="${mh}" style="mask-type:alpha"><rect x="${-mp}" y="${-mp}" width="${mw}" height="${mh}" fill="url(#tmg${i})"/></mask>`);
+            inner = `<g mask="url(#tmask${i})">${inner}</g>`;
         }
         body.push(`<g transform="${transform}"${opacity}${blend}${filter}${maskAttr}>${inner}</g>`);
     });

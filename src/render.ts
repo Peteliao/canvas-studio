@@ -18,7 +18,7 @@ import { shapeClipPath } from './shapes';
 import { scheduleAlignHighlight } from './alignguide';
 import { refreshRotateMarks } from './rotatemarks';
 import { svgAssetURL } from './svg-edit';
-import { drawTransparencyGuides, transparencyMaskCSS, visualFill, hasLightArcMask, lightArcMaskCSS } from './transparency';
+import { drawTransparencyGuides, transparencyMaskCSS, supportsTransparency, hasLightArcMask, lightArcMaskCSS } from './transparency';
 import { clipMaskIdSet, clipMaskOf, clipPathD, clipPointsForTarget } from './clip-mask';
 import { fitBackgroundSize, imageFitOf } from './image-fit';
 import { lightBlurPx } from './light-blur';
@@ -547,10 +547,23 @@ export function syncClipPath(el: CanvasElement, d: HTMLDivElement): void {
     inner.style.clipPath = data ? `path('${data}')` : '';
 }
 
+/** 统一设置元素上的 CSS 透明度蒙版（100% 拉伸、不平铺） */
+function applyAlphaMaskStyle(node: HTMLElement | SVGSVGElement | CSSStyleDeclaration, mask: string): void {
+    const st = 'style' in node ? node.style : node;
+    st.maskImage = mask;
+    st.webkitMaskImage = mask;
+    st.maskSize = mask ? '100% 100%' : '';
+    st.webkitMaskSize = mask ? '100% 100%' : '';
+    st.maskRepeat = mask ? 'no-repeat' : '';
+    st.webkitMaskRepeat = mask ? 'no-repeat' : '';
+}
+
 export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
     syncNodeTransform(el, d);
     syncClipPath(el, d);
     const renderH = el.type === 'line' ? lineHeightFor(el) : el.h;
+    // 透明蒙版统一挂在 .clip-inner 上：覆盖填充、图片、曲线与描边叠加层，不影响选中框/节点手柄；
+    // 与 .shape-layer 上的月牙/布尔遮罩分层嵌套，天然做交集而互不覆盖。
     const shape = d.querySelector<HTMLElement>('.shape-layer');
     if (!shape) return;
     const ss = shape.style;
@@ -613,32 +626,19 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         if (tc) tc.style.filter = tf;
         const scv = d.querySelector<HTMLCanvasElement>('.text-stroke-canvas');
         if (scv) scv.style.filter = tf;
-        const mask = transparencyMaskCSS(el);
-        [tc, scv].forEach(node => {
-            if (!node) return;
-            node.style.maskImage = mask;
-            node.style.webkitMaskImage = mask;
-            node.style.maskSize = mask ? '100% 100%' : '';
-            node.style.webkitMaskSize = mask ? '100% 100%' : '';
-            node.style.maskRepeat = mask ? 'no-repeat' : '';
-            node.style.webkitMaskRepeat = mask ? 'no-repeat' : '';
-        });
+        // 文本填充与描边统一由 .clip-inner 的透明蒙版处理（此处清理旧的独立蒙版防止叠加两次）
+        [tc, scv].forEach(node => { if (node) applyAlphaMaskStyle(node, ''); });
     } else {
         const imageURL = el.image
             ? (el.svgEditable ? svgAssetURL(el, state.assets[el.image.originalAssetId]) : state.assets[el.image.assetId]) || null
             : null;
-        ss.background = imageURL ? 'transparent' : fillToCSS(visualFill(el));
+        // 填充保持原始渐变方向/模式，不再用 visualFill 覆盖；透明效果交给外层蒙版
+        ss.background = imageURL ? 'transparent' : fillToCSS(el.fill);
         if (imageURL) {
             ss.backgroundImage = `url("${imageURL}")`;
             ss.backgroundSize = fitBackgroundSize(imageFitOf(el.image));
             ss.backgroundPosition = 'center';
             ss.backgroundRepeat = 'no-repeat';
-        }
-        if (el.maskAssetId && state.assets[el.maskAssetId]) {
-            const mask = `url("${state.assets[el.maskAssetId]}")`;
-            ss.maskImage = mask; ss.webkitMaskImage = mask;
-            ss.maskSize = '100% 100%'; ss.webkitMaskSize = '100% 100%';
-            ss.maskRepeat = 'no-repeat'; ss.webkitMaskRepeat = 'no-repeat';
         }
         const filter = shapeFilter(el);
         const blur = el.light ? `blur(${lightBlurPx(el.light)}px)` : '';
@@ -655,18 +655,19 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
             const combined = [filter, blur].filter(Boolean).join(' ');
             if (combined) ss.filter = combined;
         }
-        // 轮廓逆光：开口月牙弧光遮罩（与 blur 叠加，模糊后仍保持偏心弧光）；绑定后清除旧遮罩
-        if (hasLightArcMask(el)) {
-            const arcMask = lightArcMaskCSS(el, el.w, renderH);
-            ss.maskImage = arcMask; ss.webkitMaskImage = arcMask;
-            ss.maskSize = '100% 100%'; ss.webkitMaskSize = '100% 100%';
-            ss.maskRepeat = 'no-repeat'; ss.webkitMaskRepeat = 'no-repeat';
-        } else if (el.light) {
-            ss.maskImage = ''; ss.webkitMaskImage = '';
-            ss.maskSize = ''; ss.webkitMaskSize = '';
-            ss.maskRepeat = ''; ss.webkitMaskRepeat = '';
+        // 轮廓逆光 / 布尔资产遮罩在 .shape-layer 上，透明渐变在 .clip-inner 上：分层嵌套取交集
+        if (el.maskAssetId && state.assets[el.maskAssetId]) {
+            applyAlphaMaskStyle(ss, `url("${state.assets[el.maskAssetId]}")`);
+        } else if (hasLightArcMask(el)) {
+            applyAlphaMaskStyle(ss, lightArcMaskCSS(el, el.w, renderH));
+        } else {
+            applyAlphaMaskStyle(ss, '');
         }
     }
+
+    // 非线条元素统一透明蒙版：与 light.arc 月牙遮罩分层互不覆盖
+    const clipInner = d.querySelector<HTMLElement>('.clip-inner');
+    if (clipInner) applyAlphaMaskStyle(clipInner, el.type === 'line' ? '' : (el.transparency && supportsTransparency(el) ? transparencyMaskCSS(el) : ''));
 
     const ov = d.querySelector<SVGSVGElement>('.stroke-overlay');
     if (ov) {
@@ -722,7 +723,7 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
     if (cv) {
         cv.setAttribute('viewBox', `0 0 ${w} ${h}`);
         cv.setAttribute('preserveAspectRatio', 'none');
-        const fd = curveFillOn(el) ? fillDefs('cf_' + el.id, visualFill(el)) : null;
+        const fd = curveFillOn(el) ? fillDefs('cf_' + el.id, el.fill) : null;
         const sg = curveStrokeOn(el) ? el.stroke?.gradient : null;
         const defs = cv.querySelector('defs');
         if (defs) defs.innerHTML = (fd ? fd.def : '') + (sg ? strokeDefMarkup('csg_' + el.id, sg) : '');
