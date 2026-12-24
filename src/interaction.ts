@@ -618,6 +618,7 @@ function onPointerDown(e: PointerEvent): void {
                 if (HEX_RE.test(c)) void copyHexColor(c).then(copied => toast(label + (copied ? '，色值已复制' : ''), 'success'));
                 else toast(label, 'success');
             }
+            updateBucketHover(e);   // 吸色后立刻刷新悬浮提示的色块与色值
             e.preventDefault(); return;
         }
         const painted = new Set<string>();

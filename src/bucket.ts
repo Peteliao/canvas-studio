@@ -2,7 +2,9 @@ import { HEX_RE, PRESET_COLORS } from './constants';
 import { state, nodeMap } from './state';
 import { $opt, clamp, finite, toast } from './utils';
 import { getEl, makeStroke, curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
-import { hexToRgba } from './style';
+import { applyEffectTint, hexToRgba } from './style';
+import { applyLightColor } from './lighting';
+import { shapePoints } from './shapes';
 import { syncElement } from './render';
 import { saveSettings } from './db';
 import { commit, scheduleCommit } from './history';
@@ -44,8 +46,8 @@ export function bucketEditsSelection(): boolean {
     return state.tool !== 'bucket' && state.selection.length > 0;
 }
 
-let pickerEditsSelection = false;
 let paintAnchor: HTMLElement | null = null;
+let hexInputDirty = false;
 
 export function isPaintPopoverOpen(): boolean {
     const p = $opt('paintPopover');
@@ -81,11 +83,16 @@ export function syncPaintPopover(): void {
     const slot = state.bucketSlot || 'fill';
     const label = bucketSlotLabel(slot);
     const color = bucketColor(slot);
-    const title = $opt('paintPopTitle'), hex = $opt('paintPopHex');
+    const title = $opt('paintPopTitle'), hex = $opt<HTMLInputElement>('paintPopHex');
     const chip = $opt('paintPopChip'), none = $opt<HTMLButtonElement>('paintPopNone');
     const width = $opt('paintPopWidth');
-    if (title) title.textContent = label + '设置';
-    if (hex) hex.textContent = color === 'none' ? '无' + label : color.toUpperCase();
+    const editSel = bucketEditsSelection();
+    if (title) title.textContent = label + '设置 · ' + (editSel ? '编辑选中物件' : '颜料桶涂色');
+    if (hex && !(document.activeElement === hex && hexInputDirty)) {
+        hex.value = color === 'none' ? '' : color.toUpperCase();
+        hex.placeholder = color === 'none' ? '无' + label + '，输入 Hex' : '#RRGGBB';
+        hex.classList.remove('invalid');
+    }
     if (chip) {
         chip.style.background = color === 'none' ? '' : color;
         chip.classList.toggle('none', color === 'none');
@@ -107,14 +114,14 @@ export function syncPaintPopover(): void {
     if (slot === 'stroke') syncPaintStrokeWidth();
 }
 
-/** 点击左侧色槽：打开自定义设置弹窗（颜色 / 无填充无描边 / 描边粗细） */
-export function openBucketPicker(slot: BucketSlot = 'fill', editsSelection = false, anchor?: HTMLElement | null): void {
+/** 点击左侧色槽：打开自定义设置弹窗（颜色 / 无填充无描边 / 描边粗细）。
+ *  身份（编辑选中物件 or 颜料桶涂色）在弹窗内每次操作时实时判断 bucketEditsSelection()，避免布尔副本失效。 */
+export function openBucketPicker(slot: BucketSlot = 'fill', _editsSelection = false, anchor?: HTMLElement | null): void {
     const p = $opt('paintPopover');
     if (!p) return;
     const nextAnchor = anchor || $opt(slot === 'stroke' ? 'bucketStrokeSlot' : 'bucketFillSlot');
     const same = !p.hidden && paintAnchor === nextAnchor && state.bucketSlot === slot;
     state.bucketSlot = slot;
-    pickerEditsSelection = editsSelection;
     if (same) { closePaintPopover(); return; }
     paintAnchor?.classList.remove('popover-open');
     paintAnchor = nextAnchor;
@@ -147,20 +154,28 @@ export function openNativePaintPicker(): void {
 export function applyPaintColorNow(color: string): void {
     if (!HEX_RE.test(color)) return;
     const slot = state.bucketSlot || 'fill';
-    if (pickerEditsSelection && bucketEditsSelection()) applySlotToSelection(slot, color);
+    if (bucketEditsSelection()) applySlotToSelection(slot, color);
     else setBucketColor(slot, color);
 }
 
 /** 弹窗“无填充/无描边”：编辑选中物件或把色槽设为无 */
 export function applyPaintNone(): void {
     const slot = state.bucketSlot || 'fill';
-    if (pickerEditsSelection && bucketEditsSelection()) {
+    if (bucketEditsSelection()) {
         const changed = applySlotToSelection(slot, 'none');
         toast(changed ? '已去除选中物件的' + bucketSlotLabel(slot) : '选中物件没有可去除的' + bucketSlotLabel(slot), changed ? 'success' : 'error');
     } else {
         setBucketColor(slot, 'none');
         toast('色槽已设为无' + bucketSlotLabel(slot), 'success');
     }
+}
+
+/** 解析 Hex 输入：支持带/不带 # 的 6 位 Hex（顺带支持 3 位简写展开） */
+function parseHexInputValue(raw: string): string | null {
+    const s = raw.trim().replace(/^#/, '');
+    if (/^[0-9a-fA-F]{6}$/.test(s)) return '#' + s.toLowerCase();
+    if (/^[0-9a-fA-F]{3}$/.test(s)) return '#' + s.split('').map(ch => ch + ch).join('').toLowerCase();
+    return null;
 }
 
 export function bindPaintPopoverControls(): void {
@@ -175,8 +190,36 @@ export function bindPaintPopoverControls(): void {
     const range = $opt<HTMLInputElement>('paintPopWidthRange');
     const num = $opt<HTMLInputElement>('paintPopWidthNum');
     range?.addEventListener('input', () => applyPaintStrokeWidth('range'));
+    // 滑块松手（change）立即落历史，不必等防抖计时器
+    range?.addEventListener('change', () => { applyPaintStrokeWidth('range'); commit(); });
     num?.addEventListener('input', () => applyPaintStrokeWidth('number'));
     num?.addEventListener('change', () => applyPaintStrokeWidth('number'));
+    const hexInput = $opt<HTMLInputElement>('paintPopHex');
+    hexInput?.addEventListener('input', () => {
+        const raw = hexInput.value;
+        const v = parseHexInputValue(raw);
+        hexInputDirty = true;
+        hexInput.classList.toggle('invalid', raw.trim() !== '' && !v);
+        if (v) previewBucketPicker(v);
+    });
+    hexInput?.addEventListener('change', () => {
+        hexInputDirty = false;
+        const v = parseHexInputValue(hexInput.value);
+        hexInput.classList.remove('invalid');
+        if (v) commitBucketPicker(v);
+        syncPaintPopover();
+    });
+    hexInput?.addEventListener('blur', () => { hexInputDirty = false; });
+    hexInput?.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        hexInputDirty = false;
+        const v = parseHexInputValue(hexInput.value);
+        hexInput.classList.remove('invalid');
+        if (v) commitBucketPicker(v);
+        syncPaintPopover();
+        hexInput.blur();
+    });
     document.addEventListener('pointerdown', e => {
         const p = $opt('paintPopover');
         if (!p || p.hidden) return;
@@ -197,7 +240,7 @@ export function bindPaintPopoverControls(): void {
 export function previewBucketPicker(color: string): void {
     if (!HEX_RE.test(color)) return;
     const slot = state.bucketSlot || 'fill';
-    if (pickerEditsSelection && bucketEditsSelection()) {
+    if (bucketEditsSelection()) {
         selectedEls().forEach(e => { applyBucketColor(e, slot, color); });
         setBucketColor(slot, color);
         scheduleCommit();
@@ -207,13 +250,13 @@ export function previewBucketPicker(color: string): void {
     if (state.tool === 'bucket') syncBucketSwatch();
 }
 
-/** 取色器确认：编辑选中物件 或 设置颜料桶涂色 */
+/** 取色器 / Hex 输入确认：按当前实时身份编辑选中物件 或 设置颜料桶涂色（连续多次调色不失效） */
 export function commitBucketPicker(color: string): void {
+    if (!HEX_RE.test(color)) { syncPaintPopover(); return; }
     const slot = state.bucketSlot || 'fill';
-    const edit = pickerEditsSelection;
-    pickerEditsSelection = false;
-    if (edit && bucketEditsSelection()) {
+    if (bucketEditsSelection()) {
         if (applySlotToSelection(slot, color)) toast('已修改选中物件' + bucketSlotLabel(slot) + '色', 'success');
+        else setBucketColor(slot, color);
     } else {
         setBucketColor(slot, color);
     }
@@ -260,13 +303,16 @@ export function elementSlotColor(el: CanvasElement, slot: BucketSlot): string {
         return el.stroke && el.stroke.width > 0 ? el.stroke.color : 'none';
     }
     if (el.type === 'line' || el.image) return 'none';
+    if (el.light) return el.light.customColor || el.fill.color;
     if (el.type === 'curve') return curveFillOn(el) ? (el.fill.mode === 'solid' ? el.fill.color : el.fill.start) : 'none';
     if (!el.fill.enabled) return 'none';
     return el.fill.mode === 'solid' ? el.fill.color : el.fill.start;
 }
 
-/** 选中单个物件时，双色槽自动获取其填充色与描边状态 */
+/** 非颜料桶工具选中单个物件时，双色槽自动获取其填充色与描边状态。
+ *  颜料桶模式下不反写色槽，避免上色改选后把用户预设好的另一侧色槽冲掉。 */
 export function syncBucketFromSelection(): void {
+    if (state.tool === 'bucket') return;
     if (state.selection.length !== 1) return;
     const el = getEl(state.selection[0]);
     if (!el) return;
@@ -305,13 +351,15 @@ export function bucketHitElement(x: number, y: number, _target?: EventTarget | n
     return nearestLineAt(x, y);
 }
 
-/** 交互识别：点在描边带上改描边，点在内部改填充；无填充概念的元素一律按描边处理 */
+/** 交互识别：点在描边带上改描边，点在内部改填充；文字统一按填充处理 */
 export function bucketDetectTarget(el: CanvasElement | null, x: number, y: number, e?: { shiftKey: boolean }): BucketSlot {
     if (!el) return 'fill';
+    // 文本的“描边”实际也写入文字填充色，统一识别为 fill 使悬停提示与实际改色一致
+    if (el.type === 'text') return 'fill';
     if (e && e.shiftKey) return 'stroke';
     if (el.type === 'line' || (el.type === 'curve' && !(el.curve && el.curve.closed))) return 'stroke';
     const loc = worldToLocalPoint(el, clientToWorld(x, y));
-    const edgePx = 8 / (state.zoom || 1);   // 边缘命中带按屏幕像素换算到元素局部坐标
+    const edgePx = 8 / Math.max(0.05, state.zoom || 1);   // 边缘命中带按屏幕像素换算到元素局部坐标
     if (el.type === 'curve') {
         const d = nodeMap.get(el.id);
         const path = d && d.querySelector<SVGPathElement>('.curve-svg path');
@@ -332,7 +380,34 @@ export function bucketDetectTarget(el: CanvasElement | null, x: number, y: numbe
         }
         return 'fill';
     }
-    const sw = Math.max(edgePx, finite(el.stroke && el.stroke.width, 0) + edgePx);
+    // 内向边缘判定厚度上限：不超过短边 1/4，保证小图形中心区域始终能点中「填充」
+    const swCap = Math.max(0.01, Math.min(el.w, el.h)) * 0.25;
+    const align = (el.stroke && el.stroke.align) || 'center';
+    const strokeW = Math.max(0, finite(el.stroke && el.stroke.width, 0));
+    // outside 对齐时描边落在轮廓之外，向内只保留极窄边带
+    const sw = align === 'outside'
+        ? Math.min(swCap, edgePx * 0.5)
+        : Math.min(swCap, strokeW + edgePx);
+
+    // 矢量多边形（三角形、星形、六边形等，含扇形采样点）：按点到各轮廓边的最短距离判定描边带
+    const pts = shapePoints(el);
+    if (pts && pts.length >= 2) {
+        const h = el.h;
+        const poly = pts.map(([px, py]) => ({ x: px / 100 * el.w, y: py / 100 * h }));
+        let minDist = Infinity;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            const d = pointSegDistance(loc, poly[j], poly[i]);
+            if (d < minDist) minDist = d;
+        }
+        return minDist <= sw ? 'stroke' : 'fill';
+    }
+    // 圆 / 椭圆：按椭圆归一化半径换算到轮廓边缘的距离
+    if (el.type === 'circle') {
+        const rx = Math.max(1e-6, el.w / 2), ry = Math.max(1e-6, el.h / 2);
+        const rNorm = Math.hypot((loc.x - rx) / rx, (loc.y - ry) / ry);
+        const distFromRim = (1 - rNorm) * Math.min(rx, ry);
+        return distFromRim <= sw ? 'stroke' : 'fill';
+    }
     if (loc.x <= sw || loc.y <= sw || loc.x >= el.w - sw || loc.y >= el.h - sw) return 'stroke';
     return 'fill';
 }
@@ -343,6 +418,27 @@ export function applyBucketColor(el: CanvasElement | null, target: BucketSlot, c
     const none = color === 'none';
     if (!none && !HEX_RE.test(color)) return false;
     const stroke = target === 'stroke';
+    // 光照效果：保持渐变与光型模式，只换光源配色并联动同组光成员；不支持 'none'
+    if (!stroke && el.light) {
+        if (none) return false;
+        const gid = el.light.groupId;
+        const members = state.model.elements.filter(m =>
+            m.light && (m.id === el.id || (gid && m.light.groupId === gid)));
+        const targets = members.length ? members : [el];
+        let changed = false;
+        targets.forEach(m => {
+            if (m.locked || m.visible === false) return;
+            if (applyLightColor(m, color)) { syncElement(m.id); changed = true; }
+        });
+        return changed;
+    }
+    // 透明特效：按主色重算高光/暗部渐变，保留原模式与透明度；不支持 'none'
+    if (!stroke && el.effectTint !== null) {
+        if (none) return false;
+        if (!applyEffectTint(el, color)) return false;
+        syncElement(el.id);
+        return true;
+    }
     if (stroke && (el.type === 'line' || el.type === 'curve')) {
         if (none) {
             if (el.type === 'line') return false;   // 线条本身就是描边，不支持“无”

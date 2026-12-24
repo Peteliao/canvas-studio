@@ -64,9 +64,12 @@ describe('吸管后给线条上色：交互与样式接线', () => {
         expect(css).toContain('inset: calc(-8px * var(--lock-scale, 1))');
     });
 
-    it('吸管取色同步填充与描边两个色槽', () => {
+    it('吸管取色只写入当前激活色槽，不覆盖另一侧色槽', () => {
         const actions = read('../src/actions.ts');
-        expect(actions).toContain("setBucketColor(slot === 'stroke' ? 'fill' : 'stroke', hex)");
+        const eyedropper = read('../src/eyedropper.ts');
+        expect(actions).not.toContain("setBucketColor(slot === 'stroke' ? 'fill' : 'stroke', hex)");
+        expect(eyedropper).not.toContain("setBucketColor(slot === 'stroke' ? 'fill' : 'stroke', hex)");
         expect(actions).toContain('setBucketColor(slot, hex);');
+        expect(eyedropper).toContain('setBucketColor(slot, hex);');
     });
 });

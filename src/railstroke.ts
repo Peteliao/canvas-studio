@@ -4,6 +4,7 @@ import { getEl, makeLine, makeStroke, selectedEls } from './model';
 import { syncElement } from './render';
 import { hideAlignPreview, scheduleAlignHighlight, showAlignPreview, syncBoundaryToggle } from './alignguide';
 import { commit, hasPendingCommit, scheduleCommit } from './history';
+import { drawMeasure } from './measure';
 import type { CanvasElement, Stroke, StrokeAlign } from './types';
 
 function widthTargets(): CanvasElement[] {
@@ -126,7 +127,8 @@ export function syncPaintStrokeWidth(): void {
     const v = el ? round1(elementWidth(el)) : 0;
     if (document.activeElement !== range) range.value = String(v);
     if (document.activeElement !== num) num.value = disabled ? '' : String(v);
-    const tip = disabled ? '选中物件后可调整描边粗细' : '拖动滑块或输入数值，实时生效';
+    const zeroStroke = !disabled && v <= 0;
+    const tip = disabled ? '选中物件后可调整描边粗细' : zeroStroke ? '当前描边为 0px，调大粗细后可见对齐差异' : '拖动滑块或输入数值，实时生效';
     range.title = tip;
     num.title = tip;
     if (hint) hint.textContent = tip;
@@ -164,5 +166,6 @@ export function applyPaintStrokeWidth(source: 'range' | 'number'): void {
         if (swi) swi.value = w;
     }
     syncPaintStrokeWidth();
+    drawMeasure();
     scheduleCommit(120);
 }

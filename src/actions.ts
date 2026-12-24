@@ -78,7 +78,9 @@ function applyExportScale(multiplier: number): void {
 async function pickScreenColor(): Promise<void> {
     const ED = window.EyeDropper;
     if (typeof ED !== 'function') {
-        toast('当前浏览器不支持屏幕吸管，请使用检查器中的取色器或色板', 'error');
+        // 浏览器不支持原生屏幕吸管：降级为应用内放大镜像素吸管
+        setTool('eyedropper');
+        toast('当前浏览器不支持屏幕吸管，已切换为应用内吸管：点击画布取色，滚轮缩放 / 空格平移', 'success');
         return;
     }
     try {
@@ -87,13 +89,11 @@ async function pickScreenColor(): Promise<void> {
         const hex = result.sRGBHex.toUpperCase();
         const slot = state.bucketSlot || 'fill';
         useColor(hex);
-        // 线条等描边物件走描边色槽：吸取色同步写入两个槽，
-        // 无论当前激活哪个槽，颜料桶点线条都能涂上刚吸取的颜色
-        setBucketColor(slot === 'stroke' ? 'fill' : 'stroke', hex);
-        setBucketColor(slot, hex);   // 最后写激活槽，保持 bucketSlot 不变
+        // 只写入当前激活色槽，不破坏另一侧已设好的“无描边”或配色
+        setBucketColor(slot, hex);
         setTool('bucket');
         const copied = await copyHexColor(hex);
-        toast(`已吸取 ${hex}，填充与描边色槽已同步${copied ? '，色值已复制' : ''}`, 'success');
+        toast(`已吸取 ${hex}（写入${slot === 'stroke' ? '描边' : '填充'}色槽）${copied ? '，色值已复制' : ''}`, 'success');
     } catch { /* 用户取消 */ }
 }
 

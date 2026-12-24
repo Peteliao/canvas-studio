@@ -22,8 +22,14 @@ let sampleScale = 1;
 let sampleRect = { x: 0, y: 0, w: 1, h: 1 };
 let building: Promise<HTMLCanvasElement | null> | null = null;
 let buildSeq = 0;
+/** 构建期间又收到强制重建（视口移动/缩放）：当前构建完成后用最新视口补建一次 */
+let dirtyRebuild = false;
 let hoverSeq = 0;
 let shownHex: string | null = null;
+
+/** 放大镜直径（屏幕像素）与相对屏幕的放大倍率 */
+const LOUPE_SIZE = 124;
+const LOUPE_MAGNIFY = 8;
 
 /** 释放取样缓存（切换工具时调用，避免长期占用大画布内存） */
 export function releaseEyedropper(): void {
@@ -35,6 +41,7 @@ export function releaseEyedropper(): void {
 export function invalidateEyedropperCache(): void {
     sampleCanvas = null;
     building = null;
+    dirtyRebuild = false;
     buildSeq++;
     sampleScale = 1;
     hoverSeq++;
@@ -53,16 +60,17 @@ function sampleScaleFor(w: number, h: number): number {
         Math.sqrt(SAMPLE_PIXEL_BUDGET / area));
 }
 
-/** 可见工作区的世界矩形：画布内外都能取色（画板外按舞台底色合成） */
+/** 可见工作区的世界矩形：画布内外都能取色（画板外按舞台底色合成）。
+ *  外扩范围至少覆盖放大镜半径，避免低缩放/指针贴近视口边缘时镜面缺块。 */
 function visibleWorldBounds(): { x: number; y: number; w: number; h: number } {
     const vp = $opt('viewport');
+    const pad = Math.ceil((LOUPE_SIZE / 2 / LOUPE_MAGNIFY) / Math.max(0.05, state.zoom || 1)) + 6;
     if (!vp) {
         const cw = Math.max(1, state.model.canvas.w), ch = Math.max(1, state.model.canvas.h);
-        return { x: 0, y: 0, w: cw, h: ch };
+        return { x: -pad, y: -pad, w: cw + pad * 2, h: ch + pad * 2 };
     }
     const r = vp.getBoundingClientRect();
     const tl = clientToWorld(r.left, r.top), br = clientToWorld(r.right, r.bottom);
-    const pad = 2;
     return {
         x: tl.x - pad,
         y: tl.y - pad,
@@ -85,14 +93,18 @@ function insideSampleRect(world: Point): boolean {
 }
 
 function buildSampleCanvas(force = false): Promise<HTMLCanvasElement | null> {
-    if (building) return building;
+    if (building) {
+        // 正在构建时视口又移动/缩放（再次 force=true）：记下脏标记，完成后立即按最新视口补建
+        if (force) dirtyRebuild = true;
+        return building;
+    }
     if (sampleCanvas && !force) return Promise.resolve(sampleCanvas);
-    const bounds = visibleWorldBounds();
-    const scale = sampleScaleFor(bounds.w, bounds.h);
-    const cw = Math.max(1, Math.round(state.model.canvas.w));
-    const ch = Math.max(1, Math.round(state.model.canvas.h));
-    const seq = ++buildSeq;
-    building = (async () => {
+    const runOnce = async (): Promise<HTMLCanvasElement | null> => {
+        const bounds = visibleWorldBounds();
+        const scale = sampleScaleFor(bounds.w, bounds.h);
+        const cw = Math.max(1, Math.round(state.model.canvas.w));
+        const ch = Math.max(1, Math.round(state.model.canvas.h));
+        const seq = ++buildSeq;
         try {
             // 动态引入：导出渲染依赖面较广，避免与 interaction / render 形成静态循环依赖
             const { renderModelToCanvas } = await import('./exporter');
@@ -107,19 +119,31 @@ function buildSampleCanvas(force = false): Promise<HTMLCanvasElement | null> {
                 canvas: sampleTarget
             });
             // 构建期间缓存被失效（如撤销 / 重做）时，不回写过期画面
-            if (seq === buildSeq) {
-                sampleCanvas = c;
-                sampleScale = scale;
-                sampleRect = bounds;
-            }
+            if (seq !== buildSeq) return null;
+            sampleCanvas = c;
+            sampleScale = scale;
+            sampleRect = bounds;
             return c;
         } catch {
             return null;
+        }
+    };
+    let promise!: Promise<HTMLCanvasElement | null>;
+    promise = (async () => {
+        try {
+            let c = await runOnce();
+            while (dirtyRebuild) {
+                dirtyRebuild = false;
+                const next = await runOnce();
+                if (next) c = next;
+            }
+            return c;
         } finally {
-            if (seq === buildSeq) building = null;
+            if (building === promise) building = null;
         }
     })();
-    return building;
+    building = promise;
+    return promise;
 }
 
 /** 从离屏画布读取世界坐标处的颜色；取样范围外返回 null */
@@ -153,9 +177,6 @@ function applyTipHex(c: HTMLCanvasElement, world: Point): void {
 }
 
 /* -------------------- 圆形放大镜（放大拾色预览） -------------------- */
-/** 放大镜直径（屏幕像素）与相对屏幕的放大倍率 */
-const LOUPE_SIZE = 124;
-const LOUPE_MAGNIFY = 8;
 /** 圆镜 + 下方色值标签的整体高度，用于贴近窗口边缘时翻转 */
 const LOUPE_STACK_HEIGHT = 158;
 let lastClient: { x: number; y: number } | null = null;
@@ -233,8 +254,9 @@ function showHoverAt(clientX: number, clientY: number): void {
     const seq = ++hoverSeq;
     void buildSampleCanvas(true).then(c => {
         if (seq !== hoverSeq || state.tool !== 'eyedropper') return;
-        if (!c) { hideEyedropperHover(); return; }
-        applyTipHex(c, world);
+        const src = (sampleCanvas && insideSampleRect(world)) ? sampleCanvas : c;
+        if (!src) { hideEyedropperHover(); return; }
+        applyTipHex(src, world);
         drawLoupe(world);
     });
 }
@@ -258,11 +280,14 @@ export function hideEyedropperHover(): void {
     shownHex = null;
 }
 
-/** 点击取色：画布内外任意位置都可以取（画板外取到舞台底色），每次重新渲染取样画布 */
+/** 点击取色：画布内外任意位置都可以取（画板外取到舞台底色）。
+ *  优先复用当前取样范围内的 sampleCanvas，避免点击时强制重渲染造成卡顿。 */
 export async function pickEyedropperAt(e: PointerEvent): Promise<void> {
     const world = clientToWorld(e.clientX, e.clientY);
     hideEyedropperHover();
-    const c = await buildSampleCanvas(true);
+    const c = (sampleCanvas && insideSampleRect(world))
+        ? sampleCanvas
+        : await buildSampleCanvas(true);
     const hex = c ? readHex(c, world) : null;
     if (!hex) {
         toast('该位置暂时无法取色，请重试', 'error');
@@ -270,10 +295,9 @@ export async function pickEyedropperAt(e: PointerEvent): Promise<void> {
     }
     useColor(hex);
     const slot = state.bucketSlot || 'fill';
-    // 与屏幕吸管保持一致：填充 / 描边色槽同步，线条等描边物件也能立刻涂上吸取色
-    setBucketColor(slot === 'stroke' ? 'fill' : 'stroke', hex);
+    // 只写入当前激活色槽，保留另一侧用户预设的“无描边”或配色方案
     setBucketColor(slot, hex);
     const copied = await copyHexColor(hex);
     setTool('bucket');
-    toast(`已吸取 ${hex}${copied ? '，色值已复制' : ''}`, 'success');
+    toast(`已吸取 ${hex}（写入${slot === 'stroke' ? '描边' : '填充'}色槽）${copied ? '，色值已复制' : ''}`, 'success');
 }
