@@ -7,7 +7,7 @@ import { commit } from './history';
 import { renderAll } from './render';
 import { updateUI } from './panel';
 import { createTable, normalizeRatios } from './table-core';
-import { analyzeCadDrawing, exportCadToDXF, exportCadToSVG } from './ocr-cad-core';
+import { analyzeCadDrawing, cadAnnotationHitCount, exportCadToDXF, exportCadToSVG } from './ocr-cad-core';
 import type { OcrCadResult } from './ocr-cad-core';
 import { round2, uid } from './utils';
 import type { OcrTableResult } from './ocr-core';
@@ -105,6 +105,7 @@ let workerReady = false;
 let activeTier: OcrTier | null = null;
 let activeDict: string[] = [];
 let reqSeq = 1;
+let pipelineRunId = 0; // 最新任务令牌：切换源图后旧管线后续阶段自动作废
 let pending = new Map<number, { resolve: (v: OcrWorkerResponse) => void; reject: (e: Error) => void }>();
 let controlPending: { resolve: (v: OcrWorkerResponse) => void; reject: (e: Error) => void } | null = null;
 let regionCleanup: (() => void) | null = null;
@@ -161,16 +162,20 @@ async function dbPutModel(key: string, value: ArrayBuffer | string): Promise<voi
     });
 }
 
-async function opfsPutModel(key: string, value: ArrayBuffer | string): Promise<void> {
+const opfsFileName = (key: string): string => key.replace(/[^a-zA-Z0-9_.-]/g, '_');
+
+/** OPFS 优先单写；返回是否写入成功，失败时由调用方回退 IndexedDB */
+async function opfsPutModel(key: string, value: ArrayBuffer | string): Promise<boolean> {
     try {
         const root = await navigator.storage?.getDirectory?.();
-        if (!root) return;
+        if (!root) return false;
         const dir = await root.getDirectoryHandle('ocr-models', { create: true });
-        const file = await dir.getFileHandle(key.replace(/[^a-zA-Z0-9_.-]/g, '_'), { create: true });
+        const file = await dir.getFileHandle(opfsFileName(key), { create: true });
         const writable = await file.createWritable();
         await writable.write(value);
         await writable.close();
-    } catch { /* OPFS 不可用时仅保留 IndexedDB */ }
+        return true;
+    } catch { return false; }
 }
 
 async function opfsGetModel(key: string): Promise<ArrayBuffer | string | null> {
@@ -178,17 +183,39 @@ async function opfsGetModel(key: string): Promise<ArrayBuffer | string | null> {
         const root = await navigator.storage?.getDirectory?.();
         if (!root) return null;
         const dir = await root.getDirectoryHandle('ocr-models');
-        const file = await dir.getFileHandle(key.replace(/[^a-zA-Z0-9_.-]/g, '_'));
+        const file = await dir.getFileHandle(opfsFileName(key));
         const blob = await file.getFile();
         return key.endsWith(':dict') ? await blob.text() : await blob.arrayBuffer();
     } catch { return null; }
 }
 
-export async function saveOcrModel(tier: OcrTier, kind: ModelKind, data: ArrayBuffer | string): Promise<void> {
+/** 零内存占用探测：OPFS getFileHandle(create:false) / IndexedDB count(key) */
+async function opfsHasModel(key: string): Promise<boolean> {
+    try {
+        const root = await navigator.storage?.getDirectory?.();
+        if (!root) return false;
+        const dir = await root.getDirectoryHandle('ocr-models');
+        await dir.getFileHandle(opfsFileName(key));
+        return true;
+    } catch { return false; }
+}
+
+async function dbHasModel(key: string): Promise<boolean> {
+    try {
+        const db = await openOcrDb();
+        return await new Promise<boolean>((resolve, reject) => {
+            const req = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).count(key);
+            req.onsuccess = () => resolve(req.result > 0);
+            req.onerror = () => reject(req.error);
+        });
+    } catch { return false; }
+}
+
+export async function saveOcrModel(tier: OcrTier, kind: ModelKind, data: ArrayBuffer | string, mount = false): Promise<void> {
     const key = `${tier}:${kind}`;
-    await dbPutModel(key, data);
-    await opfsPutModel(key, data);
-    if (kind !== 'dict') {
+    if (!await opfsPutModel(key, data)) await dbPutModel(key, data);
+    // 仅本地挂载的模型常驻 w.mounted；内置下载缓冲可零拷贝 Transferable 移交 Worker
+    if (mount && kind !== 'dict') {
         const m = w.mounted[tier] || (w.mounted[tier] = {});
         m[kind] = data as ArrayBuffer;
     }
@@ -198,7 +225,12 @@ export async function saveOcrModel(tier: OcrTier, kind: ModelKind, data: ArrayBu
 
 async function readCachedModel(tier: OcrTier, kind: ModelKind): Promise<ArrayBuffer | string | null> {
     const key = `${tier}:${kind}`;
-    return (await dbGetModel(key)) || (await opfsGetModel(key));
+    return (await opfsGetModel(key)) || (await dbGetModel(key));
+}
+
+async function cachedModelExists(tier: OcrTier, kind: ModelKind): Promise<boolean> {
+    const key = `${tier}:${kind}`;
+    return (await opfsHasModel(key)) || (await dbHasModel(key));
 }
 
 /** 已挂载 → IndexedDB/OPFS 缓存 → 静态内置（优先分片清单）；内置下载成功即持久化，刷新 / Ctrl+F5 不重复下载 */
@@ -256,13 +288,17 @@ export async function availableTiers(): Promise<OcrTier[]> {
 }
 
 async function detectAvailableTiers(): Promise<OcrTier[]> {
-    const out: OcrTier[] = [];
-    for (const t of ['tiny', 'small', 'medium'] as OcrTier[]) {
-        const detOk = await staticModelExists(`./ocr/models/${t}/det.onnx`) || !!(await readCachedModel(t, 'det'));
-        const recOk = await staticModelExists(`./ocr/models/${t}/rec.onnx`) || !!(await readCachedModel(t, 'rec'));
-        if (detOk && recOk) out.push(t);
-    }
-    return out;
+    // 手动档位优先校验；三档并行探测，先零内存查缓存，命中即跳过网络 HEAD
+    const tiers: OcrTier[] = w.tierMode === 'manual'
+        ? [w.tier, ...(['tiny', 'small', 'medium'] as OcrTier[]).filter(t => t !== w.tier)]
+        : ['tiny', 'small', 'medium'];
+    const check = async (t: OcrTier, kind: 'det' | 'rec'): Promise<boolean> =>
+        (await cachedModelExists(t, kind)) || (await staticModelExists(`./ocr/models/${t}/${kind}.onnx`));
+    const results = await Promise.all(tiers.map(async t => {
+        const [detOk, recOk] = await Promise.all([check(t, 'det'), check(t, 'rec')]);
+        return detOk && recOk ? t : null;
+    }));
+    return results.filter((t): t is OcrTier => t !== null);
 }
 
 function updateModelStatus(): void {
@@ -298,15 +334,15 @@ export function preloadDefaultOcrModels(): void {
     void (async () => {
         for (const tier of ['tiny', 'small'] as OcrTier[]) {
             try {
-                const cached = await Promise.all(kinds.map(k => readCachedModel(tier, k)));
+                // 零内存探测已缓存文件，避免把 30MB+ 模型读进内存
+                const cached = await Promise.all(kinds.map(k => cachedModelExists(tier, k)));
                 if (cached.every(Boolean)) continue;
-                for (let i = 0; i < kinds.length; i++) {
-                    if (cached[i]) continue;
-                    preloadNote = `后台下载 ${TIER_INFO[tier].label} 模型（${i + 1}/${kinds.length}）…`;
-                    updateModelStatus();
-                    const r = await resolveModel(tier, kinds[i]);
-                    if (!r) break;
-                }
+                preloadNote = `后台下载 ${TIER_INFO[tier].label} 模型…`;
+                updateModelStatus();
+                await Promise.all(kinds.map(async (k, i) => {
+                    if (cached[i]) return;
+                    await resolveModel(tier, k);
+                }));
             } catch { /* 后台预下载失败不影响手动识别 */ }
         }
         preloadNote = '';
@@ -316,7 +352,13 @@ export function preloadDefaultOcrModels(): void {
 }
 
 if (typeof window !== 'undefined' && typeof navigator !== 'undefined') {
-    window.setTimeout(() => preloadDefaultOcrModels(), 600);
+    window.setTimeout(() => {
+        preloadDefaultOcrModels();
+        // 首次悬停左侧 OCR 按钮即轻量预热 Worker 与 WASM 运行时
+        document.querySelector<HTMLElement>('[data-act="openOcr"]')?.addEventListener('mouseenter', () => {
+            void initWorker().catch(() => {});
+        }, { once: true });
+    }, 600);
 }
 
 // ---------------------------------------------------------------------------
@@ -382,19 +424,21 @@ async function initWorker(): Promise<void> {
 
 /** 仅激活指定档位的一对 det/rec 会话；切换时 Worker 内部先 release() 旧会话 */
 export async function activateOcrTier(tier: OcrTier): Promise<boolean> {
-    await initWorker();
-    const [det, rec, dict] = await Promise.all([
-        resolveModel(tier, 'det'), resolveModel(tier, 'rec'), resolveModel(tier, 'dict')
+    const [, models] = await Promise.all([
+        initWorker(),
+        Promise.all([resolveModel(tier, 'det'), resolveModel(tier, 'rec'), resolveModel(tier, 'dict')])
     ]);
+    const [det, rec, dict] = models;
     if (!det || !rec || !dict) {
         setStatus(`缺少 ${TIER_INFO[tier].label} 模型，请点击「挂载模型」`);
         return false;
     }
     setStatus(`正在初始化 ${TIER_INFO[tier].label} WASM 会话…`);
+    const detBuf = det.data as ArrayBuffer, recBuf = rec.data as ArrayBuffer;
+    const transfer = det.source !== 'mounted' && rec.source !== 'mounted' ? [detBuf, recBuf] : undefined;
     await sendWorker({
-        type: 'loadTier', tier,
-        det: det.data as ArrayBuffer, rec: rec.data as ArrayBuffer, dict: dict.data as string
-    });
+        type: 'loadTier', tier, det: detBuf, rec: recBuf, dict: dict.data as string
+    }, transfer);
     activeTier = tier;
     activeDict = (dict.data as string).replace(/\r/g, '').split('\n').filter(Boolean);
     setStatus(`就绪 · ${TIER_INFO[tier].label} · ${activeDict.length} 字字典（${det.source === 'builtin' ? '内置' : '本地缓存'}）`);
@@ -665,6 +709,7 @@ function generateSample(sampleId: string): { canvas: HTMLCanvasElement; gt: Samp
 }
 
 function setSourceCanvas(canvas: HTMLCanvasElement, opts: { sampleId?: string; sourceElId?: string | null; sourceAssetId?: string | null } = {}): void {
+    pipelineRunId++;
     w.srcCanvas = canvas;
     w.sampleId = opts.sampleId || '';
     w.sourceElId = opts.sourceElId ?? null;
@@ -677,6 +722,7 @@ function setSourceCanvas(canvas: HTMLCanvasElement, opts: { sampleId?: string; s
     w.post = null;
     w.paragraphs = [];
     w.cad = null;
+    cadCache = null;
     w.autoScene = null;
     w.autoRoutePending = true;
     updateModelStatus();
@@ -833,13 +879,11 @@ async function runZeroRedundantRepost(origW: number): Promise<OcrBox[]> {
     return r.boxes;
 }
 
-async function runStage2Recognition(rgba: Uint8ClampedArray, boxes: OcrBox[], reuseMap = new Map<number, OcrRecItem>()): Promise<void> {
+async function runStage2Recognition(boxes: OcrBox[], reuseMap = new Map<number, OcrRecItem>()): Promise<void> {
     if (!boxes.length) { w.rec.items = []; return; }
     const id = reqSeq++;
-    const copy = rgba.slice();
     const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'recDone' }>>(
-        { type: 'recognize', reqId: id, rgba: copy, width: w.srcCanvas.width, height: w.srcCanvas.height, boxes, recParams: w.recParams, dict: activeDict },
-        [copy.buffer]
+        { type: 'recognize', reqId: id, useCachedImage: true, boxes, recParams: w.recParams, dict: activeDict }
     );
     const byId = new Map(r.items.map(it => [it.id, it]));
     const merged = boxes.map(b => {
@@ -865,18 +909,41 @@ async function rerunSingleOcrBox(boxId: number): Promise<boolean> {
     const box = w.det.boxes.find(b => b.id === boxId);
     const idx = w.rec.items.findIndex(it => it.id === boxId);
     if (!box || idx < 0) return false;
-    const rgba = getCanvasRgba();
     const id = reqSeq++;
-    const copy = rgba.slice();
     const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'recDone' }>>(
-        { type: 'recognize', reqId: id, rgba: copy, width: w.srcCanvas.width, height: w.srcCanvas.height, boxes: [box], recParams: w.recParams, dict: activeDict },
-        [copy.buffer]
+        { type: 'recognize', reqId: id, useCachedImage: true, boxes: [box], recParams: w.recParams, dict: activeDict }
     );
     const hit = r.items[0];
     if (!hit) return false;
     w.rec.items[idx] = hit;
     log(`[Rec 单框重识] 框 #${boxId} → ${hit.text || '(空)'} (${(hit.score * 100).toFixed(1)}%)`);
     return true;
+}
+
+let cadCache: { key: string; result: OcrCadResult | null } | null = null;
+
+function currentCadKey(sw: number, sh: number): string {
+    return `${w.sampleId}|${w.sourceElId}|${sw}x${sh}|${w.rec.items.length}|${w.rec.items.map(it => it.id).join(',')}`;
+}
+
+/** CAD 矢量化按需计算并按源图/识别结果缓存；Stage3 参数变化不触发重算 */
+function computeCadIfNeeded(rgba: Uint8ClampedArray, sw: number, sh: number, post: ReturnType<typeof postProcessOcr>, force = false): void {
+    const key = currentCadKey(sw, sh);
+    if (!force && cadCache?.key === key) { w.cad = cadCache.result; return; }
+    const cadText = post.orderedItems.map(it => it.normText || it.text).join('\n');
+    const wanted = force || w.autoScene?.id === 'cad' || w.outTab === 'cad' || cadAnnotationHitCount(cadText) >= 1;
+    if (!wanted) { w.cad = null; return; }
+    const result = post.orderedItems.length || w.rec.items.length
+        ? analyzeCadDrawing(rgba, sw, sh, post.orderedItems.length ? post.orderedItems : w.rec.items)
+        : null;
+    cadCache = { key, result };
+    w.cad = result;
+}
+
+/** 用户手动切到 CAD 标签或导入/导出 CAD 时确保矢量结果已就绪 */
+function ensureCadComputed(): void {
+    if (!w.srcCanvas.width || !w.srcCanvas.height || !w.post) return;
+    computeCadIfNeeded(getCanvasRgba(), w.srcCanvas.width, w.srcCanvas.height, w.post, true);
 }
 
 function runStage3(): void {
@@ -889,14 +956,11 @@ function runStage3(): void {
         it.visual = sampleTextStyle(rgba, sw, sh, it.unclipQuad);
     }
     w.post = post;
-    w.paragraphs = clusterBoxesToParagraphs(w.rec.items, sw, sh, w.postParams, rgba);
-    // CAD 矢量分析：使用去倾斜后的条目作为文字掩膜与工程标注来源
-    w.cad = post.orderedItems.length || w.rec.items.length
-        ? analyzeCadDrawing(rgba, sw, sh, post.orderedItems.length ? post.orderedItems : w.rec.items)
-        : null;
-    if (w.selectedIdx < 0 || w.selectedIdx >= w.rec.items.length) w.selectedIdx = w.rec.items.length ? 0 : -1;
+    w.paragraphs = clusterBoxesToParagraphs(w.rec.items, sw, sh, w.postParams, rgba, post);
     w.autoScene = classifyDocumentScene(rgba, sw, sh, post);
     log(`[智能场景] 识别为「${w.autoScene.label}」(${Math.round(w.autoScene.conf * 100)}% · ${w.autoScene.reason})`);
+    computeCadIfNeeded(rgba, sw, sh, post);
+    if (w.selectedIdx < 0 || w.selectedIdx >= w.rec.items.length) w.selectedIdx = w.rec.items.length ? 0 : -1;
     renderOcrWorkbench();
 }
 
@@ -909,8 +973,11 @@ export async function runOcrPipeline(): Promise<void> {
     const bar = elById<HTMLDivElement>('ocrProgressBar');
     if (bar) bar.style.width = '0%';
     const t0 = performance.now();
+    const runId = ++pipelineRunId;
+    const stale = (): boolean => runId !== pipelineRunId;
     try {
         const wanted = w.tierMode === 'manual' ? w.tier : await pickTierForImage();
+        if (stale()) return;
         if (!wanted) {
             setStatus('未找到可用模型，请点击「挂载模型」选择 det.onnx / rec.onnx');
             toast('尚无可用的 PP-OCRv6 .onnx 模型，请点击「挂载模型」', 'error');
@@ -919,11 +986,14 @@ export async function runOcrPipeline(): Promise<void> {
         }
         if (activeTier !== wanted || !activeDict.length) {
             const ok = await activateOcrTier(wanted);
+            if (stale()) return;
             if (!ok) { renderOcrWorkbench(); return; }
         }
         const rgba = getCanvasRgba();
         await runStage1Detection(rgba);
-        await runStage2Recognition(rgba, w.det.boxes);
+        if (stale()) return;
+        await runStage2Recognition(w.det.boxes);
+        if (stale()) return;
         w.iterJ = evaluatePipelineQuality(w.rec.items).J;
 
         // 零冗余自迭代：仅复用首轮 probMap 调整 DBNet 后处理参数，并只重识别受影响框
@@ -934,15 +1004,15 @@ export async function runOcrPipeline(): Promise<void> {
             w.detParams.box_thresh = Math.max(0.28, Number((w.detParams.box_thresh - 0.08).toFixed(2)));
             w.detParams.use_dilation = true;
             const boxes = await runZeroRedundantRepost(w.srcCanvas.width);
+            if (stale()) return;
             const changed = boxes.filter(b => !prevById.has(b.id));
             if (changed.length) {
                 const recCopy = new Map(prevById);
                 const id = reqSeq++;
-                const c = rgba.slice();
                 const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'recDone' }>>(
-                    { type: 'recognize', reqId: id, rgba: c, width: w.srcCanvas.width, height: w.srcCanvas.height, boxes: changed, recParams: w.recParams, dict: activeDict },
-                    [c.buffer]
+                    { type: 'recognize', reqId: id, useCachedImage: true, boxes: changed, recParams: w.recParams, dict: activeDict }
                 );
+                if (stale()) return;
                 r.items.forEach(it => recCopy.set(it.id, it));
                 w.rec.items = boxes.map(b => recCopy.get(b.id)).filter((it): it is OcrRecItem => !!it);
             } else {
@@ -1210,12 +1280,14 @@ function downloadCadFile(content: string, ext: 'dxf' | 'svg', mime: string): voi
 }
 
 export function downloadCadDxf(): void {
+    ensureCadComputed();
     if (!w.cad) { toast('当前图片未提取到 CAD 矢量图元', 'error'); return; }
     downloadCadFile(exportCadToDXF(w.cad, cadTextItems(), w.srcCanvas.height), 'dxf', 'application/dxf');
     toast('已导出标准 AutoCAD R12 DXF 图层文件', 'success');
 }
 
 export function downloadCadSvg(): void {
+    ensureCadComputed();
     if (!w.cad) { toast('当前图片未提取到 CAD 矢量图元', 'error'); return; }
     downloadCadFile(exportCadToSVG(w.cad, cadTextItems(), w.srcCanvas.width, w.srcCanvas.height), 'svg', 'image/svg+xml;charset=utf-8');
     toast('已导出分层 SVG 矢量文件', 'success');
@@ -1754,6 +1826,7 @@ export function buildCadCanvasElements(
 
 /** 导入方式 5：将 CAD 识别结果完整导入为原生可编辑矢量元素（Ctrl+Shift+G 解组编辑） */
 export function importOcrCadToCanvas(): void {
+    ensureCadComputed();
     const cad = w.cad;
     if (!cad) { toast('当前图片未提取到 CAD 矢量图元', 'error'); return; }
     const map = sourceMapping();
@@ -2020,7 +2093,11 @@ function bindOcrEventsOnce(): void {
         btn.addEventListener('click', () => { w.activeLayer = btn.dataset.layer as typeof w.activeLayer; renderOcrWorkbench(); });
     });
     modal.querySelectorAll<HTMLElement>('.ocr-out-tab').forEach(btn => {
-        btn.addEventListener('click', () => { w.outTab = btn.dataset.out as typeof w.outTab; renderOcrWorkbench(); });
+        btn.addEventListener('click', () => {
+            w.outTab = btn.dataset.out as typeof w.outTab;
+            if (w.outTab === 'cad') ensureCadComputed();
+            renderOcrWorkbench();
+        });
     });
     modal.querySelectorAll<HTMLElement>('.ocr-quick-mode[data-mode]').forEach(btn => {
         btn.addEventListener('click', () => { w.quickMode = btn.dataset.mode as typeof w.quickMode; renderOcrWorkbench(); });
@@ -2113,7 +2190,7 @@ function bindOcrEventsOnce(): void {
         for (const f of files) {
             if (f.name.toLowerCase().endsWith('.onnx')) {
                 const isDet = /det/i.test(f.name);
-                await saveOcrModel(tier, isDet ? 'det' : 'rec', await f.arrayBuffer());
+                await saveOcrModel(tier, isDet ? 'det' : 'rec', await f.arrayBuffer(), true);
                 saved++;
             } else if (f.name.toLowerCase().includes('dict') || f.name.toLowerCase().endsWith('.txt')) {
                 const text = await f.text();
@@ -2200,8 +2277,19 @@ function scrollOcrCanvasToBox(idx: number): void {
 /** 统一聚焦某个识别框：选中高亮 + 右侧列表定位 + 左侧画布按需自动滚动 */
 function focusOcrBox(idx: number, scrollCanvas = true): void {
     if (idx < 0 || idx >= w.rec.items.length) return;
+    const prev = w.selectedIdx;
     w.selectedIdx = idx;
-    renderOcrWorkbench();
+    // 增量切换选中态，不重建整棵列表与表格 DOM
+    if (prev !== idx) {
+        document.querySelectorAll<HTMLElement>('#ocrQuickList .ocr-quick-row').forEach(el => {
+            el.classList.toggle('active', Number(el.dataset.idx) === idx);
+        });
+        document.querySelectorAll<HTMLElement>('#ocrQuickFull .ocr-full-span').forEach(el => {
+            el.classList.toggle('active', Number(el.dataset.idx) === idx);
+        });
+    }
+    drawOcrPreview();
+    renderOcrInspector();
     scrollQuickTo(idx);
     if (scrollCanvas) scrollOcrCanvasToBox(idx);
 }

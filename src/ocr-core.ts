@@ -356,6 +356,17 @@ export function boxScoreFast(probMap: Float32Array, w: number, h: number, quad: 
     minY = Math.max(0, minY); maxY = Math.min(h - 1, maxY);
     let sum = 0, count = 0;
     const step = (maxX - minX) * (maxY - minY) > 12000 ? 2 : 1;
+    // 零旋转 / 轴对齐框直接走扫描线统计，跳过逐像素 pointInQuad
+    const axisAligned = quad.length === 4
+        && Math.abs(quad[0][1] - quad[1][1]) <= 0.5 && Math.abs(quad[3][1] - quad[2][1]) <= 0.5
+        && Math.abs(quad[0][0] - quad[3][0]) <= 0.5 && Math.abs(quad[1][0] - quad[2][0]) <= 0.5;
+    if (axisAligned) {
+        for (let y = minY; y <= maxY; y += step) {
+            const row = y * w;
+            for (let x = minX; x <= maxX; x += step) { sum += probMap[row + x]; count++; }
+        }
+        return count > 0 ? sum / count : 0;
+    }
     for (let y = minY; y <= maxY; y += step) {
         for (let x = minX; x <= maxX; x += step) {
             if (pointInQuad(x, y, quad)) { sum += probMap[y * w + x]; count++; }
@@ -384,19 +395,20 @@ export function dilateBinary3x3(src: Uint8Array, w: number, h: number): Uint8Arr
 
 export function connectedComponents8(bin: Uint8Array, w: number, h: number, maxComponents = 1000): { pts: Pair[]; count: number }[] {
     const visited = new Uint8Array(w * h);
-    const qx = new Int32Array(w * h), qy = new Int32Array(w * h);
+    const queue = new Int32Array(w * h); // 扁平索引 y * w + x，单数组队列减少分配
     const comps: { pts: Pair[]; count: number }[] = [];
     for (let sy = 0; sy < h; sy++) {
         for (let sx = 0; sx < w; sx++) {
             const sidx = sy * w + sx;
             if (!bin[sidx] || visited[sidx]) continue;
             let head = 0, tail = 0;
-            qx[tail] = sx; qy[tail] = sy; tail++;
+            queue[tail++] = sidx;
             visited[sidx] = 1;
             const borderPts: Pair[] = [];
             let count = 0;
             while (head < tail) {
-                const x = qx[head], y = qy[head]; head++;
+                const idx = queue[head++];
+                const y = (idx / w) | 0, x = idx - y * w;
                 count++;
                 let isBorder = false;
                 for (let dy = -1; dy <= 1; dy++) {
@@ -408,7 +420,7 @@ export function connectedComponents8(bin: Uint8Array, w: number, h: number, maxC
                         if (nx < 0 || nx >= w) { isBorder = true; continue; }
                         const nidx = ny * w + nx;
                         if (!bin[nidx]) isBorder = true;
-                        else if (!visited[nidx]) { visited[nidx] = 1; qx[tail] = nx; qy[tail] = ny; tail++; }
+                        else if (!visited[nidx]) { visited[nidx] = 1; queue[tail++] = nidx; }
                     }
                 }
                 if (isBorder) borderPts.push([x, y]);
@@ -480,19 +492,25 @@ export interface TinyBoostRoi {
     scale: number;
     pad: number;
     roiTop: number;
+    roiLeft: number;
     origW: number;
     origH: number;
 }
 
-/** 底部 15% 高分辨率 2× ROI：16px 白边 + 轻度对比度拉伸，专救超小字与贴边漏检 */
+/** 底部 15% 高分辨率 2× ROI：16px 白边 + 轻度对比度拉伸，专救超小字与贴边漏检；bounds 用于仅裁取未覆盖墨迹区 */
 export function prepareBottomTinyBoostRoi(
-    src: Uint8ClampedArray, origW: number, origH: number, pad = 16
+    src: Uint8ClampedArray, origW: number, origH: number, pad = 16,
+    bounds?: { x0: number; y0: number; x1: number; y1: number }
 ): TinyBoostRoi | null {
-    const roiTop = Math.floor(origH * 0.88);
+    const defaultTop = Math.floor(origH * 0.88);
+    const roiLeft = bounds ? clamp(Math.floor(bounds.x0), 0, origW - 1) : 0;
+    const roiTop = bounds ? clamp(Math.floor(bounds.y0), defaultTop, origH - 1) : defaultTop;
+    const roiRight = bounds ? clamp(Math.ceil(bounds.x1), roiLeft + 16, origW) : origW;
+    const roiW = roiRight - roiLeft;
     const roiH = origH - roiTop;
-    if (roiH < 24 || origW < 16) return null;
-    const scale = clamp(1600 / Math.max(origW, roiH), 1.5, 2.2);
-    const drawW = Math.round(origW * scale), drawH = Math.round(roiH * scale);
+    if (roiH < 24 || roiW < 16) return null;
+    const scale = clamp(1600 / Math.max(roiW, roiH), 1.5, 2.2);
+    const drawW = Math.round(roiW * scale), drawH = Math.round(roiH * scale);
     const rw = drawW + pad * 2, rh = drawH + pad * 2;
     const out = new Uint8ClampedArray(rw * rh * 4);
     out.fill(255);
@@ -500,7 +518,7 @@ export function prepareBottomTinyBoostRoi(
     for (let y = 0; y < drawH; y++) {
         const sy = Math.min(origH - 1, roiTop + Math.floor(y / scale));
         for (let x = 0; x < drawW; x++) {
-            const sx = Math.min(origW - 1, Math.floor(x / scale));
+            const sx = Math.min(origW - 1, roiLeft + Math.floor(x / scale));
             const si = (sy * origW + sx) * 4;
             const di = ((y + pad) * rw + (x + pad)) * 4;
             out[di + 3] = 255;
@@ -510,7 +528,57 @@ export function prepareBottomTinyBoostRoi(
             }
         }
     }
-    return { rgba: out, width: rw, height: rh, scale, pad, roiTop, origW, origH };
+    return { rgba: out, width: rw, height: rh, scale, pad, roiTop, roiLeft, origW, origH };
+}
+
+/** 扫描底部 12% 中未被首轮检测框覆盖的墨迹；无墨迹返回 null（跳过二次 det.onnx），否则返回紧凑包围盒 */
+export function findBottomUncoveredInk(
+    rgba: Uint8ClampedArray, origW: number, origH: number, boxes: readonly OcrBox[]
+): { x0: number; y0: number; x1: number; y1: number } | null {
+    const roiTop = Math.floor(origH * 0.88);
+    const roiH = origH - roiTop;
+    if (roiH < 24 || origW < 16) return null;
+    const covered = new Uint8Array(origW * roiH);
+    for (const b of boxes) {
+        let minX = origW, maxX = 0, minY = origH, maxY = 0;
+        for (const [x, y] of b.unclipQuad) {
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+        const cx0 = Math.max(0, Math.floor(minX) - 2), cx1 = Math.min(origW - 1, Math.ceil(maxX) + 2);
+        const cy0 = Math.max(roiTop, Math.floor(minY) - 2), cy1 = Math.min(origH - 1, Math.ceil(maxY) + 2);
+        for (let y = cy0; y <= cy1; y++) {
+            const row = (y - roiTop) * origW;
+            for (let x = cx0; x <= cx1; x++) covered[row + x] = 1;
+        }
+    }
+    let uncovered = 0, ink = 0, x0 = origW, y0 = origH, x1 = 0, y1 = 0;
+    const step = 2;
+    for (let y = roiTop; y < origH; y += step) {
+        const row = (y - roiTop) * origW;
+        const yR = Math.min(origH - 1, y + step);
+        for (let x = 0; x < origW; x += step) {
+            if (covered[row + x]) continue;
+            uncovered++;
+            const i = (y * origW + x) * 4;
+            const iR = (y * origW + Math.min(origW - 1, x + step)) * 4;
+            const iD = (yR * origW + x) * 4;
+            const lum = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+            const lumR = 0.299 * rgba[iR] + 0.587 * rgba[iR + 1] + 0.114 * rgba[iR + 2];
+            const lumD = 0.299 * rgba[iD] + 0.587 * rgba[iD + 1] + 0.114 * rgba[iD + 2];
+            if (Math.abs(lum - lumR) + Math.abs(lum - lumD) > 28) {
+                ink++;
+                if (x < x0) x0 = x; if (x > x1) x1 = x;
+                if (y < y0) y0 = y; if (y > y1) y1 = y;
+            }
+        }
+    }
+    if (ink / Math.max(1, uncovered) < 0.002) return null;
+    const margin = 16;
+    return {
+        x0: Math.max(0, x0 - margin), y0: Math.max(roiTop, y0 - margin),
+        x1: Math.min(origW, x1 + margin), y1: Math.min(origH, y1 + margin)
+    };
 }
 
 /** 增强重检专用的更低阈值 / 更小最小尺寸 / 更大外扩参数 */
@@ -530,7 +598,7 @@ export function tinyBoostDetParams(base: OcrDetParams): OcrDetParams {
 export function mapBoostBoxesToOrig(boxes: OcrBox[], roi: TinyBoostRoi): OcrBox[] {
     const inv = 1 / roi.scale;
     const mapPt = ([x, y]: Pair): Pair => [
-        Math.max(0, Math.min(roi.origW, (x - roi.pad) * inv)),
+        Math.max(0, Math.min(roi.origW, (roi.roiLeft || 0) + (x - roi.pad) * inv)),
         Math.max(0, Math.min(roi.origH, roi.roiTop + (y - roi.pad) * inv))
     ];
     return boxes.map(b => ({
@@ -670,39 +738,80 @@ export function warpPerspectiveBilinearPixels(
     return { rgba: dData, width: recW, height: outH, recW, rotated, orientLabel, T: Math.floor((recW + 3) / 8) };
 }
 
-/** 白底补白后的检测张量 BGR CHW，ImageNet 归一化 */
+// 256 级通道归一化 LUT：与原始逐像素公式逐位一致，消除内层循环浮点除法
+const REC_NORM_LUT = new Float32Array(256);
+for (let v = 0; v < 256; v++) REC_NORM_LUT[v] = (v / 255 - 0.5) / 0.5;
+const DET_NORM_LUT = [0, 1, 2].map(c => {
+    const lut = new Float32Array(256);
+    for (let v = 0; v < 256; v++) lut[v] = (v / 255 - IMAGENET_MEAN[c]) / IMAGENET_STD[c];
+    return lut;
+});
+const DET_WHITE = [0, 1, 2].map(c => (1 - IMAGENET_MEAN[c]) / IMAGENET_STD[c]);
+
+/** 白底补白后的检测张量 BGR CHW，ImageNet 归一化（LUT + 坐标查表） */
 export function buildDetTensorCHW(rgba: Uint8ClampedArray, sw: number, sh: number, padW: number, padH: number, resizeW = padW, resizeH = padH): Float32Array {
     const hw = padW * padH;
     const chw = new Float32Array(3 * hw);
+    const sxLut = new Int32Array(padW);
+    const syLut = new Int32Array(padH);
+    const rw = Math.max(1, resizeW), rh = Math.max(1, resizeH);
+    for (let x = 0; x < padW; x++) sxLut[x] = Math.min(sw - 1, Math.floor(x * sw / rw));
+    for (let y = 0; y < padH; y++) syLut[y] = Math.min(sh - 1, Math.floor(y * sh / rh));
+    const lutB = DET_NORM_LUT[0], lutG = DET_NORM_LUT[1], lutR = DET_NORM_LUT[2];
+    const whiteB = DET_WHITE[0], whiteG = DET_WHITE[1], whiteR = DET_WHITE[2];
     for (let y = 0; y < padH; y++) {
-        const sy = Math.min(sh - 1, Math.floor(y * sh / Math.max(1, resizeH)));
+        const sy = syLut[y];
+        const outsideY = y >= resizeH;
+        const srcRow = sy * sw * 4;
+        const row = y * padW;
         for (let x = 0; x < padW; x++) {
-            const sx = Math.min(sw - 1, Math.floor(x * sw / Math.max(1, resizeW)));
-            const si = (sy * sw + sx) * 4;
-            const di = y * padW + x;
-            // 补白区域填白（255），与原型 wctx.fillStyle='#ffffff' 一致
-            const outside = x >= resizeW || y >= resizeH;
-            const b = outside ? 1 : rgba[si + 2] / 255;
-            const g = outside ? 1 : rgba[si + 1] / 255;
-            const r = outside ? 1 : rgba[si] / 255;
-            chw[di] = (b - IMAGENET_MEAN[0]) / IMAGENET_STD[0];
-            chw[hw + di] = (g - IMAGENET_MEAN[1]) / IMAGENET_STD[1];
-            chw[2 * hw + di] = (r - IMAGENET_MEAN[2]) / IMAGENET_STD[2];
+            const di = row + x;
+            if (outsideY || x >= resizeW) {
+                chw[di] = whiteB; chw[hw + di] = whiteG; chw[2 * hw + di] = whiteR;
+                continue;
+            }
+            const si = srcRow + sxLut[x] * 4;
+            chw[di] = lutB[rgba[si + 2]];
+            chw[hw + di] = lutG[rgba[si + 1]];
+            chw[2 * hw + di] = lutR[rgba[si]];
         }
     }
     return chw;
 }
 
-/** 识别张量 BGR CHW，(p/255 - 0.5) / 0.5 */
+/** 识别张量 BGR CHW，(p/255 - 0.5) / 0.5（256 级 LUT） */
 export function buildRecTensorCHW(rgba: Uint8ClampedArray, w: number, h: number): Float32Array {
     const hw = w * h;
     const chw = new Float32Array(3 * hw);
-    for (let i = 0; i < hw; i++) {
-        chw[i] = (rgba[i * 4 + 2] / 255 - 0.5) / 0.5;
-        chw[hw + i] = (rgba[i * 4 + 1] / 255 - 0.5) / 0.5;
-        chw[2 * hw + i] = (rgba[i * 4] / 255 - 0.5) / 0.5;
+    for (let i = 0, si = 0; i < hw; i++, si += 4) {
+        chw[i] = REC_NORM_LUT[rgba[si + 2]];
+        chw[hw + i] = REC_NORM_LUT[rgba[si + 1]];
+        chw[2 * hw + i] = REC_NORM_LUT[rgba[si]];
     }
     return chw;
+}
+
+/** 按宽度升序分桶动态组批：同批 maxW <= minW*1.5 且 maxW*count <= 48*3200，上限 12 条；返回原索引 */
+export function groupRecBatches<T extends { width: number }>(items: readonly T[]): number[][] {
+    const order = items.map((_, i) => i).sort((a, b) => items[a].width - items[b].width || a - b);
+    const batches: number[][] = [];
+    let cur: number[] = [];
+    let minW = 0, maxW = 0;
+    const flush = (): void => { if (cur.length) { batches.push(cur); cur = []; } };
+    for (const idx of order) {
+        const w = Math.max(1, items[idx].width);
+        const nextMax = Math.max(maxW, w);
+        if (cur.length && (cur.length >= 12 || nextMax > minW * 1.5 || nextMax * (cur.length + 1) > 48 * 3200)) {
+            flush();
+            minW = w; maxW = w;
+        } else {
+            if (!cur.length) minW = w;
+            maxW = nextMax;
+        }
+        cur.push(idx);
+    }
+    flush();
+    return batches;
 }
 
 /** 将多条已归一化的 CHW 文本行拼成 [N,3,H,maxW] 批量张量，右侧以白色（1）补齐 */
@@ -769,15 +878,30 @@ export function ctcDecodeReal(
         return top;
     };
     if (mode === 'greedy') {
+        // 零分配 argmax：不构造 topK 数组、不排序；仅非 blank 且非重复帧计算一次 expSum
         let prev = -1;
         const chars: OcrChar[] = [];
         let sumP = 0, logSum = 0;
         for (let t = 0; t < T; t++) {
-            const top = topProbsAt(t * C, 1);
-            const [maxIdx, prob] = top[0] || [0, 0];
+            const offset = t * C;
+            let maxIdx = 0, maxV = logits[offset] ?? -Infinity;
+            for (let c = 1; c < C; c++) {
+                const v = logits[offset + c];
+                if (v > maxV) { maxV = v; maxIdx = c; }
+            }
             if (maxIdx !== 0 && maxIdx !== prev) {
                 const ch = idxToChar(maxIdx);
-                if (ch !== '') { chars.push({ ch, t, prob }); sumP += prob; logSum += Math.log(Math.max(prob, 1e-7)); }
+                if (ch !== '') {
+                    let prob: number;
+                    if (probNormalized) {
+                        prob = maxV;
+                    } else {
+                        let expSum = 0;
+                        for (let c = 0; c < C; c++) expSum += Math.exp(logits[offset + c] - maxV);
+                        prob = 1 / (expSum || 1);
+                    }
+                    chars.push({ ch, t, prob }); sumP += prob; logSum += Math.log(Math.max(prob, 1e-7));
+                }
             }
             prev = maxIdx;
         }
@@ -1298,10 +1422,19 @@ export function rgbToHex(r: number, g: number, b: number): string {
     return `#${h(r)}${h(g)}${h(b)}`;
 }
 
-function median(values: number[]): number {
-    if (!values.length) return 0;
-    const s = values.slice().sort((a, b) => a - b);
-    return s[Math.floor(s.length / 2)];
+/** 256 槽直方图求中位数：O(N) 零堆排序，等价于对 0..255 整数排序后取 floor(n/2) 位 */
+function histogramMedian(values: number[]): number {
+    const n = values.length;
+    if (!n) return 0;
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < n; i++) hist[values[i]]++;
+    const k = Math.floor(n / 2);
+    let cum = 0;
+    for (let v = 0; v < 256; v++) {
+        cum += hist[v];
+        if (cum > k) return v;
+    }
+    return 255;
 }
 
 /** 从文本框内部与外环采样文字主色、底色、估算字号与字重 */
@@ -1309,19 +1442,20 @@ export function sampleTextStyle(rgba: Uint8ClampedArray, sw: number, sh: number,
     const bb = bboxOfQuad(quad);
     const pad = Math.max(3, Math.min(12, Math.round(Math.min(bb.w, bb.h) * 0.25)));
     const bgR: number[] = [], bgG: number[] = [], bgB: number[] = [];
-    for (let y = Math.max(0, Math.floor(bb.y0 - pad)); y <= Math.min(sh - 1, Math.ceil(bb.y1 + pad)); y++) {
-        for (let x = Math.max(0, Math.floor(bb.x0 - pad)); x <= Math.min(sw - 1, Math.ceil(bb.x1 + pad)); x++) {
+    const step = bb.w * bb.h > 20000 ? 2 : 1; // 大文本框均匀降采样，保持颜色分布
+    for (let y = Math.max(0, Math.floor(bb.y0 - pad)); y <= Math.min(sh - 1, Math.ceil(bb.y1 + pad)); y += step) {
+        for (let x = Math.max(0, Math.floor(bb.x0 - pad)); x <= Math.min(sw - 1, Math.ceil(bb.x1 + pad)); x += step) {
             if (pointInQuad(x, y, quad)) continue;
             const i = (y * sw + x) * 4;
             bgR.push(rgba[i]); bgG.push(rgba[i + 1]); bgB.push(rgba[i + 2]);
         }
     }
-    const bg = { r: median(bgR), g: median(bgG), b: median(bgB) };
+    const bg = { r: histogramMedian(bgR), g: histogramMedian(bgG), b: histogramMedian(bgB) };
     const bgLum = 0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b;
     const inkR: number[] = [], inkG: number[] = [], inkB: number[] = [];
     let inkCount = 0, total = 0;
-    for (let y = Math.max(0, Math.floor(bb.y0)); y <= Math.min(sh - 1, Math.ceil(bb.y1)); y++) {
-        for (let x = Math.max(0, Math.floor(bb.x0)); x <= Math.min(sw - 1, Math.ceil(bb.x1)); x++) {
+    for (let y = Math.max(0, Math.floor(bb.y0)); y <= Math.min(sh - 1, Math.ceil(bb.y1)); y += step) {
+        for (let x = Math.max(0, Math.floor(bb.x0)); x <= Math.min(sw - 1, Math.ceil(bb.x1)); x += step) {
             if (!pointInQuad(x, y, quad)) continue;
             total++;
             const i = (y * sw + x) * 4;
@@ -1337,7 +1471,7 @@ export function sampleTextStyle(rgba: Uint8ClampedArray, sw: number, sh: number,
         }
     }
     const text = inkR.length
-        ? { r: median(inkR), g: median(inkG), b: median(inkB) }
+        ? { r: histogramMedian(inkR), g: histogramMedian(inkG), b: histogramMedian(inkB) }
         : (bgLum > 128 ? { r: 17, g: 24, b: 39 } : { r: 248, g: 250, b: 252 });
     const inkDensity = total > 0 ? inkCount / total : 0;
     const fontSize = clamp(Math.round(bb.h * 0.78), 6, 240);
@@ -1351,8 +1485,11 @@ export function sampleTextStyle(rgba: Uint8ClampedArray, sw: number, sh: number,
 }
 
 /** 按 XY-Cut 分栏 + 行聚类 + 段落间距聚类为段落文本框区域 */
-export function clusterBoxesToParagraphs(items: OcrRecItem[], origW: number, origH: number, pp: OcrPostParams, rgba?: Uint8ClampedArray): OcrParagraphRegion[] {
-    const post = postProcessOcr(items, origW, origH, pp, 'small', true);
+export function clusterBoxesToParagraphs(
+    items: OcrRecItem[], origW: number, origH: number, pp: OcrPostParams,
+    rgba?: Uint8ClampedArray, postOverride?: OcrPostResult
+): OcrParagraphRegion[] {
+    const post = postOverride || postProcessOcr(items, origW, origH, pp, 'small', true);
     const chunks: { text: string; entries: OcrStructuredLine['entries'] }[] = [];
     for (const ln of post.structuredLines) {
         const last = chunks[chunks.length - 1];
@@ -1399,8 +1536,9 @@ export function eraseTextRegions(
         const y0 = Math.max(0, Math.floor(bb.y0 - ringPad - feather));
         const y1 = Math.min(sh - 1, Math.ceil(bb.y1 + ringPad + feather));
         const ringR: number[] = [], ringG: number[] = [], ringB: number[] = [];
-        for (let y = y0; y <= y1; y++) {
-            for (let x = x0; x <= x1; x++) {
+        const ringStep = bb.w * bb.h > 20000 ? 2 : 1;
+        for (let y = y0; y <= y1; y += ringStep) {
+            for (let x = x0; x <= x1; x += ringStep) {
                 if (pointInQuad(x, y, quad)) continue;
                 const dx = Math.max(bb.x0 - x, 0, x - bb.x1), dy = Math.max(bb.y0 - y, 0, y - bb.y1);
                 if (Math.hypot(dx, dy) > ringPad + feather) continue;
@@ -1408,7 +1546,7 @@ export function eraseTextRegions(
                 ringR.push(rgba[i]); ringG.push(rgba[i + 1]); ringB.push(rgba[i + 2]);
             }
         }
-        const bg = { r: median(ringR), g: median(ringG), b: median(ringB) };
+        const bg = { r: histogramMedian(ringR), g: histogramMedian(ringG), b: histogramMedian(ringB) };
         for (let y = y0; y <= y1; y++) {
             for (let x = x0; x <= x1; x++) {
                 if (!pointInQuad(x, y, quad)) continue;

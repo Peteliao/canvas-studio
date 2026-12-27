@@ -2,8 +2,8 @@
 /// <reference lib="webworker" />
 import * as ort from 'onnxruntime-web/wasm';
 import {
-    buildDetTensorCHW, buildRecBatchTensor, buildRecTensorCHW, computeDetResize, ctcDecodeReal, dbPostProcess,
-    mapBoostBoxesToOrig, nmsBoxes, prepareBottomTinyBoostRoi, tinyBoostDetParams,
+    buildDetTensorCHW, buildRecBatchTensor, buildRecTensorCHW, computeDetResize, ctcDecodeReal, dbPostProcess, groupRecBatches,
+    findBottomUncoveredInk, mapBoostBoxesToOrig, nmsBoxes, prepareBottomTinyBoostRoi, tinyBoostDetParams,
     warpPerspectiveBilinearPixels
 } from './ocr-core';
 import type { CtcDecoder, OcrBox, OcrDetParams, OcrRecItem, OcrRecParams, OcrTier } from './ocr-core';
@@ -13,7 +13,7 @@ export type OcrWorkerRequest =
     | { type: 'loadTier'; tier: OcrTier; det: ArrayBuffer; rec: ArrayBuffer; dict: string }
     | { type: 'release' }
     | { type: 'detect'; reqId: number; rgba: Uint8ClampedArray; width: number; height: number; detParams: OcrDetParams }
-    | { type: 'recognize'; reqId: number; rgba: Uint8ClampedArray; width: number; height: number; boxes: OcrBox[]; recParams: OcrRecParams; dict: string[] }
+    | { type: 'recognize'; reqId: number; rgba?: Uint8ClampedArray; width?: number; height?: number; useCachedImage?: boolean; boxes: OcrBox[]; recParams: OcrRecParams; dict: string[] }
     | { type: 'repost'; reqId: number; detParams: OcrDetParams; origW: number; offsetY?: number };
 
 export type OcrWorkerResponse =
@@ -35,6 +35,8 @@ let detSession: ort.InferenceSession | null = null;
 let recSession: ort.InferenceSession | null = null;
 let activeTier: OcrTier | null = null;
 let lastDet: { probMap: Float32Array; probW: number; probH: number; scaleX: number; scaleY: number; origW: number } | null = null;
+// Worker 常驻当前源图，后续 recognize / 单框重识不再跨线程重复拷贝整图
+let cachedImage: { rgba: Uint8ClampedArray; width: number; height: number } | null = null;
 
 function post(msg: OcrWorkerResponse, transfer?: Transferable[]): void {
     (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer || []);
@@ -86,6 +88,7 @@ async function runDetTile(
 async function handleDetect(msg: Extract<OcrWorkerRequest, { type: 'detect' }>): Promise<void> {
     const { reqId, rgba, width: origW, height: origH, detParams: p } = msg;
     if (!detSession) throw new Error('请先加载 det.onnx 模型');
+    cachedImage = { rgba, width: origW, height: origH };
     const aspect = origH / Math.max(1, origW);
     const useTiling = aspect > 2.4 && origH > p.limit_side_len;
     const tiles: { y: number; h: number }[] = [];
@@ -112,17 +115,18 @@ async function handleDetect(msg: Extract<OcrWorkerRequest, { type: 'detect' }>):
         funnel.cc += res.funnel.cc; funnel.sizeOk += res.funnel.sizeOk; funnel.scoreOk += res.funnel.scoreOk;
         post({ type: 'progress', stage: 'det', current: i + 1, total: tiles.length });
     }
-    // 小字与底部边缘 2× 增强重检：独立低阈值补检后经包含度感知 NMS 合并去重
+    // 小字与底部边缘 2× 增强重检：先跳过空白底部，仅裁取未被首轮覆盖的墨迹区，零精度损失
     let boostCount = 0;
     if (p.tiny_boost) {
-        const roi = prepareBottomTinyBoostRoi(rgba, origW, origH);
+        const inkBounds = findBottomUncoveredInk(rgba, origW, origH, rawBoxes);
+        const roi = inkBounds ? prepareBottomTinyBoostRoi(rgba, origW, origH, 16, inkBounds) : null;
         if (roi) {
             const boosted = await runDetTile(roi.rgba, roi.width, roi.height, 0, tinyBoostDetParams(p));
             const mapped = mapBoostBoxesToOrig(boosted.boxes, roi);
             boostCount = mapped.length;
             rawBoxes.push(...mapped);
-            post({ type: 'progress', stage: 'det', current: tiles.length + 1, total: tiles.length + 1 });
         }
+        post({ type: 'progress', stage: 'det', current: tiles.length + 1, total: tiles.length + 1 });
     }
     const boxes = nmsBoxes(rawBoxes, p.nms_iou).map((b, i) => ({ ...b, id: i + 1 }));
     funnel.final = boxes.length;
@@ -137,20 +141,22 @@ async function handleDetect(msg: Extract<OcrWorkerRequest, { type: 'detect' }>):
 
 type RecWarp = ReturnType<typeof warpPerspectiveBilinearPixels>;
 type RecDecoded = ReturnType<typeof ctcDecodeReal>;
-const REC_BATCH_SIZE = 8;
+type RecSample = { warp: RecWarp; validT: number };
 
-/** 一次 ONNX 推理多条文本行；批量不受支持时自动降级为逐条推理 */
-async function runRecBatch(warps: RecWarp[], dict: string[], decoder: CtcDecoder): Promise<RecDecoded[]> {
-    const runOne = async (w: RecWarp): Promise<RecDecoded> => {
+/** 一次 ONNX 推理多条文本行；按各自有效时间步截断尾部补白帧；批量不受支持时自动降级逐条 */
+async function runRecBatch(samples: RecSample[], dict: string[], decoder: CtcDecoder): Promise<RecDecoded[]> {
+    const runOne = async (s: RecSample): Promise<RecDecoded> => {
+        const w = s.warp;
         const tensor = new ort.Tensor('float32', buildRecTensorCHW(w.rgba, w.width, w.height), [1, 3, 48, w.width]);
         const out = await recSession!.run({ [recSession!.inputNames[0]]: tensor });
         const result = out[recSession!.outputNames[0]];
         const dims = result.dims;
-        const T = dims.length >= 3 ? dims[1] : w.T;
+        const T = Math.min(dims.length >= 3 ? dims[1] : w.T, s.validT);
         const C = dims.length >= 3 ? dims[2] : dict.length + 2;
         return ctcDecodeReal(result.data as Float32Array, T, C, dict, decoder);
     };
-    if (warps.length === 1) return [await runOne(warps[0])];
+    if (samples.length === 1) return [await runOne(samples[0])];
+    const warps = samples.map(s => s.warp);
     try {
         const batch = buildRecBatchTensor(warps.map(w => ({ chw: buildRecTensorCHW(w.rgba, w.width, w.height), width: w.width })), 48);
         const tensor = new ort.Tensor('float32', batch.data, [batch.n, 3, batch.h, batch.w]);
@@ -162,41 +168,52 @@ async function runRecBatch(warps: RecWarp[], dict: string[], decoder: CtcDecoder
         const data = result.data as Float32Array;
         const stride = T * C;
         if (data.length < warps.length * stride) throw new Error('批量输出尺寸不符');
-        return warps.map((_, i) => ctcDecodeReal(data.subarray(i * stride, (i + 1) * stride), T, C, dict, decoder));
+        return samples.map((s, i) =>
+            ctcDecodeReal(data.subarray(i * stride, (i + 1) * stride), Math.min(T, s.validT), C, dict, decoder));
     } catch {
         const out: RecDecoded[] = [];
-        for (const w of warps) out.push(await runOne(w));
+        for (const s of samples) out.push(await runOne(s));
         return out;
     }
 }
 
 async function handleRecognize(msg: Extract<OcrWorkerRequest, { type: 'recognize' }>): Promise<void> {
-    const { reqId, rgba, width, height, boxes, recParams, dict } = msg;
+    const { reqId, boxes, recParams, dict } = msg;
     if (!recSession) throw new Error('请先加载 rec.onnx 模型');
+    const source = msg.useCachedImage && cachedImage
+        ? cachedImage
+        : (msg.rgba && msg.width && msg.height ? { rgba: msg.rgba, width: msg.width, height: msg.height } : null);
+    if (!source) throw new Error('识别源图缺失，请先执行检测');
+    if (!msg.useCachedImage) cachedImage = source;
+    const { rgba, width, height } = source;
     const warps: RecWarp[] = boxes.map(b =>
         warpPerspectiveBilinearPixels(rgba, width, height, b.unclipQuad, 48, 2400, recParams.vert_ratio, b.forcedDir || 'auto'));
     const decoded: (RecDecoded | null)[] = new Array(boxes.length).fill(null);
     const indices = warps.map((_, i) => i);
-    for (let s = 0; s < indices.length; s += REC_BATCH_SIZE) {
-        const chunk = indices.slice(s, s + REC_BATCH_SIZE);
-        const res = await runRecBatch(chunk.map(i => warps[i]), dict, recParams.decoder);
-        chunk.forEach((i, j) => { decoded[i] = res[j]; });
-        if (boxes.length > 4 || s % 2 === 0) post({ type: 'progress', stage: 'rec', current: Math.min(s + REC_BATCH_SIZE, indices.length), total: indices.length });
+    let done = 0;
+    const firstBatches = groupRecBatches(warps);
+    for (const batch of firstBatches) {
+        const samples = batch.map(i => ({ warp: warps[i], validT: Math.min(4096, warps[i].T + 2) }));
+        const res = await runRecBatch(samples, dict, recParams.decoder);
+        batch.forEach((i, j) => { decoded[i] = res[j]; });
+        done += batch.length;
+        if (boxes.length > 4 || done === boxes.length) post({ type: 'progress', stage: 'rec', current: done, total: boxes.length });
     }
-    // 竖排双方向自动择优：仅低置信度/空结果补跑 CW，同样批量推理
+    // 竖排双方向自动择优：仅低置信度/空结果补跑 CW，同样按宽度分桶批量推理
     const retries = indices.filter(i => {
         const d = decoded[i]!;
         return warps[i].rotated && (boxes[i].forcedDir || 'auto') === 'auto' && (d.score < 0.88 || !d.text.trim());
     });
     const cwWarps = retries.map(i => warpPerspectiveBilinearPixels(rgba, width, height, boxes[i].unclipQuad, 48, 2400, recParams.vert_ratio, 'cw'));
-    for (let s = 0; s < retries.length; s += REC_BATCH_SIZE) {
-        const chunk = retries.slice(s, s + REC_BATCH_SIZE);
-        const res = await runRecBatch(cwWarps.slice(s, s + REC_BATCH_SIZE), dict, recParams.decoder);
-        chunk.forEach((i, j) => {
+    for (const batch of groupRecBatches(cwWarps)) {
+        const samples = batch.map(j => ({ warp: cwWarps[j], validT: Math.min(4096, cwWarps[j].T + 2) }));
+        const res = await runRecBatch(samples, dict, recParams.decoder);
+        batch.forEach((j, k) => {
+            const i = retries[j];
             const prev = decoded[i]!;
-            const cand = res[j];
+            const cand = res[k];
             if (cand.score > prev.score + 0.02 || (!prev.text.trim() && cand.text.trim())) {
-                warps[i] = cwWarps[s + j];
+                warps[i] = cwWarps[j];
                 decoded[i] = cand;
             }
         });
@@ -234,6 +251,7 @@ self.onmessage = async (e: MessageEvent<OcrWorkerRequest>) => {
         }
         if (msg.type === 'release') {
             await releaseSessions();
+            cachedImage = null;
             post({ type: 'tierReady', tier: 'tiny', dictLen: 0 });
             return;
         }

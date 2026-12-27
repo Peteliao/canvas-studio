@@ -7,9 +7,11 @@ import {
     DEFAULT_DET_PARAMS, DEFAULT_POST_PARAMS, mapBoostBoxesToOrig, prepareBottomTinyBoostRoi,
     tinyBoostDetParams, warpPerspectiveBilinearPixels, clusterCoords1D, detectTableGridLinesPixels,
     recognizeTableStructure, classifyDocumentScene, SCENE_META, buildHybridDocument,
-    buildRecBatchTensor, analyzeImageComplexityPixels
+    buildRecBatchTensor, analyzeImageComplexityPixels, groupRecBatches, buildDetTensorCHW,
+    buildRecTensorCHW, pointInQuad, clusterBoxesToParagraphs, findBottomUncoveredInk,
+    boxScoreFast, connectedComponents8
 } from '../src/ocr-core';
-import type { OcrPostResult, OcrRecItem, Pair, Quad } from '../src/ocr-core';
+import type { OcrBox, OcrPostResult, OcrRecItem, Pair, Quad } from '../src/ocr-core';
 
 function makeLogits(T: number, C: number, seq: number[]): Float32Array {
     const out = new Float32Array(T * C);
@@ -442,5 +444,195 @@ describe('OCR 批量识别与智能档位速度优化', () => {
         const white = (w: number, h: number) => new Uint8ClampedArray(w * h * 4).fill(255);
         expect(analyzeImageComplexityPixels(white(760, 540), 760, 540).tier).toBe('tiny');
         expect(analyzeImageComplexityPixels(white(2000, 1500), 2000, 1500).tier).toBe('medium');
+    });
+});
+
+describe('全链路性能优化的精度等价性', () => {
+    it('宽/窄混合行分桶排序后不混批且可完整还原原始顺序', () => {
+        const widths = [60, 70, 65, 80, 72, 900, 950, 58, 62, 88, 76, 68, 910, 64, 74, 82];
+        const items = widths.map(width => ({ width }));
+        const batches = groupRecBatches(items);
+        const flat = batches.flat();
+        expect(flat.length).toBe(widths.length);
+        expect(new Set(flat).size).toBe(widths.length);
+        for (const batch of batches) {
+            const ws = batch.map(i => widths[i]);
+            expect(ws.length).toBeLessThanOrEqual(12);
+            expect(Math.max(...ws)).toBeLessThanOrEqual(Math.min(...ws) * 1.5);
+            expect(Math.max(...ws) * ws.length).toBeLessThanOrEqual(48 * 3200);
+        }
+        // 宽行（>=900）单独成批，不与窄行混批
+        expect(batches.some(b => b.every(i => widths[i] >= 900))).toBe(true);
+        // 按原序写回
+        const decoded = new Array<string>(widths.length);
+        batches.forEach(batch => batch.forEach((i, j) => { decoded[i] = `w${widths[i]}-${j}`; }));
+        expect(decoded.every(Boolean)).toBe(true);
+    });
+
+    it('CTC greedy 零分配 argmax 与原生 topK 排序结果 100% 一致（概率与 logits）', () => {
+        const dict = ['A', 'B', '中', '文'];
+        const C = dict.length + 2;
+        const T = 14;
+        const refProbsAt = (logits: Float32Array | number[], offset: number, probNormalized: boolean): [number, number] => {
+            if (probNormalized) {
+                let best = 0, bp = logits[offset];
+                for (let c = 1; c < C; c++) if (logits[offset + c] > bp) { bp = logits[offset + c]; best = c; }
+                return [best, bp];
+            }
+            let maxV = -Infinity;
+            for (let c = 0; c < C; c++) if (logits[offset + c] > maxV) maxV = logits[offset + c];
+            let expSum = 0;
+            for (let c = 0; c < C; c++) expSum += Math.exp(logits[offset + c] - maxV);
+            let best = 0, bp = -1;
+            for (let c = 0; c < C; c++) {
+                const pr = Math.exp(logits[offset + c] - maxV) / (expSum || 1);
+                if (pr > bp) { bp = pr; best = c; }
+            }
+            return [best, bp];
+        };
+        const refDecode = (logits: Float32Array): ReturnType<typeof ctcDecodeReal> => {
+            let probNormalized = true;
+            for (let t = 0; t < Math.min(T, 3); t++) {
+                let sum = 0;
+                for (let c = 0; c < C; c++) {
+                    const v = logits[t * C + c];
+                    if (!Number.isFinite(v) || v < 0 || v > 1.0001) { probNormalized = false; break; }
+                    sum += v;
+                }
+                if (!probNormalized || Math.abs(sum - 1) > 0.05) { probNormalized = false; break; }
+            }
+            let prev = -1;
+            const chars: OcrChar[] = [];
+            let sumP = 0, logSum = 0;
+            for (let t = 0; t < T; t++) {
+                const [maxIdx, prob] = refProbsAt(logits, t * C, probNormalized);
+                if (maxIdx !== 0 && maxIdx !== prev) {
+                    const ch = maxIdx === C - 1 ? ' ' : (dict[maxIdx - 1] ?? '');
+                    if (ch !== '') { chars.push({ ch, t, prob }); sumP += prob; logSum += Math.log(Math.max(prob, 1e-7)); }
+                }
+                prev = maxIdx;
+            }
+            const n = chars.length;
+            return { text: chars.map(c => c.ch).join(''), score: n > 0 ? sumP / n : 0, geoScore: n > 0 ? Math.exp(logSum / n) : 0, chars };
+        };
+        // 构造含 blank、重复字符、非 blank 的帧序列
+        const raw = new Float32Array(T * C);
+        const pattern = [0, 1, 1, 3, 0, 4, 2, 2, 0, 5, 3, 0, 1, 0];
+        for (let t = 0; t < T; t++) {
+            for (let c = 0; c < C; c++) raw[t * C + c] = c === pattern[t] ? 4.2 + (t % 3) * 0.1 : (c * 0.13 + t * 0.02);
+        }
+        const normalized = new Float32Array(T * C);
+        for (let t = 0; t < T; t++) {
+            let maxV = -Infinity, sum = 0;
+            for (let c = 0; c < C; c++) { maxV = Math.max(maxV, raw[t * C + c]); }
+            for (let c = 0; c < C; c++) { normalized[t * C + c] = Math.exp(raw[t * C + c] - maxV); sum += normalized[t * C + c]; }
+            for (let c = 0; c < C; c++) normalized[t * C + c] /= sum;
+        }
+        for (const data of [raw, normalized]) {
+            const got = ctcDecodeReal(data, T, C, dict, 'greedy');
+            const exp = refDecode(data);
+            expect(got.text).toBe(exp.text);
+            expect(got.score).toBeCloseTo(exp.score, 12);
+            expect(got.geoScore).toBeCloseTo(exp.geoScore, 12);
+            expect(got.chars.map(c => `${c.ch}@${c.t}`)).toEqual(exp.chars.map(c => `${c.ch}@${c.t}`));
+            got.chars.forEach((c, i) => expect(c.prob).toBeCloseTo(exp.chars[i].prob, 12));
+        }
+    });
+
+    it('CHW 归一化 LUT 与原始逐像素公式误差 <= 1e-5', () => {
+        const rgba = new Uint8ClampedArray(16 * 12 * 4);
+        for (let i = 0; i < rgba.length; i++) rgba[i] = (i * 37 + 13) % 256;
+        const rec = buildRecTensorCHW(rgba, 16, 12);
+        const hw = 16 * 12;
+        for (let i = 0; i < hw; i++) {
+            expect(Math.abs(rec[i] - (rgba[i * 4 + 2] / 255 - 0.5) / 0.5)).toBeLessThanOrEqual(1e-5);
+            expect(Math.abs(rec[hw + i] - (rgba[i * 4 + 1] / 255 - 0.5) / 0.5)).toBeLessThanOrEqual(1e-5);
+            expect(Math.abs(rec[2 * hw + i] - (rgba[i * 4] / 255 - 0.5) / 0.5)).toBeLessThanOrEqual(1e-5);
+        }
+        const det = buildDetTensorCHW(rgba, 16, 12, 32, 32, 16, 12);
+        const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+        let maxErr = 0;
+        for (let y = 0; y < 32; y++) {
+            for (let x = 0; x < 32; x++) {
+                const di = y * 32 + x;
+                const outside = x >= 16 || y >= 12;
+                const si = (Math.min(11, y) * 16 + Math.min(15, x)) * 4;
+                const vals = [
+                    ((outside ? 1 : rgba[si + 2] / 255) - mean[0]) / std[0],
+                    ((outside ? 1 : rgba[si + 1] / 255) - mean[1]) / std[1],
+                    ((outside ? 1 : rgba[si] / 255) - mean[2]) / std[2]
+                ];
+                maxErr = Math.max(maxErr,
+                    Math.abs(det[di] - vals[0]), Math.abs(det[1024 + di] - vals[1]), Math.abs(det[2048 + di] - vals[2]));
+            }
+        }
+        expect(maxErr).toBeLessThanOrEqual(1e-5);
+    });
+
+    it('直方图中位数与原排序中位数无偏差（<= 1 色阶），且复用 post 不再二次计算', () => {
+        const w = 40, h = 30;
+        const rgba = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < w * h; i++) {
+            const v = (i * 17) % 256;
+            rgba[i * 4] = v; rgba[i * 4 + 1] = 255 - v; rgba[i * 4 + 2] = (i * 7) % 256; rgba[i * 4 + 3] = 255;
+        }
+        const quad: Quad = [[5, 5], [35, 5], [35, 25], [5, 25]];
+        const style = sampleTextStyle(rgba, w, h, quad);
+        const bgVals: number[] = [];
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const i = (y * w + x) * 4;
+                if (pointInQuad(x, y, quad)) continue;
+                bgVals.push(rgba[i]);
+            }
+        }
+        const naiveMedian = (arr: number[]): number => arr.slice().sort((a, b) => a - b)[Math.floor(arr.length / 2)];
+        const expBg = naiveMedian(bgVals);
+        expect(parseInt(style.bgColor.slice(1, 3), 16)).toBeLessThanOrEqual(expBg + 1);
+        expect(parseInt(style.bgColor.slice(1, 3), 16)).toBeGreaterThanOrEqual(expBg - 1);
+        // 传入 postOverride 时直接复用，不按 pp 重算
+        const item = {
+            id: 1, text: 'ＡＢ', score: 0.9, geoScore: 0.9, angle: 0,
+            unclipQuad: quad, rawQuad: quad, w: 30, h: 20, area: 600, detScore: 0.9,
+            recW: 30, T: 4, rotated: false, cropRgba: new Uint8ClampedArray(4), cropW: 1, cropH: 1,
+            chars: [], dropped: false
+        } as unknown as OcrRecItem;
+        const pp: OcrPostParams = { ...DEFAULT_POST_PARAMS, norm_fullwidth: true };
+        const postNoNorm = postProcessOcr([item], w, h, { ...pp, norm_fullwidth: false }, 'small', true);
+        const paras = clusterBoxesToParagraphs([item], w, h, pp, undefined, postNoNorm);
+        expect(paras[0].text).toContain('ＡＢ'); // 若重算 postProcessOcr 会变成半角 AB
+    });
+
+    it('tiny_boost 空白底部跳过与轴对齐快速评分等价', () => {
+        const w = 200, h = 200;
+        const blank = new Uint8ClampedArray(w * h * 4).fill(255);
+        expect(findBottomUncoveredInk(blank, w, h, [])).toBeNull();
+        // 底部放黑色墨迹，且未被首轮框覆盖
+        const ink = new Uint8ClampedArray(blank);
+        for (let y = 182; y < 190; y++) for (let x = 40; x < 120; x++) {
+            const i = (y * w + x) * 4;
+            ink[i] = ink[i + 1] = ink[i + 2] = 0;
+        }
+        const bounds = findBottomUncoveredInk(ink, w, h, []);
+        expect(bounds).not.toBeNull();
+        expect(bounds!.x0).toBeLessThanOrEqual(40);
+        expect(bounds!.x1).toBeGreaterThanOrEqual(120);
+        // 用首轮框覆盖墨迹后应跳过
+        const coverBox = {
+            unclipQuad: [[36, 178], [124, 178], [124, 194], [36, 194]]
+        } as OcrBox;
+        expect(findBottomUncoveredInk(ink, w, h, [coverBox])).toBeNull();
+        // 轴对齐框快速扫描线与 pointInQuad 参考实现一致
+        const prob = new Float32Array(10 * 10);
+        for (let i = 0; i < prob.length; i++) prob[i] = (i * 13) % 17 / 17;
+        const quad: Quad = [[2, 3], [8, 3], [8, 6], [2, 6]];
+        let sum = 0, count = 0;
+        for (let y = 3; y <= 6; y++) for (let x = 2; x <= 8; x++) { sum += prob[y * 10 + x]; count++; }
+        expect(boxScoreFast(prob, 10, 10, quad)).toBeCloseTo(sum / count, 12);
+        // 连通域单数组队列与预期数量一致
+        const bin = new Uint8Array(10 * 10);
+        for (let y = 2; y <= 5; y++) for (let x = 2; x <= 5; x++) bin[y * 10 + x] = 1;
+        expect(connectedComponents8(bin, 10, 10)).toHaveLength(1);
+        expect(connectedComponents8(bin, 10, 10)[0].count).toBe(16);
     });
 });
