@@ -3,7 +3,7 @@ import { state } from './state';
 import { $, $opt, clamp, finite, iconEl, round2 } from './utils';
 import { getEl, selectedEls } from './model';
 import { toggleSelectionLock } from './selection';
-import { lineHeightFor } from './style';
+import { captureVisualStyle, lineHeightFor, scaleVisualStyle, visualStrokeScale } from './style';
 import { syncElement, rememberTextAutoMode } from './render';
 import { syncBoundRimLights } from './lighting';
 import { getAABB, pivotWorld, rotatorWorld, selectionAABB } from './geometry';
@@ -69,11 +69,16 @@ export function measureApplySize(axis: 'w' | 'h', v: number): void {
     const lockRatio = !!state.geoRatioLocked;
     const sx = axis === 'w' || lockRatio ? s : 1;
     const sy = axis === 'h' || lockRatio ? s : 1;
+    const visualScale = visualStrokeScale(sx, sy);
+    const scaleVisual = lockRatio || els.some(e => !!e.groupId);
+    const bases = new Map(els.map(el => [el.id, { x: el.x, y: el.y, w: el.w, h: el.h, visual: captureVisualStyle(el) }]));
     els.forEach(el => {
-        el.x = round2(box.left + (el.x - box.left) * sx);
-        el.w = round2(Math.max(1, el.w * sx));
-        el.y = round2(box.top + (el.y - box.top) * sy);
-        el.h = round2(Math.max(1, el.h * sy));
+        const base = bases.get(el.id)!;
+        el.x = round2(box.left + (base.x - box.left) * sx);
+        el.w = round2(Math.max(1, base.w * sx));
+        el.y = round2(box.top + (base.y - box.top) * sy);
+        el.h = round2(Math.max(1, base.h * sy));
+        if (scaleVisual) scaleVisualStyle(el, base.visual, visualScale);
         if (el.type === 'text' && el.text!.sizeMode !== 'fixed') {
             rememberTextAutoMode(el);
             el.text!.sizeMode = 'fixed';

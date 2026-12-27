@@ -198,25 +198,37 @@ export function strokeOverlayMarkup(el: CanvasElement, w: number, h: number): st
     return `<defs>${defs}</defs><g${clip}>${shape('none', ' ' + strokeAttrs + ' stroke-linejoin="round"')}</g>`;
 }
 
-/** 缩放时的视觉样式倍率：等比直接取该比例，非等比取面积几何平均 */
+/** 缩放时的视觉样式倍率：k = sqrt((newW / oldW) * (newH / oldH))，等比时 k 即该比例 */
 export function visualStrokeScale(sx: number, sy: number): number {
     const ax = Number.isFinite(sx) && sx > 0 ? sx : 1;
     const ay = Number.isFinite(sy) && sy > 0 ? sy : 1;
-    return Math.abs(ax - ay) < 1e-6 ? ax : Math.sqrt(Math.max(1e-4, ax * ay));
+    return Math.sqrt(Math.max(1e-4, ax * ay));
 }
 
-/** 缩放前记录的描边/线宽/圆角基准 */
+/** 缩放前记录的描边/线宽/波浪振幅/圆角基准 */
 export interface VisualStyleBase {
     strokeWidth: number;
     lineWidth: number;
+    wavyAmp: number;
     borderRadius: number;
 }
 
-/** 描边与圆角随元素框同步缩放，避免矢量码等比缩小时定位环相对变粗 */
+/** 快照元素的视觉样式基准，供后续逐帧按比例还原（避免累乘漂移） */
+export function captureVisualStyle(el: CanvasElement): VisualStyleBase {
+    return {
+        strokeWidth: el.stroke ? el.stroke.width : 0,
+        lineWidth: el.line ? el.line.width : 0,
+        wavyAmp: el.line ? (el.line.wavyAmp || 0) : 0,
+        borderRadius: el.borderRadius || 0
+    };
+}
+
+/** 描边、线宽与圆角随元素框同步缩放，避免矢量码等比缩小时定位环相对变粗 */
 export function scaleVisualStyle(el: CanvasElement, base: VisualStyleBase, scale: number): void {
     const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
-    if (el.stroke && base.strokeWidth > 0) el.stroke.width = round2(base.strokeWidth * s);
-    if (el.line && base.lineWidth > 0) el.line.width = round2(base.lineWidth * s);
+    if (el.stroke && base.strokeWidth > 0) el.stroke.width = round2(Math.max(0.1, base.strokeWidth * s));
+    if (el.line && base.lineWidth > 0) el.line.width = round2(Math.max(0.1, base.lineWidth * s));
+    if (el.line && base.wavyAmp > 0) el.line.wavyAmp = round2(Math.max(0.1, base.wavyAmp * s));
     if (base.borderRadius > 0) el.borderRadius = round2(base.borderRadius * s);
 }
 /** 试穿高亮的几何边界：深底 + 白底 + 蓝虚线三层「行进蚂蚁」虚线。

@@ -8,7 +8,7 @@ import { copyHexColor } from './copy-color';
 import { marqueeContainsOnly } from './marquee';
 import { openCanvasContextMenu } from './contextmenu';
 import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox } from './model';
-import { defaultLineColor, lineHeightFor, scaleVisualStyle, visualStrokeScale } from './style';
+import { captureVisualStyle, defaultLineColor, lineHeightFor, scaleVisualStyle, visualStrokeScale } from './style';
 import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode, applyAutoSize } from './render';
 import { isCornerResize, scaleTextMetrics, textResizeScale } from './text-resize';
 import { commit, scheduleCommit } from './history';
@@ -894,12 +894,8 @@ function onPointerDown(e: PointerEvent): void {
             kind: 'resize', dir, startX: e.clientX, startY: e.clientY,
             box, items: selectedEls().filter(x => !x.locked).map(x => ({
                 id: x.id, x: x.x, y: x.y, w: x.w, h: x.h,
-                // 描边/线宽/圆角记录缩放前基准：逐帧从基准还原，避免累乘漂移
-                visual: {
-                    strokeWidth: x.stroke ? x.stroke.width : 0,
-                    lineWidth: x.line ? x.line.width : 0,
-                    borderRadius: x.borderRadius || 0
-                },
+                // 描边/线宽/波浪振幅/圆角记录缩放前基准：逐帧从基准还原，避免累乘漂移
+                visual: captureVisualStyle(x),
                 // 文字记录缩放前的度量基准：拖角点时按比例换算，避免逐帧累乘漂移
                 ...(x.type === 'text' && x.text ? {
                     text: {
@@ -1282,13 +1278,14 @@ function onPointerMove(e: PointerEvent | null): void {
             ? (it.dir.includes('n') ? b.bottom : it.dir.includes('s') ? b.top : (b.top + b.bottom) / 2)
             : (it.dir.includes('n') ? b.bottom : b.top);
         const visualScale = visualStrokeScale(sx, sy);
+        const proportional = ratioLocked || e.shiftKey || Math.abs(sx - sy) < 1e-6;
         it.items.forEach(o => {
             const el = getEl(o.id); if (!el) return;
             el.x = round2(ax + (o.x - ax) * sx);
             el.y = round2(ay + (o.y - ay) * sy);
             el.w = round2(Math.max(1, o.w * sx));
             el.h = round2(Math.max(1, o.h * sy));
-            if (o.visual) scaleVisualStyle(el, o.visual, visualScale);
+            if (o.visual && (!!el.groupId || proportional)) scaleVisualStyle(el, o.visual, visualScale);
             // 光照起点 / 目标点按同一锚点与缩放比同步变换
             if (el.light) {
                 if (el.light.origin) el.light.origin = { x: round2(ax + (el.light.origin.x - ax) * sx), y: round2(ay + (el.light.origin.y - ay) * sy) };

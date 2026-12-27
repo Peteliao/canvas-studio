@@ -1,4 +1,5 @@
 import type { AppState } from './types';
+export { imageCache } from './constants';
 import { defaultModel } from './model';
 import { loadSettings } from './db';
 
@@ -49,4 +50,3 @@ export const state: AppState = {
 };
 
 export const nodeMap = new Map<string, HTMLDivElement>();   // element id -> DOM node
-export const imageCache = new Map<string, HTMLImageElement>();    // dataURL -> HTMLImageElement

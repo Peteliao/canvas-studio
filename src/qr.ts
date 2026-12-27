@@ -4,7 +4,7 @@
 import { state } from './state';
 import { $, $opt, clamp, downloadBlob, loadImage, toast, uid } from './utils';
 import { buildElement, makeFill, makeLine, nextZIndex, sanitizeLightBindings, selectedEls } from './model';
-import { lineHeightFor } from './style';
+import { lineHeightFor, visualStrokeScale } from './style';
 import { renderAll } from './render';
 import { commit } from './history';
 import { setSelection } from './selection';
@@ -982,15 +982,16 @@ function primitiveToElement(
     p: QrPrimitive, scene: QrVectorScene, originX: number, originY: number,
     sx: number, sy: number, groupId: string, zIndex: number, assetMap: Map<string, string>, seq: number
 ): CanvasElement | null {
+    const strokeScale = visualStrokeScale(sx, sy);
     let out: CanvasElement | null = null;
     if (p.kind === 'rect') {
         const x = originX + p.x * sx, y = originY + p.y * sy;
         out = buildElement('rect', x, y);
         out.w = Math.max(0.5, p.w * sx); out.h = Math.max(0.5, p.h * sy);
-        out.borderRadius = Math.max(0, Math.min(p.radius ? p.radius * sx : 0, out.w / 2, out.h / 2));
+        out.borderRadius = Math.max(0, Math.min(p.radius ? p.radius * strokeScale : 0, out.w / 2, out.h / 2));
         out.rotation = p.rotation || 0;
         out.fill = qrFillToNative(p.fill, scene.color);
-        out.stroke = p.stroke && p.strokeWidth ? strokeObj(p.stroke, p.strokeWidth * sx) : strokeObj(scene.color, 0);
+        out.stroke = p.stroke && p.strokeWidth ? strokeObj(p.stroke, p.strokeWidth * strokeScale) : strokeObj(scene.color, 0);
         out.name = isQrGradient(p.fill) ? `渐变 Logo 底板 ${seq}` : `圆角块 ${seq}`;
     } else if (p.kind === 'circle') {
         // 圆点/圆环强制等半径正圆，杜绝任何目标尺寸比例差异把定位环中心小圆压扁成胶囊
@@ -998,12 +999,12 @@ function primitiveToElement(
         out = buildElement('circle', originX + p.cx * sx - w / 2, originY + p.cy * sy - h / 2);
         out.w = w; out.h = h;
         out.fill = qrFillToNative(p.fill, scene.color);
-        out.stroke = p.stroke && p.strokeWidth ? strokeObj(p.stroke, p.strokeWidth * sx) : strokeObj(scene.color, 0);
+        out.stroke = p.stroke && p.strokeWidth ? strokeObj(p.stroke, p.strokeWidth * strokeScale) : strokeObj(scene.color, 0);
         out.name = isQrGradient(p.fill) ? `渐变 Logo 圆底 ${seq}` : (p.fill === 'none' ? `圆环 ${seq}` : `圆点 ${seq}`);
     } else if (p.kind === 'line') {
         const x1 = originX + p.x1 * sx, y1 = originY + p.y1 * sy, x2 = originX + p.x2 * sx, y2 = originY + p.y2 * sy;
         const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, len = Math.max(1, Math.hypot(x2 - x1, y2 - y1));
-        const sw = clamp(p.strokeWidth * sx, 1, 50);
+        const sw = Math.max(0.1, p.strokeWidth * strokeScale);
         out = buildElement('line', cx - len / 2, cy - sw / 2);
         out.w = len;
         out.line = makeLine({ style: 'solid', width: sw, color: p.color || scene.color, startCap: 'none', endCap: 'none' });
@@ -1058,7 +1059,7 @@ function primitiveToElement(
         const nodes = p.nodes.map(n => nodeToCurve(n, originX, originY, sx, sy, minX, minY, w, h));
         out.curve = { nodes, closed: false, filled: false, strokeOn: true, lineCap: 'round' };
         out.fill = noFill();
-        const sw = clamp(p.strokeWidth * sx, 1, 50);
+        const sw = Math.max(0.1, p.strokeWidth * strokeScale);
         out.line = makeLine({ style: 'solid', width: sw, color: p.color || scene.color, startCap: 'none', endCap: 'none' });
         out.stroke = strokeObj(p.color || scene.color, 0);
         out.name = `弯曲胶囊 / 弧线 ${seq}`;

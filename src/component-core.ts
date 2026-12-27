@@ -1,4 +1,5 @@
 import type { CanvasElement, ComponentDefinition, Model } from './types';
+import { captureVisualStyle, scaleVisualStyle, visualStrokeScale } from './style';
 
 export interface ComponentBounds { x: number; y: number; w: number; h: number; }
 
@@ -63,6 +64,8 @@ export function instantiateComponent(
         el.y = round2(y + (source.y - bounds.y) * scaleY);
         el.w = Math.max(1, round2(source.w * scaleX));
         el.h = Math.max(1, round2(source.h * scaleY));
+        const k = visualStrokeScale(el.w / Math.max(1, source.w), el.h / Math.max(1, source.h));
+        scaleVisualStyle(el, captureVisualStyle(source), k);
         el.zIndex = 0;
         el.locked = false;
         el.groupId = groupId;

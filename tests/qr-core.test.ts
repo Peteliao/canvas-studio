@@ -240,7 +240,10 @@ describe('图片识码转矢量：码型识别与 QR 阶数矩阵重建', () => 
 
         const redraw = vectorizeImage(info, { engine: 'qr', logoMode: 'none', qrRedrawFinders: true, qrStyle: 'rounded' });
         expect(redraw.scene.primitives.some(p => p.kind === 'circle')).toBe(false);
-        expect(redraw.scene.primitives.some(p => p.kind === 'rect' && p.fill === 'none')).toBe(true);
+        // 7×7 圆角回字外框：纯填充带圆角孔洞闭合曲线，零描边
+        const finderRings = redraw.scene.primitives.filter(p => p.kind === 'path' && p.fillRule === 'evenodd' && p.rings.length === 2);
+        expect(finderRings).toHaveLength(3);
+        expect(finderRings.every(p => p.kind === 'path' && !p.stroke && p.strokeWidth === undefined)).toBe(true);
         expect(redraw.scene.primitives.some(p => p.kind === 'rect' && p.fill !== 'none' && (p.radius || 0) > 0)).toBe(true);
     });
 });
@@ -253,7 +256,9 @@ describe('太阳码混合重建与通用纯曲线兜底', () => {
         expect(res.engineUsed).toBe('parametric');
         expect(res.likelyQr).toBe(false);
 
-        const locRings = res.scene.primitives.filter(p => p.kind === 'circle' && p.fill === 'none' && !!p.stroke);
+        // 3 个同心圆定位外环：纯填充带内孔闭合贝塞尔曲线（零描边）
+        const locRings = res.scene.primitives.filter(p =>
+            p.kind === 'path' && p.fillRule === 'evenodd' && p.rings.length === 2 && p.rings.every(r => r.length === 4));
         expect(locRings).toHaveLength(3);
         const dots = res.scene.primitives.filter(p => p.kind === 'circle' && p.fill !== 'none');
         expect(dots.length).toBeGreaterThan(20);
@@ -648,7 +653,9 @@ describe('新版算法：圆弧转三次贝塞尔 / S 曲线 / 真镂空徽章 /
         expect(info.likelyQr).toBe(false);
         const res = vectorizeImage(info, { engine: 'auto', logoMode: 'vector' });
         expect(res.engineUsed).toBe('parametric');
-        const locRings = res.scene.primitives.filter(p => p.kind === 'circle' && p.fill === 'none' && !!p.stroke);
+        // 3 个同心圆定位外环：纯填充带内孔闭合贝塞尔曲线（零描边）
+        const locRings = res.scene.primitives.filter(p =>
+            p.kind === 'path' && p.fillRule === 'evenodd' && p.rings.length === 2 && p.rings.every(r => r.length === 4));
         expect(locRings).toHaveLength(3);
         const cx = res.scene.width / 2, cy = res.scene.height / 2;
         // v8 中心 Logo：绿色圆底 + 白色圆点 + 白色内图标闭合 path（Marching Squares 连续对比度场）

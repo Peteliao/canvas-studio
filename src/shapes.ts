@@ -14,10 +14,12 @@ export interface ShapeParamSpec {
     unit?: string;
 }
 
-const p = (key: string, label: string, min: number, max: number, step: number, def: number, unit = ''): ShapeParamSpec =>
-    ({ key, label, min, max, step, def, unit });
+function p(key: string, label: string, min: number, max: number, step: number, def: number, unit = ''): ShapeParamSpec {
+    return { key, label, min, max, step, def, unit };
+}
 
-export const SHAPE_PARAM_SPECS: Partial<Record<ElementType, ShapeParamSpec[]>> = {
+function getShapeParamSpecs(): Partial<Record<ElementType, ShapeParamSpec[]>> {
+    return {
     rect: [p('corner', '圆角', 0, 500, 1, 0, 'px')],
     circle: [p('sweep', '扇形角度', 10, 360, 1, 360, '°'), p('rotate', '起始角度', -180, 180, 1, 0, '°')],
     triangle: [p('apex', '顶点位置', 0, 100, 1, 50, '%')],
@@ -38,10 +40,14 @@ export const SHAPE_PARAM_SPECS: Partial<Record<ElementType, ShapeParamSpec[]>> =
     blob: [p('lobes', '波瓣数', 3, 9, 1, 5, '个'), p('depth', '起伏', 5, 40, 1, 24, '%')],
     wave: [p('amp', '波幅', 0, 40, 1, 14, '%'), p('thick', '带宽', 10, 80, 1, 44, '%')],
     splash: [p('spikes', '尖角数', 3, 12, 1, 7, '个'), p('depth', '飞溅强度', 5, 35, 1, 24, '%')]
-};
+    };
+}
+
+/** 惰性求值避开 utils → state → model → shapes 循环初始化时的 TDZ */
+export const SHAPE_PARAM_SPECS: Partial<Record<ElementType, ShapeParamSpec[]>> = getShapeParamSpecs();
 
 export function shapeParamSpecs(type: ElementType): ShapeParamSpec[] | null {
-    return SHAPE_PARAM_SPECS[type] || null;
+    return getShapeParamSpecs()[type] || null;
 }
 
 /** 带硬尖角、支持通用角点处理（圆角 / 倒直角）的形状 */
@@ -67,7 +73,7 @@ export function cornerStateOf(el: CanvasElement): { mode: number; size: number }
 
 /** 校验并清洗存档中的形状参数，未知键直接丢弃，数值按规格夹取 */
 export function sanitizeShapeParams(type: ElementType, raw: unknown): Record<string, number> {
-    const specs = SHAPE_PARAM_SPECS[type];
+    const specs = getShapeParamSpecs()[type];
     const out: Record<string, number> = {};
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
     const o = raw as Record<string, unknown>;

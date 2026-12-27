@@ -1,6 +1,9 @@
 import type { BlendMode, CurveNodeType, ElementType, FillMode, FontWeight, LengthUnit, LineCapStyle, LineStyle, Shadow, ShadowType, StrokeAlign, StrokeStyle, TextAlign } from './types';
 import { blobPoints, splashPoints, wavePoints } from './fluid';
 
+/** 图片解码缓存：放在无循环依赖的基础常量模块，避免 utils ↔ state → model 初始化 TDZ */
+export const imageCache = new Map<string, HTMLImageElement>();    // dataURL -> HTMLImageElement
+
 export const VERSION = 4;
 export const COMPAT_VERSIONS = [2, 3, 4];   // v2 旧格式 / v3 单段曲线 / v4 多节点贝塞尔
 /** 文本排版修订号：升级后自动强制重测已有文档，修复旧版本残留的空行 / 错误高度 */

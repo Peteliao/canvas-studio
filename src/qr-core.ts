@@ -401,19 +401,57 @@ const rectRingRev = (x0: number, y0: number, x1: number, y1: number): QrPathNode
     { x: x0, y: y0 }, { x: x0, y: y1 }, { x: x1, y: y1 }, { x: x1, y: y0 }
 ];
 
+const BEZIER_KAPPA = 0.5522847498307936;
+const reverseRing = (ring: QrPathNode[]): QrPathNode[] =>
+    ring.slice().reverse().map(n => ({ ...n, ix: n.ox, iy: n.oy, ox: n.ix, oy: n.oy }));
+
+/** 圆角矩形闭合环（顺时针；rev=true 逆绕向用于挖孔），4 角均为三次贝塞尔 */
+export function roundedRectRing(x0: number, y0: number, x1: number, y1: number, r: number, rev = false): QrPathNode[] {
+    const rad = Math.max(0, Math.min(r, (x1 - x0) / 2, (y1 - y0) / 2));
+    if (rad < 1e-4) {
+        const square = rectRing(x0, y0, x1, y1);
+        return rev ? reverseRing(square) : square;
+    }
+    const k = rad * BEZIER_KAPPA;
+    const ring: QrPathNode[] = [
+        { x: x0 + rad, y: y0, ix: x0 + rad - k, iy: y0, ox: x0 + rad, oy: y0 },
+        { x: x1 - rad, y: y0, ix: x1 - rad, iy: y0, ox: x1 - rad + k, oy: y0 },
+        { x: x1, y: y0 + rad, ix: x1, iy: y0 + rad - k, ox: x1, oy: y0 + rad + k },
+        { x: x1, y: y1 - rad, ix: x1, iy: y1 - rad - k, ox: x1, oy: y1 - rad + k },
+        { x: x1 - rad, y: y1, ix: x1 - rad + k, iy: y1, ox: x1 - rad, oy: y1 },
+        { x: x0 + rad, y: y1, ix: x0 + rad, iy: y1, ox: x0 + rad - k, oy: y1 },
+        { x: x0, y: y1 - rad, ix: x0, iy: y1 - rad + k, ox: x0, oy: y1 - rad - k },
+        { x: x0, y: y0 + rad, ix: x0, iy: y0 + rad + k, ox: x0, oy: y0 + rad - k }
+    ];
+    return rev ? reverseRing(ring) : ring;
+}
+
+/** 4 节点三次贝塞尔正圆闭合环（顺时针；rev=true 逆绕向用于挖孔） */
+export function circleRing(cx: number, cy: number, r: number, rev = false): QrPathNode[] {
+    const k = r * BEZIER_KAPPA;
+    const ring: QrPathNode[] = [
+        { x: cx, y: cy - r, ix: cx - k, iy: cy - r, ox: cx + k, oy: cy - r },
+        { x: cx + r, y: cy, ix: cx + r, iy: cy - k, ox: cx + r, oy: cy + k },
+        { x: cx, y: cy + r, ix: cx + k, iy: cy + r, ox: cx - k, oy: cy + r },
+        { x: cx - r, y: cy, ix: cx - r, iy: cy + k, ox: cx - r, oy: cy - k }
+    ];
+    return rev ? reverseRing(ring) : ring;
+}
+
 /**
  * 标准 7×7 回字定位框（外框与中心芯各自独立，解组后可分别编辑）：
  * - blocks：外顺内逆绕向纯填充 fill-rule="nonzero" 复合路径（外 7×7 − 内 5×5 孔洞；芯 3×3），无描边，
  *   CorelDRAW / Illustrator / CAD 完全兼容，且原生 evenodd 曲线渲染等价正确；
- * - rounded / dots：空心圆角 rect（显式 rx + ry）+ 圆角内芯 rect。
+ * - rounded / dots：纯填充带圆角孔洞闭合曲线（外 7×7 圆角外框 − 内 5×5 圆角孔洞），
+ *   零描边避免缩放时线宽不变导致定位环相对变粗，CorelDRAW / Illustrator 兼容。
  */
 export function finderPrimitives(qx0: number, qy0: number, n: number, modPx: number, style: QrModuleStyle, color: string): QrPrimitive[] {
     const corners: GridCell[] = [[0, 0], [n - 7, 0], [0, n - 7]];
     const out: QrPrimitive[] = [];
     for (const [c0, r0] of corners) {
         const ox = qx0 + c0 * modPx, oy = qy0 + r0 * modPx;
+        const m = modPx;
         if (style === 'blocks') {
-            const m = modPx;
             out.push({
                 kind: 'path',
                 rings: [
@@ -430,25 +468,24 @@ export function finderPrimitives(qx0: number, qy0: number, n: number, modPx: num
             });
             continue;
         }
-        const outerRx = modPx * (style === 'dots' ? 1.8 : 0.95);
-        const innerRx = modPx * (style === 'dots' ? 0.9 : 0.45);
+        const outerRx = m * (style === 'dots' ? 1.8 : 0.95);
+        const holeRx = Math.max(0, outerRx - m * 0.5);
+        const innerRx = m * (style === 'dots' ? 0.9 : 0.45);
         out.push({
-            kind: 'rect',
-            x: ox + modPx * 0.5,
-            y: oy + modPx * 0.5,
-            w: modPx * 6,
-            h: modPx * 6,
-            radius: outerRx,
-            fill: 'none',
-            stroke: color,
-            strokeWidth: modPx
+            kind: 'path',
+            rings: [
+                roundedRectRing(ox, oy, ox + 7 * m, oy + 7 * m, outerRx),
+                roundedRectRing(ox + m, oy + m, ox + 6 * m, oy + 6 * m, holeRx, true)
+            ],
+            fill: color,
+            fillRule: 'evenodd'
         });
         out.push({
             kind: 'rect',
-            x: ox + 2 * modPx,
-            y: oy + 2 * modPx,
-            w: modPx * 3,
-            h: modPx * 3,
+            x: ox + 2 * m,
+            y: oy + 2 * m,
+            w: m * 3,
+            h: m * 3,
             radius: innerRx,
             fill: color
         });

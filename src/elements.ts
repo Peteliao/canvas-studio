@@ -3,7 +3,7 @@ import type { CanvasElement, ElementType } from './types';
 import { state } from './state';
 import { $, clamp, deepCopy, finite, round2, toast, uid } from './utils';
 import { buildElement, getEl, nextZIndex, rekeyLightClones, sanitizeClipLinks, sanitizeLightBindings, selectedEls, validateElement } from './model';
-import { lineHeightFor, scaleVisualStyle, visualStrokeScale } from './style';
+import { captureVisualStyle, lineHeightFor, scaleVisualStyle, visualStrokeScale } from './style';
 import { renderAll, syncCanvasSize, syncElement, syncElementTransform, syncElementsTransform, updateTextStats, rememberTextAutoMode, repairTextFit } from './render';
 import { commit, scheduleCommit } from './history';
 import { canvasCenterFor } from './view';
@@ -175,8 +175,8 @@ export function updateGeo(type: 'x' | 'y' | 'w' | 'h' | 'r'): void {
     const ratio = ratioLocked ? el.w / Math.max(1, lineHeightFor(el)) : state.geoRatio;
     if (ratioLocked) state.geoRatio = ratio;
     const oldW = el.w, oldH = lineHeightFor(el);
-    const visualBase = ratioLocked && (type === 'w' || type === 'h')
-        ? { strokeWidth: el.stroke ? el.stroke.width : 0, lineWidth: el.line ? el.line.width : 0, borderRadius: el.borderRadius || 0 }
+    const visualBase = (ratioLocked || !!el.groupId) && (type === 'w' || type === 'h')
+        ? captureVisualStyle(el)
         : null;
     if (type === 'x') el.x = value;
     else if (type === 'y') el.y = value;

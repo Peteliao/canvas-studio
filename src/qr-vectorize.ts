@@ -3,7 +3,7 @@
 import clipping from 'polygon-clipping';
 import {
     QrFill, QrMatrix, QrPathNode, QrPrimitive, QrVectorScene,
-    QR_DEMO_URL, finderPrimitives, isFinderCell, matrixBlockContours, qrMatrix
+    QR_DEMO_URL, circleRing, finderPrimitives, isFinderCell, matrixBlockContours, qrMatrix
 } from './qr-core';
 import type { QrModuleStyle } from './qr-core';
 
@@ -2693,7 +2693,13 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
             const lr = l.ringMidR * scale, lw = l.ringStrokeW * opts.locStrokeScale * scale;
             const ir = l.innerR * scale, haloR = (l.ringMidR + l.ringStrokeW * 0.85) * scale;
             if (!opts.transparent) primitives.push({ kind: 'circle', cx: lx, cy: ly, r: haloR, fill: opts.bgColor });
-            primitives.push({ kind: 'circle', cx: lx, cy: ly, r: lr, fill: 'none', stroke: color, strokeWidth: lw });
+            // 纯填充带内孔闭合曲线替代 stroke 圆环：等比缩小时环宽严格随几何缩放，不会相对变粗
+            primitives.push({
+                kind: 'path',
+                rings: [circleRing(lx, ly, lr + lw / 2), circleRing(lx, ly, Math.max(0.1, lr - lw / 2), true)],
+                fill: color,
+                fillRule: 'evenodd'
+            });
             primitives.push({ kind: 'circle', cx: lx, cy: ly, r: ir, fill: color });
         }
         detail = `太阳码 · 圆点 ${raw.circles.length} · 胶囊 ${raw.capsules.length} · 定位点 ${raw.locators.length} · 标志块 ${raw.emblemPrimitives.length} · D=${scaledD.toFixed(1)}`;

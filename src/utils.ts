@@ -1,7 +1,6 @@
 /* 基础工具：DOM 查询、数值、对话框、文件与图片加载 */
-import { SVG_NS, HEX_RE, POLYGON_POINTS, TYPE_ICONS } from './constants';
+import { SVG_NS, HEX_RE, POLYGON_POINTS, TYPE_ICONS, imageCache } from './constants';
 import type { ElementType, GradientStop } from './types';
-import { imageCache } from './state';
 
 export function $<T extends HTMLElement = HTMLElement>(id: string): T {
     const el = document.getElementById(id);
