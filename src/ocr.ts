@@ -24,6 +24,7 @@ import type {
     OcrRecItem, OcrRecParams, OcrSceneResult, OcrTier, OcrVisualStyle
 } from './ocr-core';
 import type { OcrWorkerRequest, OcrWorkerResponse } from './ocr-worker';
+import { chunkedModelExists, fetchChunkedModel } from './ocr-model-chunks';
 import type { CanvasElement } from './types';
 import type { Pair, Quad } from './ocr-core';
 
@@ -190,6 +191,7 @@ export async function saveOcrModel(tier: OcrTier, kind: ModelKind, data: ArrayBu
         const m = w.mounted[tier] || (w.mounted[tier] = {});
         m[kind] = data as ArrayBuffer;
     }
+    availTiersPromise = null;
     updateModelStatus();
 }
 
@@ -198,7 +200,7 @@ async function readCachedModel(tier: OcrTier, kind: ModelKind): Promise<ArrayBuf
     return (await dbGetModel(key)) || (await opfsGetModel(key));
 }
 
-/** 静态内置 → IndexedDB/OPFS 缓存 → null（提示挂载） */
+/** 静态内置（优先分片清单）→ IndexedDB/OPFS 缓存 → null（提示挂载） */
 async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: ArrayBuffer | string; source: ModelSource } | null> {
     const mounted = kind !== 'dict' ? w.mounted[tier]?.[kind] : undefined;
     if (mounted) return { data: mounted, source: 'mounted' };
@@ -206,6 +208,14 @@ async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: Arr
         ? (tier === 'tiny' ? './ocr/models/tiny/dict.txt' : './ocr/ppocrv6_dict.txt')
         : `./ocr/models/${tier}/${kind}.onnx`;
     try {
+        if (kind !== 'dict') {
+            const merged = await fetchChunkedModel({
+                basePath: path,
+                resolveUrl: resUrl,
+                onProgress: (loaded, total) => setStatus(`正在下载 ${TIER_INFO[tier].label} ${kind === 'det' ? '检测' : '识别'}模型分片 ${loaded}/${total}…`)
+            });
+            if (merged && merged.byteLength > 1024) return { data: merged, source: 'builtin' };
+        }
         const resp = await fetch(resUrl(path));
         if (resp.ok) {
             const ct = resp.headers.get('content-type') || '';
@@ -216,13 +226,14 @@ async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: Arr
                 }
             }
         }
-    } catch { /* 静态缺失，转缓存 */ }
+    } catch (err) { log(`[模型] 静态/分片加载失败：${(err as Error).message}`); }
     const cached = await readCachedModel(tier, kind);
     if (cached) return { data: cached, source: 'cache' };
     return null;
 }
 
 async function staticModelExists(rel: string): Promise<boolean> {
+    if (await chunkedModelExists({ basePath: rel, resolveUrl: resUrl })) return true;
     try {
         const r = await fetch(resUrl(rel), { method: 'HEAD' });
         if (!r.ok) return false;
@@ -232,7 +243,14 @@ async function staticModelExists(rel: string): Promise<boolean> {
     } catch { return false; }
 }
 
+let availTiersPromise: Promise<OcrTier[]> | null = null;
+
 export async function availableTiers(): Promise<OcrTier[]> {
+    if (!availTiersPromise) availTiersPromise = detectAvailableTiers();
+    return availTiersPromise;
+}
+
+async function detectAvailableTiers(): Promise<OcrTier[]> {
     const out: OcrTier[] = [];
     for (const t of ['tiny', 'small', 'medium'] as OcrTier[]) {
         const detOk = await staticModelExists(`./ocr/models/${t}/det.onnx`) || !!(await readCachedModel(t, 'det'));
