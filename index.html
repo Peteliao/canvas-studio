@@ -2004,7 +2004,7 @@
 <div id="aboutModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="aboutModalTitle">
   <div class="modal-content dialog-content">
     <div class="modal-head"><h3 id="aboutModalTitle"><svg class="ic"><use href="#i-info"/></svg> 关于</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="aboutModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
-    <p class="dialog-text">Canvas Studio 是一款纯前端、完全离线的画布设计编辑器（仅打包 3 个轻量运行时依赖）。所有图标、字体、裁剪、压缩与导出能力均在本地实现，不发起任何外部网络请求。数据保存在浏览器本地，可随时导出为 .canvas 项目文件备份。</p>
+    <p class="dialog-text">Canvas Studio 是一款纯前端画布设计编辑器（4 个运行时依赖，PSD 解码与 ONNX 推理均按需加载）。图标、字体、裁剪、压缩、导出与 PP-OCRv6 文字识别全部在本地完成，不上传图片或文档；OCR 模型首次使用时从同源静态资源分片下载并校验，下载后可离线使用。数据保存在浏览器本地，可随时导出为 .canvas 或 .cstudio 项目包备份。</p>
     <div class="modal-btns"><button type="button" class="btn-primary pill" data-act="closeModal" data-arg="aboutModal">关闭</button></div>
   </div>
 </div>
