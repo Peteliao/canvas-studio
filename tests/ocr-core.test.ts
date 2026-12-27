@@ -9,7 +9,7 @@ import {
     recognizeTableStructure, classifyDocumentScene, SCENE_META, buildHybridDocument,
     buildRecBatchTensor, analyzeImageComplexityPixels, groupRecBatches, buildDetTensorCHW,
     buildRecTensorCHW, pointInQuad, clusterBoxesToParagraphs, findBottomUncoveredInk,
-    boxScoreFast, connectedComponents8
+    boxScoreFast, connectedComponents8, preClassifyImagePixels
 } from '../src/ocr-core';
 import type { OcrBox, OcrPostResult, OcrRecItem, Pair, Quad } from '../src/ocr-core';
 
@@ -634,5 +634,161 @@ describe('全链路性能优化的精度等价性', () => {
         for (let y = 2; y <= 5; y++) for (let x = 2; x <= 5; x++) bin[y * 10 + x] = 1;
         expect(connectedComponents8(bin, 10, 10)).toHaveLength(1);
         expect(connectedComponents8(bin, 10, 10)[0].count).toBe(16);
+    });
+});
+
+describe('真实中英文场景识别与视觉预判', () => {
+    const white = (w: number, h: number): Uint8ClampedArray => new Uint8ClampedArray(w * h * 4).fill(255);
+    const solid = (w: number, h: number, r: number, g: number, b: number): Uint8ClampedArray => {
+        const a = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < a.length; i += 4) { a[i] = r; a[i + 1] = g; a[i + 2] = b; a[i + 3] = 255; }
+        return a;
+    };
+    const drawLine = (rgba: Uint8ClampedArray, w: number, x0: number, y0: number, x1: number, y1: number,
+        color: [number, number, number]): void => {
+        const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+        for (let i = 0; i <= steps; i++) {
+            const x = Math.round(x0 + (x1 - x0) * i / Math.max(1, steps));
+            const y = Math.round(y0 + (y1 - y0) * i / Math.max(1, steps));
+            const p = (y * w + x) * 4;
+            rgba[p] = color[0]; rgba[p + 1] = color[1]; rgba[p + 2] = color[2];
+        }
+    };
+    const makeItems = (lines: string[], w: number, h: number, angle = 0): OcrRecItem[] =>
+        lines.map((text, i) => {
+            const y = Math.round(20 + i * Math.min(40, (h - 40) / Math.max(1, lines.length)));
+            const x = 30, bw = Math.min(w - 60, Math.max(40, text.length * 12)), bh = 22;
+            const quad: Quad = [[x, y], [x + bw, y], [x + bw, y + bh], [x, y + bh]];
+            return {
+                id: i + 1, text, normText: text, score: 0.95, geoScore: 0.95, angle,
+                unclipQuad: quad, rawQuad: quad, w: bw, h: bh, area: bw * bh, detScore: 0.95,
+                recW: bw, T: 4, rotated: false, cropRgba: new Uint8ClampedArray(4), cropW: 1, cropH: 1,
+                chars: [], dropped: false
+            } as unknown as OcrRecItem;
+        });
+    const postOf = (rgba: Uint8ClampedArray, w: number, h: number, lines: string[],
+        extra: Partial<OcrPostResult> = {}, angle = 0): OcrPostResult =>
+        ({ ...postProcessOcr(makeItems(lines, w, h, angle), w, h, DEFAULT_POST_PARAMS, 'small', true, rgba), ...extra });
+
+    it('带浅灰边框的中文增值税发票判为 receipt，不误判 table', () => {
+        const w = 720, h = 560;
+        const rgba = white(w, h);
+        const gray: [number, number, number] = [203, 213, 225]; // #cbd5e1
+        for (let y = 80; y <= 480; y += 80) drawLine(rgba, w, 40, y, 680, y, gray);
+        for (let x = 40; x <= 680; x += 160) drawLine(rgba, w, x, 80, x, 480, gray);
+        const lines = [
+            '增值税电子普通发票', '购买方名称：杭州智绘科技有限公司', '纳税人识别号：91330100MA2XXXXX12',
+            '价税合计（大写）壹仟贰佰元整', '开票日期：2026-12-27', '校验码：12345 67890 11223',
+            '金额 ¥1060.00 税额 ¥60.00', '销售方：某某信息有限公司', '备注：NO.INV-20261227'
+        ];
+        const post = postOf(rgba, w, h, lines);
+        expect(post.entities.some(e => e.type === 'AMOUNT')).toBe(true);
+        expect(classifyDocumentScene(rgba, w, h, post).id).toBe('receipt');
+    });
+
+    it('端正中文名片与倾斜名片均判为 skew，歪拍发票仍判 receipt', () => {
+        const w = 600, h = 360;
+        const rgba = white(w, h);
+        const card = [
+            '张伟  产品总监', '杭州智绘科技有限公司', '电话：13800138000',
+            '邮箱：zhangwei@zhihui.cn', '地址：杭州市西湖区文三路 100 号', '官网：https://www.zhihui.cn'
+        ];
+        expect(classifyDocumentScene(rgba, w, h, postOf(rgba, w, h, card)).id).toBe('skew');
+        expect(classifyDocumentScene(rgba, w, h, postOf(rgba, w, h, card, {}, 6.5)).id).toBe('skew');
+        const tiltedReceipt = [
+            '增值税普通发票', '购买方：杭州某某有限公司', '价税合计 ¥980.00',
+            '开票日期：2026-12-27', '电话：13800138000', '邮箱：finance@example.com'
+        ];
+        expect(classifyDocumentScene(rgba, w, h, postOf(rgba, w, h, tiltedReceipt, {}, 7.2)).id).toBe('receipt');
+    });
+
+    it('中文双栏学术论文（不含 Demo 英文词）判为 twocol', () => {
+        const w = 800, h = 600;
+        const rgba = white(w, h);
+        const lines = [
+            '摘要：本文提出一种基于深度学习的文档版面分析方法',
+            '关键词：目标检测；文本识别；多栏排版；公式抽取',
+            '引言：随着数字化进程加快，自动识别技术成为研究热点',
+            '结论：实验结果表明，改进后的特征提取模块显著提升鲁棒性',
+            '参考文献：[1] 张三. 中文文档分析综述. 计算机学报, 2025',
+            '方法：采用双栏布局与行聚类策略完成阅读顺序重建'
+        ];
+        const post = postOf(rgba, w, h, lines, { colDividers: [400] });
+        expect(classifyDocumentScene(rgba, w, h, post).id).toBe('twocol');
+    });
+
+    it('浅灰边框 Excel 截图可检出网格线且判为 table', () => {
+        const w = 800, h = 600;
+        const rgba = white(w, h);
+        const gray: [number, number, number] = [203, 213, 225];
+        for (let y = 100; y <= 400; y += 60) drawLine(rgba, w, 60, y, 740, y, gray);
+        for (let x = 60; x <= 740; x += 136) drawLine(rgba, w, x, 100, x, 400, gray);
+        const grid = detectTableGridLinesPixels(rgba, w, h);
+        expect(grid.hLines.length).toBeGreaterThanOrEqual(3);
+        expect(grid.vLines.length).toBeGreaterThanOrEqual(3);
+        const cells = [
+            ['序号', '名称', '单价', '数量', '金额'],
+            ['1', '内六角螺丝', '2.50', '10', '25.00'],
+            ['2', '铝合金支架', '18.00', '4', '72.00'],
+            ['3', '橡胶垫片', '0.80', '50', '40.00']
+        ];
+        const rowYs = [100, 160, 220, 280, 340, 400], colXs = [60, 196, 332, 468, 604, 740];
+        const cellItems: OcrRecItem[] = [];
+        let cid = 1;
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 5; c++) {
+            const text = cells[r][c];
+            const x = colXs[c] + 20, y = rowYs[r] + 22, bw = Math.min(100, text.length * 12), bh = 20;
+            const quad: Quad = [[x, y], [x + bw, y], [x + bw, y + bh], [x, y + bh]];
+            cellItems.push({
+                id: cid++, text, normText: text, score: 0.95, geoScore: 0.95, angle: 0,
+                unclipQuad: quad, rawQuad: quad, w: bw, h: bh, area: bw * bh, detScore: 0.95,
+                recW: bw, T: 4, rotated: false, cropRgba: new Uint8ClampedArray(4), cropW: 1, cropH: 1,
+                chars: [], dropped: false
+            } as unknown as OcrRecItem);
+        }
+        const post: OcrPostResult = {
+            ...postProcessOcr(cellItems, w, h, DEFAULT_POST_PARAMS, 'small', true, rgba)
+        };
+        expect(post.tableResult?.method).toBe('bordered');
+        expect(classifyDocumentScene(rgba, w, h, post).id).toBe('table');
+    });
+
+    it('工业铭牌 / PCB 判为 industrial，普通暗色文章不误判', () => {
+        const w = 760, h = 480;
+        const pcb = solid(w, h, 20, 83, 45);
+        const lines = [
+            'MODEL: V6-EDGE-960M', 'LOT: 2026-12-A01', 'INPUT: DC 12V 2A',
+            'SN: PCB-88421', '额定功率 24W 电压 12V', '出厂合格 CE RoHS'
+        ];
+        expect(classifyDocumentScene(pcb, w, h, postOf(pcb, w, h, lines)).id).toBe('industrial');
+        const darkArticle = solid(w, h, 20, 22, 28);
+        const article = [
+            '首先需要理解整个系统在复杂场景下的运行机制与边界条件',
+            '通过大量实验数据可以观察到不同参数组合对最终结果的影响',
+            '本文从数据采集、特征变换与后处理三个层面展开详细讨论'
+        ];
+        expect(classifyDocumentScene(darkArticle, w, h, postOf(darkArticle, w, h, article)).id).not.toBe('industrial');
+    });
+
+    it('工程图纸（含 Ø / C2×45° / 比例 / 长直线）判为 cad', () => {
+        const w = 800, h = 600;
+        const rgba = white(w, h);
+        const dark: [number, number, number] = [30, 30, 30];
+        for (let y = 60; y <= 540; y += 160) drawLine(rgba, w, 40, y, 760, y, dark);
+        for (let x = 40; x <= 760; x += 240) drawLine(rgba, w, x, 60, x, 540, dark);
+        const lines = [
+            'Ø20±0.05', 'C2×45°', '比例 1:2', '图号 DWG-1024',
+            'Ra 3.2', '剖面 A-A', '公差 ±0.1', '技术要求：未注倒角 C1'
+        ];
+        const post = postOf(rgba, w, h, lines);
+        expect(classifyDocumentScene(rgba, w, h, post).id).toBe('cad');
+        // 预判阶段应毫秒级给出 CAD 线稿初判（取 20 次热态均值，排除首次 JIT 编译抖动）
+        preClassifyImagePixels(rgba, w, h);
+        const t0 = performance.now();
+        let pre = preClassifyImagePixels(rgba, w, h);
+        for (let i = 0; i < 19; i++) pre = preClassifyImagePixels(rgba, w, h);
+        const avgMs = (performance.now() - t0) / 20;
+        expect(pre.id).toBe('cad');
+        expect(avgMs).toBeLessThan(4);
     });
 });

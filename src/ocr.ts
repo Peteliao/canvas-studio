@@ -17,8 +17,9 @@ import { loadImage, toast } from './utils';
 import {
     analyzeImageComplexityPixels, bboxOfQuad, classifyDocumentScene, clusterBoxesToParagraphs,
     DEFAULT_DET_PARAMS, DEFAULT_POST_PARAMS, DEFAULT_REC_PARAMS, eraseTextRegions,
-    evaluatePipelineQuality, postProcessOcr, sampleTextStyle, SCENE_META, TIER_INFO, toHalfWidth
+    evaluatePipelineQuality, postProcessOcr, preClassifyImagePixels, sampleTextStyle, SCENE_META, TIER_INFO, toHalfWidth
 } from './ocr-core';
+import type { OcrSceneId, PreClassifyResult } from './ocr-core';
 import type {
     OcrBox, OcrDetParams, OcrParagraphRegion, OcrPostParams, OcrPostResult,
     OcrRecItem, OcrRecParams, OcrSceneResult, OcrTier, OcrVisualStyle
@@ -44,6 +45,9 @@ interface OcrWorkState {
     tier: OcrTier;
     autoReason: string;
     autoScene: OcrSceneResult | null;
+    preScene: PreClassifyResult | null;
+    manualScene: OcrSceneId | null;
+    sceneMs: number;
     autoRoutePending: boolean;
     activeStage: 1 | 2 | 3 | null;
     activeLayer: 'raw' | 'prob' | 'binary';
@@ -58,6 +62,7 @@ interface OcrWorkState {
     showCols: boolean;
     showTable: boolean;
     showCad: boolean;
+    cadLayerRequested: boolean;
     cad: OcrCadResult | null;
     mergeParagraphs: boolean;
     recursiveEnabled: boolean;
@@ -88,11 +93,12 @@ initialBlankCanvas.height = 0;
 const w: OcrWorkState = {
     open: false, srcCanvas: initialBlankCanvas,
     sourceElId: null, sourceAssetId: null, sampleId: 'receipt',
-    tierMode: 'auto', tier: 'small', autoReason: '', autoScene: null, autoRoutePending: true,
+    tierMode: 'auto', tier: 'small', autoReason: '', autoScene: null, preScene: null,
+    manualScene: null, sceneMs: 0, autoRoutePending: true,
     activeStage: null, activeLayer: 'raw',
     outTab: 'text', quickMode: 'list', quickSearch: '', zoom: 1, selectedIdx: -1,
     showPoly: false, showUnclip: true, showOrder: true, showCols: true, showTable: true,
-    showCad: true, cad: null,
+    showCad: true, cadLayerRequested: false, cad: null,
     mergeParagraphs: false, recursiveEnabled: true,
     detParams: { ...DEFAULT_DET_PARAMS }, recParams: { ...DEFAULT_REC_PARAMS }, postParams: { ...DEFAULT_POST_PARAMS },
     det: { probMap: null, padW: 0, padH: 0, resizeW: 0, resizeH: 0, scaleX: 1, scaleY: 1, boxes: [], funnel: { cc: 0, sizeOk: 0, scoreOk: 0, final: 0 }, tiles: 1 },
@@ -724,8 +730,76 @@ function setSourceCanvas(canvas: HTMLCanvasElement, opts: { sampleId?: string; s
     w.cad = null;
     cadCache = null;
     w.autoScene = null;
+    w.manualScene = null;
+    w.sceneMs = 0;
+    w.cadLayerRequested = false;
     w.autoRoutePending = true;
+    // 上传瞬间毫秒级视觉预判：在 ONNX 检测开始前即给出初判类型
+    try {
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (ctx && canvas.width && canvas.height) {
+            const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            w.preScene = preClassifyImagePixels(rgba, canvas.width, canvas.height);
+        } else w.preScene = null;
+    } catch { w.preScene = null; }
+    showSceneBadge();
     updateModelStatus();
+}
+
+/** 毫秒级预判结果即时展示在场景徽章 */
+function showSceneBadge(): void {
+    const badge = elById('ocrSceneBadge');
+    if (!badge) return;
+    const sc = w.autoScene;
+    const pre = w.preScene;
+    if (sc) {
+        const parts: string[] = [];
+        const pr = w.post;
+        if (pr) {
+            const textCount = pr.hybridBlocks.filter(b => b.type === 'text').reduce((s, b) => s + (b.lines?.length || 0), 0);
+            if (textCount) parts.push(`${textCount} 行文字`);
+            if (pr.tableResult) parts.push(`表格 ${pr.tableResult.nRows}×${pr.tableResult.nCols}`);
+            if (pr.colDividers.length) parts.push(`${pr.colDividers.length + 1} 栏`);
+            if (w.det.tiles > 1) parts.push(`${w.det.tiles} 段长图`);
+        }
+        if (w.cad && (w.cad.lines.length || w.cad.rects.length || w.cad.circles.length)) {
+            parts.push(`CAD ${w.cad.solidCount}实线/${w.cad.circles.length}圆/${w.cad.rects.length}框`);
+        }
+        const label = document.createElement('span');
+        label.className = 'ocr-scene-label';
+        label.textContent = `智能识别: ${sc.label} (${Math.round(sc.conf * 100)}%)`;
+        const meta = document.createElement('span');
+        meta.className = 'ocr-scene-meta';
+        meta.textContent = ` · ${sc.reason}${w.sceneMs > 0 ? ` · ${w.sceneMs.toFixed(1)}ms` : ''}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
+        label.appendChild(meta);
+        const conf = document.createElement('span');
+        conf.className = 'ocr-scene-conf';
+        conf.textContent = w.manualScene ? '手动指定' : '自动';
+        badge.textContent = '';
+        badge.append(label, conf);
+    } else if (pre) {
+        const label = document.createElement('span');
+        label.className = 'ocr-scene-label';
+        label.textContent = `预判中 · 初判 ${pre.label} (${Math.round(pre.conf * 100)}%)`;
+        const meta = document.createElement('span');
+        meta.className = 'ocr-scene-meta';
+        meta.textContent = ` · ${pre.hint} · ${pre.ms.toFixed(1)}ms`;
+        label.appendChild(meta);
+        const conf = document.createElement('span');
+        conf.className = 'ocr-scene-conf';
+        conf.textContent = '待识别';
+        badge.textContent = '';
+        badge.append(label, conf);
+    } else {
+        badge.textContent = '';
+        const span = document.createElement('span');
+        span.textContent = '混合版面: 待解析';
+        badge.append(span);
+    }
+    document.querySelectorAll<HTMLElement>('#ocrSceneSwitch .ocr-scene-chip').forEach(btn => {
+        const id = btn.dataset.scene;
+        btn.classList.toggle('active', id === (w.manualScene || 'auto') || (!w.manualScene && id === 'auto'));
+    });
 }
 
 /** 智能场景自动预设路由：仅在新图片载入时应用，手动切换标签不被覆盖 */
@@ -931,7 +1005,8 @@ function computeCadIfNeeded(rgba: Uint8ClampedArray, sw: number, sh: number, pos
     const key = currentCadKey(sw, sh);
     if (!force && cadCache?.key === key) { w.cad = cadCache.result; return; }
     const cadText = post.orderedItems.map(it => it.normText || it.text).join('\n');
-    const wanted = force || w.autoScene?.id === 'cad' || w.outTab === 'cad' || cadAnnotationHitCount(cadText) >= 1;
+    const wanted = force || w.autoScene?.id === 'cad' || w.outTab === 'cad' || w.cadLayerRequested
+        || cadAnnotationHitCount(cadText) >= 1;
     if (!wanted) { w.cad = null; return; }
     const result = post.orderedItems.length || w.rec.items.length
         ? analyzeCadDrawing(rgba, sw, sh, post.orderedItems.length ? post.orderedItems : w.rec.items)
@@ -957,8 +1032,16 @@ function runStage3(): void {
     }
     w.post = post;
     w.paragraphs = clusterBoxesToParagraphs(w.rec.items, sw, sh, w.postParams, rgba, post);
-    w.autoScene = classifyDocumentScene(rgba, sw, sh, post);
-    log(`[智能场景] 识别为「${w.autoScene.label}」(${Math.round(w.autoScene.conf * 100)}% · ${w.autoScene.reason})`);
+    const tScene = performance.now();
+    if (w.manualScene) {
+        const id = w.manualScene;
+        const scores = Object.fromEntries((Object.keys(SCENE_META) as OcrSceneId[]).map(k => [k, k === id ? 1 : 0])) as Record<OcrSceneId, number>;
+        w.autoScene = { id, label: SCENE_META[id].label, conf: 1, reason: '手动切换', scores };
+    } else {
+        w.autoScene = classifyDocumentScene(rgba, sw, sh, post);
+    }
+    w.sceneMs = performance.now() - tScene;
+    log(`[智能场景] 识别为「${w.autoScene.label}」(${Math.round(w.autoScene.conf * 100)}% · ${w.autoScene.reason} · ${w.sceneMs.toFixed(1)}ms)`);
     computeCadIfNeeded(rgba, sw, sh, post);
     if (w.selectedIdx < 0 || w.selectedIdx >= w.rec.items.length) w.selectedIdx = w.rec.items.length ? 0 : -1;
     renderOcrWorkbench();
@@ -1451,44 +1534,7 @@ function renderOcrResults(): void {
     }
     const logBox = elById('ocrLogBox');
     if (logBox) logBox.textContent = w.logs.join('\n');
-    const sceneBadge = elById('ocrSceneBadge');
-    if (sceneBadge) {
-        sceneBadge.textContent = '';
-        const pr = w.post;
-        const sc = w.autoScene;
-        const parts: string[] = [];
-        if (pr) {
-            const textCount = pr.hybridBlocks.filter(b => b.type === 'text').reduce((s, b) => s + (b.lines?.length || 0), 0);
-            if (textCount) parts.push(`${textCount} 行文字`);
-            if (pr.tableResult) parts.push(`1 个表格(${pr.tableResult.nRows}×${pr.tableResult.nCols})`);
-            if (pr.colDividers.length) parts.push(`${pr.colDividers.length + 1} 栏`);
-            if (Math.abs(pr.skewDeg) >= 2.5) parts.push(`倾斜 ${pr.skewDeg.toFixed(1)}°`);
-            if (w.det.tiles > 1) parts.push(`${w.det.tiles} 段长图`);
-        }
-        if (w.cad && (w.cad.lines.length || w.cad.rects.length || w.cad.circles.length)) {
-            parts.push(`CAD ${w.cad.solidCount}实线/${w.cad.dashedCount}虚线/${w.cad.diagCount}斜线/${w.cad.circles.length}圆/${w.cad.rects.length}框`);
-        }
-        const left = document.createElement('span');
-        if (sc) {
-            left.className = 'ocr-scene-label';
-            left.textContent = `智能场景: ${sc.label} (${sc.reason})`;
-            if (parts.length) {
-                const sub = document.createElement('span');
-                sub.className = 'ocr-scene-meta';
-                sub.textContent = ` · 混合版面: ${parts.join(' · ')}`;
-                left.appendChild(sub);
-            }
-        } else {
-            left.textContent = '混合版面: ';
-            const b = document.createElement('b');
-            b.textContent = parts.length ? parts.join(' · ') : '待解析';
-            left.appendChild(b);
-        }
-        const conf = document.createElement('span');
-        conf.className = 'ocr-scene-conf';
-        conf.textContent = sc ? `${Math.round(sc.conf * 100)}%` : '自动解析';
-        sceneBadge.append(left, conf);
-    }
+    showSceneBadge();
 }
 
 export function renderOcrWorkbench(): void {
@@ -2110,7 +2156,23 @@ function bindOcrEventsOnce(): void {
             w.showCols = !!elById<HTMLInputElement>('chkOcrCols')?.checked;
             w.showTable = !!elById<HTMLInputElement>('chkOcrTable')?.checked;
             w.showCad = !!elById<HTMLInputElement>('chkOcrCad')?.checked;
+            if (w.showCad) {
+                w.cadLayerRequested = true;
+                if (w.post) ensureCadComputed();
+            }
             drawOcrPreview();
+        });
+    });
+    // 场景手动切换胶囊：仅重排 Stage3 并更新预览，不重跑 ONNX 检测与识别
+    modal.querySelectorAll<HTMLElement>('#ocrSceneSwitch .ocr-scene-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const target = btn.dataset.scene;
+            if (!target || !w.post) return;
+            w.manualScene = target === 'auto' ? null : target as OcrSceneId;
+            if (w.manualScene === 'cad') w.cadLayerRequested = true;
+            runStage3();
+            if (w.autoScene) applySceneRecommendation(w.autoScene);
+            renderOcrWorkbench();
         });
     });
     elById('ocrZoomIn')?.addEventListener('click', () => { w.zoom = Math.min(2.5, w.zoom + 0.2); drawOcrPreview(); });

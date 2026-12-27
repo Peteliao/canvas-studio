@@ -1101,16 +1101,53 @@ export function detectTableGridLinesPixels(
 ): { hLines: number[]; vLines: number[] } {
     const scale = Math.min(1, maxDim / Math.max(origW, origH));
     const sw = Math.max(2, Math.round(origW * scale)), sh = Math.max(2, Math.round(origH * scale));
-    const dark = new Uint8Array(sw * sh);
+    // 原图缩略亮度：除深色线外，增加与局部邻域均值对比，捕获微信截图 / Excel 浅灰细边框（#cbd5e1）
+    const lumMap = new Float32Array(sw * sh);
     for (let y = 0; y < sh; y++) {
         const sy = Math.min(origH - 1, Math.floor(y / scale));
         for (let x = 0; x < sw; x++) {
             const sx = Math.min(origW - 1, Math.floor(x / scale));
             const i = (sy * origW + sx) * 4;
-            const lum = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
-            dark[y * sw + x] = lum < 175 ? 1 : 0;
+            lumMap[y * sw + x] = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
         }
     }
+    const rad = 3;
+    const dark = new Uint8Array(sw * sh);
+    for (let y = 0; y < sh; y++) {
+        const row = y * sw;
+        for (let x = 0; x < sw; x++) {
+            const lum = lumMap[row + x];
+            if (lum < 175) { dark[row + x] = 1; continue; }
+            if (lum >= 245) continue;
+            let hSum = 0, hCnt = 0, vSum = 0, vCnt = 0;
+            for (let d = -rad; d <= rad; d++) {
+                const nx = x + d;
+                if (nx >= 0 && nx < sw) { hSum += lumMap[row + nx]; hCnt++; }
+                const ny = y + d;
+                if (ny >= 0 && ny < sh) { vSum += lumMap[ny * sw + x]; vCnt++; }
+            }
+            const hMean = hSum / Math.max(1, hCnt), vMean = vSum / Math.max(1, vCnt);
+            if (hMean - lum > 18 || vMean - lum > 18) dark[row + x] = 1;
+        }
+    }
+    // 填充横线与竖线交叉处被邻域均值抵消的 ≤2px 断点，避免交叉点斩断长游程
+    const src = dark.slice();
+    for (let y = 0; y < sh; y++) {
+        const row = y * sw;
+        for (let x = 2; x < sw - 2; x++) {
+            if (src[row + x]) continue;
+            if (src[row + x - 1] && src[row + x + 1]) dark[row + x] = 1;
+            else if (src[row + x - 2] && src[row + x - 1] && src[row + x + 1] && src[row + x + 2]) dark[row + x] = 1;
+        }
+    }
+    for (let x = 0; x < sw; x++) {
+        for (let y = 2; y < sh - 2; y++) {
+            if (src[y * sw + x]) continue;
+            if (src[(y - 1) * sw + x] && src[(y + 1) * sw + x]) dark[y * sw + x] = 1;
+            else if (src[(y - 2) * sw + x] && src[(y - 1) * sw + x] && src[(y + 1) * sw + x] && src[(y + 2) * sw + x]) dark[y * sw + x] = 1;
+        }
+    }
+
     const minHRun = Math.max(80, Math.round(sw * 0.32));
     const hRawYs: number[] = [];
     for (let y = 0; y < sh; y++) {
@@ -1594,48 +1631,127 @@ export const SCENE_META: Record<OcrSceneId, OcrScenePreset> = {
     general:    { label: '通用文档', outTab: 'text',  quickMode: 'full', showTable: false }
 };
 
-/**
- * 多特征加权场景识别：像素亮度/工业底色 + 表格/分栏/倾角几何结构 + 轻量语义正则。
- * 纯像素采样（下采样网格 O(1)），无 DOM 依赖，主线程 / Worker / 单测共用。
- */
-export function classifyDocumentScene(
-    rgba: Uint8ClampedArray, w: number, h: number, post: OcrPostResult
-): OcrSceneResult {
+export interface PreClassifyResult {
+    id: OcrSceneId;
+    label: string;
+    conf: number;
+    hint: string;
+    ms: number;
+}
+
+/** 上传瞬间毫秒级视觉预判（160px 缩略网格，<4ms）：只提取底色、长直线与网格密度，不跑重型分析 */
+export function preClassifyImagePixels(rgba: Uint8ClampedArray, w: number, h: number): PreClassifyResult {
+    const t0 = performance.now();
+    const sw = Math.min(160, Math.max(16, w));
+    const sh = Math.min(160, Math.max(16, Math.round(h * (sw / Math.max(1, w)))));
     const aspect = h / Math.max(1, w);
-    const sw = Math.min(180, w), sh = Math.max(48, Math.min(260, Math.round(h * (sw / Math.max(1, w)))));
-    let lumSum = 0, greenDarkCount = 0;
-    const total = sw * sh;
-    const lums = new Float32Array(total);
+    let lumSum = 0, industrialBg = 0, inkCount = 0;
+    const lums = new Float32Array(sw * sh);
+    const sxLut = new Int32Array(sw), syLut = new Int32Array(sh);
+    for (let x = 0; x < sw; x++) sxLut[x] = Math.min(w - 1, Math.floor(x * w / sw));
+    for (let y = 0; y < sh; y++) syLut[y] = Math.min(h - 1, Math.floor(y * h / sh));
     for (let y = 0; y < sh; y++) {
-        const sy = Math.min(h - 1, Math.floor(y * h / sh));
+        const sy = syLut[y];
         for (let x = 0; x < sw; x++) {
-            const sx = Math.min(w - 1, Math.floor(x * w / sw));
+            const sx = sxLut[x];
             const i = (sy * w + sx) * 4;
             const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
             const lum = 0.299 * r + 0.587 * g + 0.114 * b;
             lums[y * sw + x] = lum;
             lumSum += lum;
-            if (lum < 120 || (g > r + 18 && g > b + 15)) greenDarkCount++;
+            if (lum < 120 || (g > r + 18 && g > b + 12) || (b > r + 18 && b > g + 10)) industrialBg++;
+            if (lum < 150) inkCount++;
         }
     }
-    const avgLum = lumSum / Math.max(1, total);
-    const industrialBgRatio = greenDarkCount / Math.max(1, total);
-    // CAD 线稿特征：大量长直 H/V 连续笔画 + 工程标注（Ø / R / C2×45° / Ra / DWG）
+    const avgLum = lumSum / Math.max(1, sw * sh);
     const darkBg = avgLum < 115;
     const inkAt = (i: number): boolean => darkBg ? lums[i] > 120 : lums[i] < 150;
-    let longH = 0, longV = 0;
+    let longH = 0, longV = 0, gridHits = 0;
+    const hThresh = Math.floor(sw * 0.42), vThresh = Math.floor(sh * 0.42);
     for (let y = 0; y < sh; y++) {
         let run = 0;
         for (let x = 0; x < sw; x++) {
             run = inkAt(y * sw + x) ? run + 1 : 0;
-            if (run === Math.floor(sw * 0.42)) { longH++; run = 0; }
+            if (run === hThresh) { longH++; run = 0; }
         }
     }
     for (let x = 0; x < sw; x++) {
         let run = 0;
         for (let y = 0; y < sh; y++) {
             run = inkAt(y * sw + x) ? run + 1 : 0;
-            if (run === Math.floor(sh * 0.42)) { longV++; run = 0; }
+            if (run === vThresh) { longV++; run = 0; }
+        }
+    }
+    gridHits = longH + longV;
+    const bgRatio = industrialBg / Math.max(1, sw * sh);
+    const inkRatio = inkCount / Math.max(1, sw * sh);
+    let id: OcrSceneId = 'general', conf = 0.45, hint = '视觉初判';
+    if (gridHits >= 6 && longH >= 2 && longV >= 2 && inkRatio < 0.35) {
+        id = 'cad'; conf = 0.62; hint = `线稿 ${gridHits} 条长直线`;
+    } else if (bgRatio > 0.35 && aspect < 2.4) {
+        id = 'industrial'; conf = 0.58; hint = '工业底色特征';
+    } else if (gridHits >= 6 && aspect < 2.4) {
+        id = 'table'; conf = 0.52; hint = '疑似网格版面';
+    } else if (aspect > 2.35) {
+        id = 'longpage'; conf = 0.55; hint = `超长图 1:${aspect.toFixed(1)}`;
+    }
+    return { id, label: SCENE_META[id].label, conf, hint, ms: performance.now() - t0 };
+}
+
+// 真实中英文场景高频词（不依赖任何演示样本硬编码词）
+const RE_RECEIPT = /发票|税号|纳税人|价税合计|校验码|开票|购买方|销售方|收据|小票|实付|单号|流水号|收银|找零|合计金额|税额|Invoice|Tax|Subtotal|Total|Receipt|VAT|¥|￥/gi;
+const RE_CARD = /电话|手机|邮箱|地址|官网|微信|经理|总监|工程师|顾问|创始人|有限公司|Tel|Mobile|Email|Web|CEO|Founder|Co\.|Ltd/gi;
+const RE_PAPER = /摘要|关键词|引言|结论|参考文献|公式|Abstract|Introduction|Method|Conclusion|References|Figure|Table|arXiv|DOI/gi;
+const RE_INDUSTRIAL = /PCB|MCU|VCC|GND|GPIO|UART|SPI|I2C|MODEL|LOT|INPUT|OUTPUT|MFG|\bSN\b|DC\s?\d+V|AC\s?\d+V|IP\d+|CE|RoHS|型号|规格|批次|序列号|额定|功率|电压|电流|出厂|合格/gi;
+const RE_CAD_EXTRA = /图号|比例|公差|剖面|粗糙度|倒角|DWG|SCALE|REV|Ø|Φ|φ|R\d+|M\d+|C\d+×|Ra\s?\d|±\s?\d/gi;
+const countMatches = (text: string, re: RegExp): number => (text.match(re) || []).length;
+
+/**
+ * 两段式场景识别的第二段：基于轻量像素统计 + 已完成的 Stage3 表格/分栏/实体与真实中英文词频加权。
+ * 多特征互斥规则防止带边框发票误判表格、歪拍发票误判名片、规整表格误判 CAD；耗时 < 2ms。
+ */
+export function classifyDocumentScene(
+    rgba: Uint8ClampedArray, w: number, h: number, post: OcrPostResult
+): OcrSceneResult {
+    const aspect = h / Math.max(1, w);
+    const sw = Math.min(160, w), sh = Math.max(48, Math.min(200, Math.round(h * (sw / Math.max(1, w)))));
+    let lumSum = 0, industrialBgCount = 0;
+    const total = sw * sh;
+    const lums = new Float32Array(total);
+    const sxLut = new Int32Array(sw), syLut = new Int32Array(sh);
+    for (let x = 0; x < sw; x++) sxLut[x] = Math.min(w - 1, Math.floor(x * w / sw));
+    for (let y = 0; y < sh; y++) syLut[y] = Math.min(h - 1, Math.floor(y * h / sh));
+    for (let y = 0; y < sh; y++) {
+        const sy = syLut[y];
+        for (let x = 0; x < sw; x++) {
+            const sx = sxLut[x];
+            const i = (sy * w + sx) * 4;
+            const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            lums[y * sw + x] = lum;
+            lumSum += lum;
+            // 绿油 / 蓝油 / 黑色 PCB 基底
+            if (lum < 110 || (g > r + 18 && g > b + 12) || (b > r + 18 && b > g + 10)) industrialBgCount++;
+        }
+    }
+    const avgLum = lumSum / Math.max(1, total);
+    const industrialBgRatio = industrialBgCount / Math.max(1, total);
+    const darkBg = avgLum < 115;
+    const inkAt = (i: number): boolean => darkBg ? lums[i] > 120 : lums[i] < 150;
+    let longH = 0, longV = 0;
+    const hThresh = Math.floor(sw * 0.42), vThresh = Math.floor(sh * 0.42);
+    for (let y = 0; y < sh; y++) {
+        let run = 0;
+        for (let x = 0; x < sw; x++) {
+            run = inkAt(y * sw + x) ? run + 1 : 0;
+            if (run === hThresh) { longH++; run = 0; }
+        }
+    }
+    for (let x = 0; x < sw; x++) {
+        let run = 0;
+        for (let y = 0; y < sh; y++) {
+            run = inkAt(y * sw + x) ? run + 1 : 0;
+            if (run === vThresh) { longV++; run = 0; }
         }
     }
     const cadLineScore = longH + longV;
@@ -1644,33 +1760,64 @@ export function classifyDocumentScene(
     const skewDeg = Math.abs(post.skewDeg || 0);
     const colCount = post.colDividers.length + 1;
     const txt = post.plainText || '';
-    const receiptHits = (txt.match(/发票|税|合计|金额|开票|购买方|¥|￥|验真|NO\./g) || []).length;
-    const indHits = (txt.match(/MODEL|LOT|INPUT|MFG|SN:|PCB|DC\s?\d+V|QC-PASS/gi) || []).length;
-    const paperHits = (txt.match(/arxiv|abstract|architecture|post-processing|1\.|2\.|ref:/gi) || []).length;
+    const items = post.orderedItems;
+    const avgChars = items.length ? items.reduce((s, it) => s + (it.normText || it.text || '').length, 0) / items.length : 0;
+    const entityTypes = new Set(post.entities.map(e => e.type));
+    const hasAmount = entityTypes.has('AMOUNT'), hasDate = entityTypes.has('DATE'), hasSerial = entityTypes.has('SERIAL');
+    const hasContact = entityTypes.has('EMAIL') || entityTypes.has('PHONE') || entityTypes.has('URL');
 
-    const cadHits = cadAnnotationHitCount(txt);
+    const receiptHits = countMatches(txt, RE_RECEIPT);
+    const cardHits = countMatches(txt, RE_CARD);
+    const paperHits = countMatches(txt, RE_PAPER);
+    const indHits = countMatches(txt, RE_INDUSTRIAL);
+    const cadHits = cadAnnotationHitCount(txt) + countMatches(txt, RE_CAD_EXTRA);
+    const strongReceipt = receiptHits >= 2 || (receiptHits >= 1 && hasAmount);
+    const regularTable = !!tb && tb.nRows >= 3 && tb.nCols >= 3 && tb.filledCount >= 6;
+    const avgCellChars = tb && tb.filledCount > 0
+        ? tb.matrix.flat().reduce((s, c) => s + c.text.length, 0) / tb.filledCount : 0;
+
     const scores: Record<OcrSceneId, number> = {
-        cad:        (cadHits >= 2 ? Math.min(0.88, 0.42 + cadHits * 0.11) : 0) + Math.min(0.24, cadLineScore * 0.018),
-        table:      (tb && tb.method === 'bordered' ? 0.72 : (tb ? 0.42 : 0)) + (tb ? Math.min(0.26, (tb.nRows * tb.nCols) / 140) : 0),
-        receipt:    Math.min(0.75, receiptHits * 0.18) + (post.entities.some(e => e.type === 'AMOUNT') ? 0.22 : 0),
-        twocol:     (colCount >= 2 ? 0.56 : 0) + Math.min(0.32, paperHits * 0.12),
-        skew:       skewDeg >= 3.2 ? Math.min(0.92, 0.48 + skewDeg * 0.045) : 0,
-        industrial: (industrialBgRatio > 0.28 ? 0.48 : (avgLum < 125 ? 0.35 : 0)) + Math.min(0.46, indHits * 0.16),
-        longpage:   aspect > 2.35 ? Math.min(0.90, 0.62 + (aspect - 2.35) * 0.05) : 0,
-        general:    0.30
+        receipt: strongReceipt
+            ? Math.min(0.96, 0.78 + Math.min(0.14, receiptHits * 0.03) + (hasAmount ? 0.05 : 0) + (hasDate ? 0.02 : 0) + (hasSerial ? 0.02 : 0))
+            : Math.min(0.55, receiptHits * 0.22 + (hasAmount ? 0.18 : 0)),
+        table: tb
+            ? (tb.method === 'bordered' ? 0.66 : 0.42) + (tb.filledCount >= 4 ? 0.10 : 0)
+                + Math.min(0.16, (tb.nRows * tb.nCols) / 120) + (avgCellChars > 0 && avgCellChars <= 12 ? 0.06 : 0)
+            : 0,
+        twocol: (colCount >= 2 ? 0.52 + Math.min(0.12, (colCount - 1) * 0.06) : 0)
+            + Math.min(0.34, paperHits * 0.12) + (avgChars >= 20 ? 0.08 : 0),
+        skew: (cardHits >= 1 || (hasContact && items.length > 0 && items.length <= 22))
+            ? Math.min(0.92, 0.55 + Math.min(0.22, cardHits * 0.07) + (hasContact ? 0.08 : 0)
+                + (items.length >= 3 && items.length <= 22 ? 0.06 : 0) + (skewDeg >= 2.5 ? Math.min(0.18, (skewDeg - 2.5) * 0.04) : 0))
+            : (skewDeg >= 3.2 ? Math.min(0.92, 0.48 + skewDeg * 0.045) : 0),
+        industrial: ((industrialBgRatio > 0.28 ? 0.45 : (avgLum < 125 ? 0.20 : 0))
+            + Math.min(0.42, indHits * 0.11) + (avgChars > 0 && avgChars <= 22 ? 0.08 : 0)
+            + (/[A-Z]{2,}\d{2,}|[A-Z]\d{3,}/.test(txt) ? 0.05 : 0))
+            * (avgChars > 35 ? 0.35 : 1) * (avgLum < 125 && indHits === 0 ? 0.2 : 1),
+        cad: ((cadHits >= 1 ? Math.min(0.68, 0.42 + Math.min(0.26, cadHits * 0.08)) : 0)
+            + Math.min(0.26, cadLineScore * 0.02) + (items.length > 0 && avgChars <= 14 ? 0.06 : 0)),
+        longpage: aspect > 2.35 ? Math.min(0.90, 0.62 + (aspect - 2.35) * 0.05) : 0,
+        general: 0.30
     };
+    // 场景互斥：强发票抑制普通表格与 CAD；强表格 / CAD 抑制名片；规整表格与强发票抑制 CAD
+    if (strongReceipt) { scores.table *= 0.30; scores.cad *= 0.25; scores.skew *= 0.30; scores.twocol *= 0.4; }
+    if (regularTable) { scores.skew *= 0.35; scores.cad *= 0.35; }
+    if (tb && tb.method === 'bordered') scores.skew *= 0.45;
+    if (scores.cad >= 0.65 && cadLineScore >= 4) scores.table *= 0.45;
+    if (scores.industrial >= 0.65) scores.skew *= 0.45;
+
     let bestId: OcrSceneId = 'general', bestScore = scores.general;
     for (const id of Object.keys(scores) as OcrSceneId[]) {
         if (scores[id] > bestScore) { bestScore = scores[id]; bestId = id; }
     }
     const conf = Math.min(0.99, Math.max(0.45, bestScore));
     let reason = '综合特征均衡';
-    if (bestId === 'cad') reason = `${cadHits} 处工程标注 · ${cadLineScore} 条长直线`;
+    if (bestId === 'receipt') reason = `票据词 ${receiptHits} 处${hasAmount ? ' + 金额实体' : ''}`;
     else if (bestId === 'table' && tb) reason = `${tb.method === 'bordered' ? '有线网格' : '投影网格'} ${tb.nRows}×${tb.nCols}`;
-    else if (bestId === 'receipt') reason = `命中 ${receiptHits} 个票据特征`;
-    else if (bestId === 'twocol') reason = `检测到 ${colCount} 栏排版`;
-    else if (bestId === 'skew') reason = `中位倾角 ${skewDeg.toFixed(1)}°`;
-    else if (bestId === 'industrial') reason = '工业底色/铭牌特征';
+    else if (bestId === 'twocol') reason = `检测到 ${colCount} 栏排版${paperHits ? ` · 学术词 ${paperHits}` : ''}`;
+    else if (bestId === 'skew') reason = `名片语义${cardHits ? ` ${cardHits}` : ''}${skewDeg >= 2.5 ? ` · 倾角 ${skewDeg.toFixed(1)}°` : ''}`;
+    else if (bestId === 'cad') reason = `工程标注 ${cadHits} 处 · ${cadLineScore} 条长直线`;
+    else if (bestId === 'industrial') reason = `工业底色 ${(industrialBgRatio * 100).toFixed(0)}% · 铭牌词 ${indHits}`;
     else if (bestId === 'longpage') reason = `超长竖图 1:${aspect.toFixed(1)}`;
     return { id: bestId, label: SCENE_META[bestId].label, conf, reason, scores };
 }

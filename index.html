@@ -2048,6 +2048,17 @@
     </div>
     <div class="ocr-progress"><div class="ocr-progress-bar" id="ocrProgressBar"></div><span id="ocrProgressText">就绪 · 内置 WASM 推理</span></div>
     <div class="ocr-scene-badge" id="ocrSceneBadge" role="status"><span>混合版面: —</span><span class="ocr-scene-conf">自动解析</span></div>
+    <div class="ocr-scene-switch" id="ocrSceneSwitch" role="group" aria-label="场景手动切换">
+      <span class="ocr-scene-switch-label">场景</span>
+      <button type="button" class="ocr-scene-chip" data-scene="receipt">商业发票</button>
+      <button type="button" class="ocr-scene-chip" data-scene="twocol">双栏论文</button>
+      <button type="button" class="ocr-scene-chip" data-scene="skew">倾斜名片</button>
+      <button type="button" class="ocr-scene-chip" data-scene="industrial">工业 PCB</button>
+      <button type="button" class="ocr-scene-chip" data-scene="table">表格报表</button>
+      <button type="button" class="ocr-scene-chip" data-scene="cad">CAD工程图纸</button>
+      <button type="button" class="ocr-scene-chip" data-scene="general">通用文档</button>
+      <button type="button" class="ocr-scene-chip" data-scene="auto">智能</button>
+    </div>
 
     <div class="ocr-body">
       <div class="ocr-left">
