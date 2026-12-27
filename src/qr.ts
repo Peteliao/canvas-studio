@@ -11,6 +11,7 @@ import { setSelection } from './selection';
 import { canvasCenterFor } from './view';
 import { putAsset } from './db';
 import { runBusy } from './busy';
+import { openCanvasImagePicker } from './canvas-image-picker';
 import { copyTextToClipboard } from './clipboard-utils';
 import type { CanvasElement, CurveNode, CurveNodeType } from './types';
 import {
@@ -497,19 +498,10 @@ function loadCustomLogoFile(file: File): void {
     reader.readAsDataURL(file);
 }
 
-/** 载入画布当前选中的 image 元素（按元素 crop 区域读取对应资源） */
-export async function qrLoadSelectedImage(): Promise<void> {
-    let targetId = candidateImageElId;
-    if (!targetId) {
-        const picked = selectedEls().filter(e => e.type === 'image');
-        targetId = picked.length === 1 ? picked[0].id : null;
-    }
-    const elTarget = targetId ? state.model.elements.find(e => e.id === targetId && e.type === 'image') : null;
-    if (!elTarget || !elTarget.image) {
-        toast('请先在画布上选中一张图片元素，再点此按钮', 'error');
-        return;
-    }
+/** 读取画布上一个 image 元素（按元素 crop 区域读取对应资源）送入识码预览 */
+async function loadQrCanvasImageEl(elTarget: CanvasElement): Promise<void> {
     const ref = elTarget.image;
+    if (!ref) return;
     const url = state.assets[ref.assetId] || state.assets[ref.originalAssetId];
     if (!url) { toast('未找到该图片元素对应的图片资源', 'error'); return; }
     try {
@@ -529,8 +521,21 @@ export async function qrLoadSelectedImage(): Promise<void> {
         sel('qrImportMode').value = 'insert';
         importMode = 'insert';
         syncInsertButtonLabel();
-        toast('已载入画布选中图片，可预览矢量化效果', 'success');
+        toast('已载入画布图片，可预览矢量化效果', 'success');
     } catch { toast('加载选中图片失败', 'error'); }
+}
+
+/** 已单选图片则直接识码，否则弹出画布图片列表供点选 */
+export async function qrLoadSelectedImage(): Promise<void> {
+    let targetId = candidateImageElId;
+    if (!targetId) {
+        const picked = selectedEls().filter(e => e.type === 'image');
+        targetId = picked.length === 1 ? picked[0].id : null;
+    }
+    const elTarget = targetId ? state.model.elements.find(e => e.id === targetId && e.type === 'image' && e.image) : null;
+    if (elTarget) { await loadQrCanvasImageEl(elTarget); return; }
+    openCanvasImagePicker(el => { void loadQrCanvasImageEl(el); },
+        '点击缩略图识别画布中的二维码 / 太阳码（若已裁剪则按 crop 区域读取）。');
 }
 
 export function qrUseSample(kind: string): void {

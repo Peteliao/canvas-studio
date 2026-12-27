@@ -1711,7 +1711,7 @@
           <input type="file" id="qrFileInput" accept="image/*" style="display:none"/>
 
           <div class="qr-btn-row">
-            <button type="button" id="qrLoadSelectedBtn" class="btn-secondary qr-flex-btn" data-act="qrLoadSelected" title="读取画布上当前选中的图片元素"><svg class="ic"><use href="#i-image"/></svg> 载入当前选中图片</button>
+            <button type="button" id="qrLoadSelectedBtn" class="btn-secondary qr-flex-btn" data-act="qrLoadSelected" title="载入画布图片识别二维码（已单选图片则直接读取，否则弹出图片列表）"><svg class="ic"><use href="#i-image"/></svg> 载入画布图片</button>
           </div>
           <p class="hint-text qr-tight-hint" id="qrSelectedHint">在画布选中一张图片后点此可直接载入</p>
           <div class="qr-btn-row">
@@ -1855,7 +1855,7 @@
           </div>
           <div id="qrScanEmpty" class="qr-empty-hint" style="display:none">
             <svg class="ic"><use href="#i-qr"/></svg>
-            <p>上传、拖拽或 Ctrl+V 粘贴一张二维码 / 太阳码图片<br/>或点击左侧「载入当前选中图片」</p>
+            <p>上传、拖拽或 Ctrl+V 粘贴一张二维码 / 太阳码图片<br/>或点击左侧「载入画布图片」</p>
           </div>
         </div>
 
@@ -2159,13 +2159,13 @@
   </div>
 </div>
 
-<!-- 从画布图片元素中选择送入 OCR -->
-<div id="ocrCanvasImageModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="ocrCanvasImageModalTitle">
+<!-- 从画布图片元素中选择（OCR / 二维码等工具共用） -->
+<div id="canvasImagePickerModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="canvasImagePickerModalTitle">
   <div class="modal-content">
-    <div class="modal-head"><h3 id="ocrCanvasImageModalTitle"><svg class="ic"><use href="#i-image"/></svg> 选择画布图片</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="ocrCanvasImageModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
-    <p class="hint-text">点击缩略图将对应图片（若已裁剪则按 crop 区域）载入 OCR 工作台识别。</p>
-    <div class="place-image-grid" id="ocrCanvasImageGrid"></div>
-    <div class="modal-btns"><button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="ocrCanvasImageModal">取消</button></div>
+    <div class="modal-head"><h3 id="canvasImagePickerModalTitle"><svg class="ic"><use href="#i-image"/></svg> 选择画布图片</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="canvasImagePickerModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="hint-text">点击缩略图选择画布图片（若已裁剪则按 crop 区域读取）。</p>
+    <div class="place-image-grid" id="canvasImagePickerGrid"></div>
+    <div class="modal-btns"><button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="canvasImagePickerModal">取消</button></div>
   </div>
 </div>
 

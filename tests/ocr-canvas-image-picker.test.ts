@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { addFakeElement, installFakeDom } from './fake-dom';
+import { addFakeElement, installFakeDom, resetFakeDom } from './fake-dom';
 import { state } from '../src/state';
 
 installFakeDom();
-addFakeElement('ocrCanvasImageModal');
-addFakeElement('ocrCanvasImageGrid');
+addFakeElement('canvasImagePickerModal');
+addFakeElement('canvasImagePickerGrid');
 const { openOcrCanvasImagePicker } = await import('../src/ocr');
+const { qrLoadSelectedImage } = await import('../src/qr');
 
-describe('OCR 画布图片选择弹窗', () => {
+describe('画布图片选择弹窗（OCR / 二维码共用）', () => {
     it('列出当前画布全部图片元素与裁剪标记', () => {
         state.model.elements = [
             { id: 'img1', type: 'image', name: '海报', image: { assetId: 'a1', originalAssetId: 'a1', crop: null } },
@@ -16,12 +17,26 @@ describe('OCR 画布图片选择弹窗', () => {
         ] as unknown as typeof state.model.elements;
         state.assets = { a1: 'data:image/png;base64,AAAA', a2: 'data:image/png;base64,BBBB' };
         openOcrCanvasImagePicker();
-        const grid = document.getElementById('ocrCanvasImageGrid')!;
+        const grid = document.getElementById('canvasImagePickerGrid')!;
         expect(grid.children.length).toBe(2);
         expect(grid.children[0].children[1].textContent).toContain('海报');
         expect(grid.children[1].children[1].textContent).toContain('发票');
         expect(grid.children[1].children[1].textContent).toContain('已裁剪');
-        expect(document.getElementById('ocrCanvasImageModal')!.style.display).toBe('flex');
+        expect(document.getElementById('canvasImagePickerModal')!.style.display).toBe('flex');
+    });
+
+    it('二维码工具未选中图片时弹出画布图片列表而非报错', async () => {
+        resetFakeDom(['canvasImagePickerModal', 'canvasImagePickerGrid']);
+        state.model.elements = [
+            { id: 'img1', type: 'image', name: '二维码图', image: { assetId: 'a1', originalAssetId: 'a1', crop: null } }
+        ] as unknown as typeof state.model.elements;
+        state.assets = { a1: 'data:image/png;base64,AAAA' };
+        document.getElementById('canvasImagePickerModal')!.style.display = 'none';
+        await qrLoadSelectedImage();
+        const grid = document.getElementById('canvasImagePickerGrid')!;
+        expect(grid.children.length).toBe(1);
+        expect(grid.children[0].children[1].textContent).toContain('二维码图');
+        expect(document.getElementById('canvasImagePickerModal')!.style.display).toBe('flex');
         state.model.elements = [];
         state.assets = {};
     });

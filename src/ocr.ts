@@ -25,6 +25,7 @@ import type {
 } from './ocr-core';
 import type { OcrWorkerRequest, OcrWorkerResponse } from './ocr-worker';
 import { chunkedModelExists, fetchChunkedModel } from './ocr-model-chunks';
+import { openCanvasImagePicker } from './canvas-image-picker';
 import type { CanvasElement } from './types';
 import type { Pair, Quad } from './ocr-core';
 
@@ -786,47 +787,8 @@ async function loadOcrCanvasImageEl(imgEl: CanvasElement): Promise<void> {
 
 /** 打开画布图片选择弹窗，列出当前文档所有图片元素供点选 */
 export function openOcrCanvasImagePicker(): void {
-    const grid = elById('ocrCanvasImageGrid');
-    const modal = elById('ocrCanvasImageModal');
-    if (!grid || !modal) return;
-    grid.textContent = '';
-    const imgs = state.model.elements.filter(el => el.type === 'image' && el.image);
-    if (!imgs.length) {
-        const empty = document.createElement('div');
-        empty.className = 'place-image-empty';
-        empty.textContent = '当前画布还没有图片元素，可先插入图片或使用「上传任意图片」';
-        grid.appendChild(empty);
-    } else {
-        imgs.forEach(el => {
-            const ref = el.image!;
-            const url = state.assets[ref.assetId] || state.assets[ref.originalAssetId];
-            if (!url) return;
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'place-image-item';
-            item.title = `识别「${el.name || '图片'}」${ref.crop ? '（裁剪区域）' : ''}`;
-            const img = document.createElement('img');
-            img.className = 'place-image-thumb';
-            img.src = url;
-            img.alt = el.name || '图片';
-            const label = document.createElement('span');
-            label.className = 'place-image-name';
-            label.textContent = `${el.name || '图片'}${ref.crop ? ' · 已裁剪' : ''}`;
-            item.append(img, label);
-            item.addEventListener('click', () => {
-                modal.style.display = 'none';
-                void loadOcrCanvasImageEl(el);
-            });
-            grid.appendChild(item);
-        });
-        if (!grid.children.length) {
-            const empty = document.createElement('div');
-            empty.className = 'place-image-empty';
-            empty.textContent = '画布图片资源暂不可用，请使用「上传任意图片」';
-            grid.appendChild(empty);
-        }
-    }
-    modal.style.display = 'flex';
+    openCanvasImagePicker(el => { void loadOcrCanvasImageEl(el); },
+        '点击缩略图将对应图片（若已裁剪则按 crop 区域）载入 OCR 工作台识别。');
 }
 
 /** 已单选图片则直接识别，否则弹窗让用户从画布图片中选择 */
@@ -2000,10 +1962,6 @@ function bindOcrEventsOnce(): void {
     });
     modal.addEventListener('click', e => {
         if (e.target === modal) closeOcrModal();
-    });
-    const pickerModal = elById('ocrCanvasImageModal');
-    pickerModal?.addEventListener('click', e => {
-        if (e.target === pickerModal) pickerModal.style.display = 'none';
     });
 
     // 档位切换
