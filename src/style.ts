@@ -197,6 +197,28 @@ export function strokeOverlayMarkup(el: CanvasElement, w: number, h: number): st
     const clip = align === 'inside' ? ` clip-path="url(#stc_${el.id})"` : ` mask="url(#stm_${el.id})"`;
     return `<defs>${defs}</defs><g${clip}>${shape('none', ' ' + strokeAttrs + ' stroke-linejoin="round"')}</g>`;
 }
+
+/** 缩放时的视觉样式倍率：等比直接取该比例，非等比取面积几何平均 */
+export function visualStrokeScale(sx: number, sy: number): number {
+    const ax = Number.isFinite(sx) && sx > 0 ? sx : 1;
+    const ay = Number.isFinite(sy) && sy > 0 ? sy : 1;
+    return Math.abs(ax - ay) < 1e-6 ? ax : Math.sqrt(Math.max(1e-4, ax * ay));
+}
+
+/** 缩放前记录的描边/线宽/圆角基准 */
+export interface VisualStyleBase {
+    strokeWidth: number;
+    lineWidth: number;
+    borderRadius: number;
+}
+
+/** 描边与圆角随元素框同步缩放，避免矢量码等比缩小时定位环相对变粗 */
+export function scaleVisualStyle(el: CanvasElement, base: VisualStyleBase, scale: number): void {
+    const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    if (el.stroke && base.strokeWidth > 0) el.stroke.width = round2(base.strokeWidth * s);
+    if (el.line && base.lineWidth > 0) el.line.width = round2(base.lineWidth * s);
+    if (base.borderRadius > 0) el.borderRadius = round2(base.borderRadius * s);
+}
 /** 试穿高亮的几何边界：深底 + 白底 + 蓝虚线三层「行进蚂蚁」虚线。
  *  线宽与节距按缩放折算回屏幕空间（恒定约 2px 蓝线 / 4.4px 外框），
  *  在深色描边、浅色填充与深色主题上都能一眼看清描边落在轮廓内 / 中 / 外 */

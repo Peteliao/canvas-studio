@@ -1,5 +1,6 @@
 /* 核心数据类型：结构化模型（唯一数据源） */
 import type { TextResizeBase } from './text-resize';
+import type { VisualStyleBase } from './style';
 
 export type ElementType = 'rect' | 'circle' | 'triangle' | 'star' | 'arrow' | 'line' | 'curve' | 'text' | 'image' | 'boolean'
     | 'hexagon' | 'pentagon' | 'diamond' | 'trapezoid' | 'parallelogram' | 'cross'
@@ -354,6 +355,8 @@ export interface Settings {
 export interface DragItem { id: string; x: number; y: number; }
 export interface ResizeItem {
     id: string; x: number; y: number; w: number; h: number;
+    /** 缩放开始时的描边/线宽/圆角基准，随框同步换算避免缩小时描边相对变粗 */
+    visual?: VisualStyleBase;
     /** 文字元素：缩放开始时的字号度量基准，拖角点按比例还原 */
     text?: TextResizeBase;
 }

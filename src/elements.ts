@@ -3,7 +3,7 @@ import type { CanvasElement, ElementType } from './types';
 import { state } from './state';
 import { $, clamp, deepCopy, finite, round2, toast, uid } from './utils';
 import { buildElement, getEl, nextZIndex, rekeyLightClones, sanitizeClipLinks, sanitizeLightBindings, selectedEls, validateElement } from './model';
-import { lineHeightFor } from './style';
+import { lineHeightFor, scaleVisualStyle, visualStrokeScale } from './style';
 import { renderAll, syncCanvasSize, syncElement, syncElementTransform, syncElementsTransform, updateTextStats, rememberTextAutoMode, repairTextFit } from './render';
 import { commit, scheduleCommit } from './history';
 import { canvasCenterFor } from './view';
@@ -174,6 +174,10 @@ export function updateGeo(type: 'x' | 'y' | 'w' | 'h' | 'r'): void {
     const ratioLocked = state.geoRatioLocked && el.type !== 'line';
     const ratio = ratioLocked ? el.w / Math.max(1, lineHeightFor(el)) : state.geoRatio;
     if (ratioLocked) state.geoRatio = ratio;
+    const oldW = el.w, oldH = lineHeightFor(el);
+    const visualBase = ratioLocked && (type === 'w' || type === 'h')
+        ? { strokeWidth: el.stroke ? el.stroke.width : 0, lineWidth: el.line ? el.line.width : 0, borderRadius: el.borderRadius || 0 }
+        : null;
     if (type === 'x') el.x = value;
     else if (type === 'y') el.y = value;
     else     if (type === 'w') {
@@ -191,6 +195,7 @@ export function updateGeo(type: 'x' | 'y' | 'w' | 'h' | 'r'): void {
             if (document.activeElement !== partner) partner.value = String(Math.round(el.w));
         }
     } else if (type === 'r') { el.rotation = value; }
+    if (visualBase) scaleVisualStyle(el, visualBase, visualStrokeScale(el.w / oldW, lineHeightFor(el) / oldH));
     if (el.type === 'text' && (type === 'w' || type === 'h') && el.text!.sizeMode !== 'fixed') {
         rememberTextAutoMode(el);
         el.text!.sizeMode = 'fixed';
