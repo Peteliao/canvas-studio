@@ -403,7 +403,7 @@ const rectRingRev = (x0: number, y0: number, x1: number, y1: number): QrPathNode
 
 const BEZIER_KAPPA = 0.5522847498307936;
 const reverseRing = (ring: QrPathNode[]): QrPathNode[] =>
-    ring.slice().reverse().map(n => ({ ...n, ix: n.ox, iy: n.oy, ox: n.ix, oy: n.oy }));
+    ring.slice().reverse().map(n => ({ ...n, ix: n.ox, iy: n.oy, ox: n.ix, oy: n.iy }));
 
 /** 圆角矩形闭合环（顺时针；rev=true 逆绕向用于挖孔），4 角均为三次贝塞尔 */
 export function roundedRectRing(x0: number, y0: number, x1: number, y1: number, r: number, rev = false): QrPathNode[] {

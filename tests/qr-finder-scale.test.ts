@@ -40,7 +40,7 @@ describe('定位环零描边纯填充带孔洞曲线', () => {
         expect(qrSceneToSvg(res.scene)).toContain('fill-rule="evenodd"');
     });
 
-    it('贝塞尔圆环与圆角矩形环的逆绕向内孔半径正确', () => {
+    it('贝塞尔圆环与圆角矩形环的逆绕向内孔半径正确且内孔保持正圆', () => {
         const outer = circleRing(50, 50, 20);
         const inner = circleRing(50, 50, 14, true);
         expect(outer).toHaveLength(4);
@@ -49,6 +49,15 @@ describe('定位环零描边纯填充带孔洞曲线', () => {
         expect(Math.max(...outer.map(n => n.x))).toBe(70);
         expect(Math.min(...inner.map(n => n.x))).toBe(36);
         expect(Math.max(...inner.map(n => n.x))).toBe(64);
+        // 逐段采样三次贝塞尔中点：内孔四段弧必须全部落在半径 14 的正圆上（防止逆绕向控制柄 Y 错位）
+        for (let i = 0; i < inner.length; i++) {
+            const a = inner[i], b = inner[(i + 1) % inner.length];
+            const p0 = [a.x, a.y], p1 = [a.ox ?? a.x, a.oy ?? a.y];
+            const p2 = [b.ix ?? b.x, b.iy ?? b.y], p3 = [b.x, b.y];
+            const mx = (p0[0] + 3 * p1[0] + 3 * p2[0] + p3[0]) / 8;
+            const my = (p0[1] + 3 * p1[1] + 3 * p2[1] + p3[1]) / 8;
+            expect(Math.abs(Math.hypot(mx - 50, my - 50) - 14)).toBeLessThan(0.01);
+        }
         const rr = roundedRectRing(0, 0, 84, 84, 11.4, true);
         expect(rr).toHaveLength(8);
         expect(Math.max(...rr.map(n => n.x))).toBe(84);
