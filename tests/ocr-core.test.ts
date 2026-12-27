@@ -6,7 +6,8 @@ import {
     minAreaRect, polygonArea, postProcessOcr, sampleTextStyle, unclipPolygon,
     DEFAULT_DET_PARAMS, DEFAULT_POST_PARAMS, mapBoostBoxesToOrig, prepareBottomTinyBoostRoi,
     tinyBoostDetParams, warpPerspectiveBilinearPixels, clusterCoords1D, detectTableGridLinesPixels,
-    recognizeTableStructure, classifyDocumentScene, SCENE_META, buildHybridDocument
+    recognizeTableStructure, classifyDocumentScene, SCENE_META, buildHybridDocument,
+    buildRecBatchTensor, analyzeImageComplexityPixels
 } from '../src/ocr-core';
 import type { OcrPostResult, OcrRecItem, Pair, Quad } from '../src/ocr-core';
 
@@ -412,5 +413,34 @@ describe('ocr-core pure algorithms (DOM-free)', () => {
         expect([SCENE_META.table.label, SCENE_META.receipt.label, SCENE_META.twocol.label,
             SCENE_META.skew.label, SCENE_META.industrial.label]).toEqual(
             ['表格报表', '商业发票', '双栏论文', '倾斜名片', '工业 PCB']);
+    });
+});
+
+describe('OCR 批量识别与智能档位速度优化', () => {
+    it('buildRecBatchTensor 正确拼接变长 CHW 行并以白色补齐', () => {
+        const a = new Float32Array(3 * 2 * 2);
+        const b = new Float32Array(3 * 2 * 4);
+        a.fill(0.25); b.fill(-0.5);
+        const batch = buildRecBatchTensor([{ chw: a, width: 2 }, { chw: b, width: 4 }], 2);
+        expect(batch.n).toBe(2);
+        expect(batch.h).toBe(2);
+        expect(batch.w).toBe(4);
+        expect(batch.data.length).toBe(2 * 3 * 2 * 4);
+        // 第 1 行占前 2 列，后 2 列为白色补齐（1）
+        for (let c = 0; c < 3; c++) {
+            for (let r = 0; r < 2; r++) {
+                expect(batch.data[c * 8 + r * 4]).toBeCloseTo(0.25);
+                expect(batch.data[c * 8 + r * 4 + 1]).toBeCloseTo(0.25);
+                expect(batch.data[c * 8 + r * 4 + 2]).toBe(1);
+                expect(batch.data[c * 8 + r * 4 + 3]).toBe(1);
+                expect(batch.data[24 + c * 8 + r * 4 + 3]).toBeCloseTo(-0.5);
+            }
+        }
+    });
+
+    it('普通尺寸图像不再误判为 Medium 档', () => {
+        const white = (w: number, h: number) => new Uint8ClampedArray(w * h * 4).fill(255);
+        expect(analyzeImageComplexityPixels(white(760, 540), 760, 540).tier).toBe('tiny');
+        expect(analyzeImageComplexityPixels(white(2000, 1500), 2000, 1500).tier).toBe('medium');
     });
 });

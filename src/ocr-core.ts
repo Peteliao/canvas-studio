@@ -705,6 +705,28 @@ export function buildRecTensorCHW(rgba: Uint8ClampedArray, w: number, h: number)
     return chw;
 }
 
+/** 将多条已归一化的 CHW 文本行拼成 [N,3,H,maxW] 批量张量，右侧以白色（1）补齐 */
+export function buildRecBatchTensor(
+    items: readonly { chw: Float32Array; width: number }[], h = 48
+): { data: Float32Array; n: number; h: number; w: number } {
+    const n = items.length;
+    const w = Math.max(1, ...items.map(it => it.width));
+    const plane = w * h;
+    const data = new Float32Array(n * 3 * plane);
+    data.fill(1);
+    items.forEach((it, idx) => {
+        const srcPlane = it.width * h;
+        const base = idx * 3 * plane;
+        for (let c = 0; c < 3; c++) {
+            for (let r = 0; r < h; r++) {
+                data.set(it.chw.subarray(c * srcPlane + r * it.width, c * srcPlane + (r + 1) * it.width),
+                    base + c * plane + r * w);
+            }
+        }
+    });
+    return { data, n, h, w };
+}
+
 export function ctcDecodeReal(
     logits: Float32Array | number[], T: number, C: number, dict: readonly string[], mode: CtcDecoder = 'greedy'
 ): { text: string; score: number; geoScore: number; chars: OcrChar[] } {
@@ -1258,13 +1280,13 @@ export function analyzeImageComplexityPixels(rgba: Uint8ClampedArray, w: number,
         }
     }
     const edgeDensity = strongEdges / Math.max(1, sw * sh);
-    if (aspect > 2.4 || area > 950000 || edgeDensity > 0.165) {
+    if (aspect > 3.5 || area > 2000000 || edgeDensity > 0.28) {
         return {
             tier: 'medium', edgeDensity, aspect, area,
-            reason: aspect > 2.4 ? `超长图 1:${aspect.toFixed(1)}` : (edgeDensity > 0.165 ? `高复杂度纹理 (${(edgeDensity * 100).toFixed(1)}%)` : `高分辨率 ${(area / 1e6).toFixed(1)}MP`)
+            reason: aspect > 3.5 ? `超长图 1:${aspect.toFixed(1)}` : (edgeDensity > 0.28 ? `高复杂度纹理 (${(edgeDensity * 100).toFixed(1)}%)` : `高分辨率 ${(area / 1e6).toFixed(1)}MP`)
         };
     }
-    if (edgeDensity < 0.085 && area <= 420000) return { tier: 'tiny', edgeDensity, aspect, area, reason: `简洁低噪图 (${(edgeDensity * 100).toFixed(1)}%)` };
+    if (edgeDensity < 0.11 && area <= 650000) return { tier: 'tiny', edgeDensity, aspect, area, reason: `简洁低噪图 (${(edgeDensity * 100).toFixed(1)}%)` };
     return { tier: 'small', edgeDensity, aspect, area, reason: `平衡场景 (${(edgeDensity * 100).toFixed(1)}%)` };
 }
 

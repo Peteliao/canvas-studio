@@ -410,7 +410,8 @@ async function pickTierForImage(): Promise<OcrTier | null> {
     const order: OcrTier[] = ['tiny', 'small', 'medium'];
     const byDist = order.slice().sort((a, b) => Math.abs(order.indexOf(a) - order.indexOf(info.tier)) - Math.abs(order.indexOf(b) - order.indexOf(info.tier)));
     const avail = await availableTiers();
-    const picked = w.tierMode === 'manual' ? w.tier : info.tier;
+    // 智能档只在 Tiny / Small 间选择以保证交互速度；Medium 34.5M 仅手动选择时加载
+    const picked = w.tierMode === 'manual' ? w.tier : (info.tier === 'tiny' ? 'tiny' : 'small');
     w.autoReason = info.reason;
     if (avail.includes(picked)) {
         w.tier = picked;
@@ -945,6 +946,7 @@ export async function runOcrPipeline(): Promise<void> {
     if (busyBtn) busyBtn.disabled = true;
     const bar = elById<HTMLDivElement>('ocrProgressBar');
     if (bar) bar.style.width = '0%';
+    const t0 = performance.now();
     try {
         const wanted = w.tierMode === 'manual' ? w.tier : await pickTierForImage();
         if (!wanted) {
@@ -993,7 +995,10 @@ export async function runOcrPipeline(): Promise<void> {
             renderOcrWorkbench();
         }
         const txt = elById('ocrProgressText');
-        if (txt) txt.textContent = `识别完成 · ${w.rec.items.filter(i => !i.dropped).length} 行 · J=${w.iterJ.toFixed(3)}`;
+        const kept = w.rec.items.filter(i => !i.dropped).length;
+        const ms = Math.round(performance.now() - t0);
+        if (txt) txt.textContent = `识别完成 · ${kept} 行 · ${(ms / 1000).toFixed(1)}s`;
+        log(`[性能] ${TIER_INFO[w.tier].label} 全流程 ${ms} ms，${kept} 行`);
     } catch (err) {
         toast(`OCR 推理失败：${(err as Error).message}`, 'error');
         log(`[错误] ${(err as Error).message}`);
