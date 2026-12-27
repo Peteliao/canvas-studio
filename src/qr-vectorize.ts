@@ -434,19 +434,51 @@ export function sampleQrMatrixAnchored(info: QrImageInfo, thresh: number, orderO
         }
     }
 
-    // 间隙检测：相邻深色模块中点若为浅色，判定为微信好友圆角间距码
-    let pairWhiteGap = 0, pairTot = 0;
-    for (let r = 8; r < N - 8; r++) {
-        for (let c = 0; c < N - 1; c++) {
-            if (matrix[r][c] && matrix[r][c + 1]) {
+    // 间隙检测：双向相对谷值 + 2×2 斜角白菱形，识别微信好友等圆角间距码
+    let hvGap = 0, hvTot = 0, diagGap = 0, diagTot = 0;
+    for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+            if (!matrix[r][c] || isFinderCell(r, c, N)) continue;
+            // 水平相邻黑格中点谷值
+            if (c + 1 < N && matrix[r][c + 1] && !isFinderCell(r, c + 1, N)) {
                 const p1 = modCoord(r, c), p2 = modCoord(r, c + 1);
+                const v1 = sampleBilinear(field, w, h, p1.x, p1.y);
+                const v2 = sampleBilinear(field, w, h, p2.x, p2.y);
                 const midV = sampleBilinear(field, w, h, (p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5);
-                if (midV < thresh * 0.92) pairWhiteGap++;
-                pairTot++;
+                if (midV < Math.min(v1, v2) * 0.86 || midV < thresh * 0.92) hvGap++;
+                hvTot++;
+            }
+            // 垂直相邻黑格中点谷值
+            if (r + 1 < N && matrix[r + 1][c] && !isFinderCell(r + 1, c, N)) {
+                const p1 = modCoord(r, c), p2 = modCoord(r + 1, c);
+                const v1 = sampleBilinear(field, w, h, p1.x, p1.y);
+                const v2 = sampleBilinear(field, w, h, p2.x, p2.y);
+                const midV = sampleBilinear(field, w, h, (p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5);
+                if (midV < Math.min(v1, v2) * 0.86 || midV < thresh * 0.92) hvGap++;
+                hvTot++;
+            }
+            // 2×2 全黑块四圆角交汇处斜对角白菱形
+            if (r + 1 < N && c + 1 < N && matrix[r][c + 1] && matrix[r + 1][c] && matrix[r + 1][c + 1] &&
+                !isFinderCell(r, c + 1, N) && !isFinderCell(r + 1, c, N) && !isFinderCell(r + 1, c + 1, N)) {
+                const pTL = modCoord(r, c), pTR = modCoord(r, c + 1);
+                const pBL = modCoord(r + 1, c), pBR = modCoord(r + 1, c + 1);
+                const vAvg = (
+                    sampleBilinear(field, w, h, pTL.x, pTL.y) +
+                    sampleBilinear(field, w, h, pTR.x, pTR.y) +
+                    sampleBilinear(field, w, h, pBL.x, pBL.y) +
+                    sampleBilinear(field, w, h, pBR.x, pBR.y)
+                ) / 4;
+                const crossV = sampleBilinear(field, w, h,
+                    (pTL.x + pTR.x + pBL.x + pBR.x) * 0.25,
+                    (pTL.y + pTR.y + pBL.y + pBR.y) * 0.25);
+                if (crossV < vAvg * 0.88 || crossV < thresh * 0.96) diagGap++;
+                diagTot++;
             }
         }
     }
-    const detectedSpacedRounded = pairTot >= 8 && pairWhiteGap / pairTot > 0.35;
+    const hvRatio = hvGap / Math.max(1, hvTot);
+    const diagRatio = diagGap / Math.max(1, diagTot);
+    const detectedSpacedRounded = (hvTot >= 8 && hvRatio > 0.30) || (diagTot >= 4 && diagRatio > 0.32);
     return { matrix, order: N, anchor, detectedSpacedRounded };
 }
 
