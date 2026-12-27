@@ -3,7 +3,7 @@ import { state } from './state';
 import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
-import { capShaftInset, drawLineCaps, lineCapPaint } from './linecaps';
+import { capShaftInset, drawCurveCaps, drawLineCaps, lineCapPaint } from './linecaps';
 import { canvasTextWidth, repairTextFit, measureTextDom, textInkFit } from './render';
 import { textLineBaseline, textLineHeight, normalizeRunText, underlineSegments } from './text-baseline';
 import { getAABB } from './geometry';
@@ -16,7 +16,13 @@ import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds
 import { svgAssetURL } from './svg-edit';
 import { transparencyMaskStops, supportsTransparency, hasLightArcMask, lightArcMaskPaths } from './transparency';
 import { clipMaskIdSet, clipMaskOf, clipPointsForTarget } from './clip-mask';
+import { syncActivePageToModel, sortedPageElements } from './page-model';
+import { runBusy } from './busy';
 import { fitDrawRect, imageFitOf } from './image-fit';
+import { computeTableLayout, tableDashArray } from './table-core';
+import { dimensionDrawCanvas } from './dimension-render';
+import type { TableCellRect } from './table-core';
+import { tableCellTextLayout } from './render';
 import type { ExportBounds } from './export-bounds';
 import type { CanvasElement, Fill, TextLine, TextRun, TextStyle } from './types';
 export interface ExportOpts {
@@ -35,7 +41,8 @@ export function paintFill(ctx: CanvasRenderingContext2D, fill: Fill, w: number, 
     if (!fill.enabled) { ctx.fillStyle = 'rgba(0,0,0,0)'; return; }
     if (fill.mode === 'solid') { ctx.fillStyle = hexToRgba(fill.color, finite(fill.alpha, 1)); return; }
     const stops = fillStops(fill), alpha = finite(fill.alpha, 1);
-    const g = canvasGradient(ctx, fill.mode, fill.angle, fill.posX, fill.posY, stops, alpha, w, h)
+    const g = canvasGradient(ctx, fill.mode, fill.angle, fill.posX, fill.posY, stops, alpha, w, h,
+        fill.radialSizeX, fill.radialSizeY)
         || canvasGradient(ctx, 'linear', 135, 50, 50, stops, alpha, w, h);
     if (g) ctx.fillStyle = g;
 }
@@ -102,7 +109,8 @@ function textPaintStyle(ctx: CanvasRenderingContext2D, el: CanvasElement, color:
     const base = color || 'rgba(0,0,0,0)';
     const hasFillGradient = paint === 'fill' && !color && f.enabled && f.mode !== 'solid' && f.stops && f.stops.length >= 2;
     if (!hasFillGradient) return base;
-    return canvasGradient(ctx, f.mode, f.angle, f.posX, f.posY, fillStops(f), finite(f.alpha, 1), el.w, el.h) || base;
+    return canvasGradient(ctx, f.mode, f.angle, f.posX, f.posY, fillStops(f), finite(f.alpha, 1), el.w, el.h,
+        f.radialSizeX, f.radialSizeY) || base;
 }
 
 export function drawTextRuns(ctx: CanvasRenderingContext2D, el: CanvasElement, mode: TextPaintMode = 'fill', maxW = el.w): void {
@@ -228,9 +236,10 @@ function drawLineElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void
     const grad = sg ? canvasGradient(ctx, sg.mode, sg.angle, sg.posX, sg.posY, sg.stops, 1, el.w, h) : null;
     const startPaint = lineCapPaint(ln, sg, 'start');
     const endPaint = lineCapPaint(ln, sg, 'end');
+    const capMode = ln.lineCap || 'round';
     ctx.strokeStyle = grad || ln.color;
     ctx.lineWidth = ln.width;
-    ctx.lineCap = 'round';
+    ctx.lineCap = capMode;
     const y = h / 2;
     if (ln.style === 'wavy') {
         const { amp, period } = wavyGeom(ln);
@@ -238,7 +247,7 @@ function drawLineElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void
         if (spec) {
             ctx.setLineDash(spec.dash.split(' ').map(Number));
             ctx.lineDashOffset = spec.offset;
-            ctx.lineCap = ln.dash === 'dashed' ? 'butt' : 'round';
+            ctx.lineCap = ln.dash === 'dashed' ? 'butt' : capMode;
         }
         ctx.beginPath(); ctx.moveTo(0, y);
         for (let x = 0; x < el.w; x += period / 2) {
@@ -252,50 +261,142 @@ function drawLineElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void
     if (ln.style === 'dashed') ctx.setLineDash([ln.width * 3, ln.width * 2]);
     else if (ln.style === 'dotted') ctx.setLineDash([ln.width, ln.width * 1.5]);
     else ctx.setLineDash([]);
-    // 圆点 / 方块类端点让线身停在装饰轮廓处，圆头自然补足到内缩量
-    const x0 = capShaftInset(ln.startCap, ln) + ln.width / 2;
-    const x1 = el.w - capShaftInset(ln.endCap, ln) - ln.width / 2;
+    // 圆点 / 方块类端点让线身停在装饰轮廓处；round 端帽额外多伸出半个线宽，butt 无需补偿
+    const capExt = capMode === 'round' ? ln.width / 2 : 0;
+    const x0 = capShaftInset(ln.startCap, ln) + capExt;
+    const x1 = el.w - capShaftInset(ln.endCap, ln) - capExt;
     ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(Math.max(x0, x1), y); ctx.stroke();
     ctx.setLineDash([]);
     drawLineCaps(ctx, ln, el.w, h, startPaint, endPaint);
 }
 
-function drawCurveElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void {
+async function drawCurveElement(ctx: CanvasRenderingContext2D, el: CanvasElement): Promise<void> {
     const ln = el.line!, c = el.curve!, w = el.w, h = el.h;
     const nodes = c.nodes;
     if (!nodes || nodes.length < 2) return;
     const sg = curveStrokeOn(el) ? el.stroke?.gradient : null;
     ctx.strokeStyle = (sg && canvasGradient(ctx, sg.mode, sg.angle, sg.posX, sg.posY, sg.stops, 1, w, h)) || ln.color;
     ctx.lineWidth = ln.width;
-    ctx.lineCap = 'round';
+    ctx.lineCap = c.closed || c.lineCap === 'round' ? 'round' : 'butt';
     ctx.lineJoin = 'round';
     if (ln.style === 'dashed') ctx.setLineDash([ln.width * 3, ln.width * 2]);
     else if (ln.style === 'dotted') ctx.setLineDash([0.1, ln.width * 1.8]);
     else ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.moveTo(nodes[0].x * w, nodes[0].y * h);
+    const rings = [nodes, ...(c.subpaths || []).map(p => p.nodes)].filter(r => r && r.length >= 2);
     const seg = (a: typeof nodes[0], b: typeof nodes[0]) => {
         const flat = Math.abs(a.ox - a.x) < 1e-6 && Math.abs(a.oy - a.y) < 1e-6 &&
             Math.abs(b.ix - b.x) < 1e-6 && Math.abs(b.iy - b.y) < 1e-6;
         if (flat) ctx.lineTo(b.x * w, b.y * h);
         else ctx.bezierCurveTo(a.ox * w, a.oy * h, b.ix * w, b.iy * h, b.x * w, b.y * h);
     };
-    for (let i = 1; i < nodes.length; i++) seg(nodes[i - 1], nodes[i]);
-    if (c.closed && nodes.length > 1) { seg(nodes[nodes.length - 1], nodes[0]); ctx.closePath(); }
-    if (curveFillOn(el)) {
+    ctx.beginPath();
+    for (const ring of rings) {
+        ctx.moveTo(ring[0].x * w, ring[0].y * h);
+        for (let i = 1; i < ring.length; i++) seg(ring[i - 1], ring[i]);
+        if (c.closed && ring.length > 1) { seg(ring[ring.length - 1], ring[0]); ctx.closePath(); }
+    }
+    const imgURL = c.closed && el.image
+        ? (el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId]) || null
+        : null;
+    if (imgURL) {
+        ctx.save();
+        ctx.clip(c.subpaths && c.subpaths.length ? 'evenodd' : 'nonzero');
+        try {
+            const source = el.svgEditable ? svgAssetURL(el, imgURL) : imgURL;
+            const img = await loadImage(source);
+            const iw = img.naturalWidth || img.width || el.w;
+            const ih = img.naturalHeight || img.height || el.h;
+            const r = fitDrawRect(iw, ih, el.w, el.h, imageFitOf(el.image!));
+            ctx.drawImage(img, r.x, r.y, r.w, r.h);
+        } catch (err) { console.warn('曲线图片渲染失败', (err as Error).message); }
+        ctx.restore();
+    } else if (curveFillOn(el)) {
         ctx.save();
         paintFill(ctx, el.fill, w, h);
-        ctx.fill();
+        ctx.fill(c.subpaths && c.subpaths.length ? 'evenodd' : 'nonzero');
         ctx.restore();
     }
     if (curveStrokeOn(el)) ctx.stroke();
     ctx.setLineDash([]);
+    if (!c.closed) {
+        drawCurveCaps(ctx, ln, c, w, h,
+            lineCapPaint(ln, sg, 'start'), lineCapPaint(ln, sg, 'end'));
+    }
+}
+
+/** 原生表格光栅导出：圆角裁切 + 单元格底色 + 多行文本 + 边框线段，全部复用 computeTableLayout */
+export function drawTableElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void {
+    if (!el.table) return;
+    const layout = computeTableLayout(el.table, el.w, el.h);
+    ctx.save();
+    shapePath(ctx, el, el.w, el.h);
+    ctx.clip();
+    if (el.fill && el.fill.enabled) {
+        ctx.save();
+        paintFill(ctx, el.fill, el.w, el.h);
+        ctx.fillRect(0, 0, el.w, el.h);
+        ctx.restore();
+    }
+    const drawCellText = (cell: TableCellRect): void => {
+        const l = tableCellTextLayout(cell, ctx);
+        if (!l.lines.length || !cell.runs.some(r => r.text)) return;
+        const availW = Math.max(1, cell.w - cell.padding * 2);
+        const availH = Math.max(0, cell.h - cell.padTop - cell.padding);
+        const blockH = l.lines.length * l.lh;
+        const vFactor = cell.vAlign === 'top' ? 0 : cell.vAlign === 'bottom' ? 1 : 0.5;
+        let y = cell.y + cell.padTop + Math.max(0, availH - blockH) * vFactor;
+        const baseFont = `${cell.fontWeight} ${cell.fontSize}px ${cell.fontFamily}`;
+        ctx.font = baseFont;
+        const m = ctx.measureText('中文Hg');
+        const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || cell.fontSize * 0.85;
+        const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || cell.fontSize * 0.15;
+        const baselineOff = textLineBaseline(cell.fontSize, l.style.lineHeight, ascent, descent);
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+        l.lines.forEach((tokens, i) => {
+            const width = l.widths[i] || 0;
+            const hFactor = cell.align === 'center' ? 0.5 : cell.align === 'right' ? 1 : 0;
+            let x = cell.x + cell.padding + Math.max(0, availW - width) * hFactor;
+            const baseline = y + baselineOff;
+            tokens.forEach(tok => {
+                ctx.font = fontForRun(tok.run, l.style);
+                ctx.fillStyle = tok.run.color || cell.textColor;
+                ctx.fillText(tok.text, x, baseline);
+                if (tok.run.underline) {
+                    ctx.fillRect(x, baseline + cell.fontSize * 0.14, Math.max(1, tok.w), Math.max(1, cell.fontSize / 16));
+                }
+                x += tok.w;
+            });
+            y += l.lh;
+        });
+    };
+    layout.cells.forEach(cell => {
+        if (cell.bgColor && cell.bgColor !== 'transparent') {
+            ctx.fillStyle = cell.bgColor;
+            ctx.fillRect(cell.x, cell.y, cell.w, cell.h);
+        }
+        drawCellText(cell);
+    });
+    layout.borders.forEach(b => {
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = b.width;
+        const dash = tableDashArray(b.width, b.style);
+        ctx.setLineDash(dash ? dash.split(' ').map(Number) : []);
+        ctx.beginPath();
+        ctx.moveTo(b.x1, b.y1);
+        ctx.lineTo(b.x2, b.y2);
+        ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    ctx.restore();
 }
 
 async function drawElementContent(c: CanvasRenderingContext2D, el: CanvasElement): Promise<void> {
     if (el.type === 'line') { drawLineElement(c, el); return; }
-    if (el.type === 'curve') { drawCurveElement(c, el); return; }
+    if (el.type === 'curve') { await drawCurveElement(c, el); return; }
     if (el.type === 'text') { drawTextElement(c, el); return; }
+    if (el.type === 'table') { drawTableElement(c, el); return; }
+    if (el.type === 'dimension') { if (el.dimension) dimensionDrawCanvas(c, el.dimension, el.x, el.y); return; }
     c.save();
     shapePath(c, el, el.w, el.h);
     c.clip();
@@ -430,7 +531,7 @@ export async function drawExportElement(ctx: CanvasRenderingContext2D, el: Canva
 
 /** 描边（支持居外 / 居中 / 居内三种对齐）：与内容共用同一离屏层，保证透明蒙版同步作用于描边 */
 function drawShapeStroke(ctx: CanvasRenderingContext2D, el: CanvasElement, h: number): void {
-    if (!el.stroke || el.stroke.width <= 0 || el.type === 'text' || el.type === 'line' || el.svgEditable) return;
+    if (!el.stroke || el.stroke.width <= 0 || el.type === 'text' || el.type === 'line' || el.type === 'dimension' || el.svgEditable) return;
     ctx.save();
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
     const st = el.stroke, align = st.align || 'center';
@@ -485,7 +586,7 @@ export async function renderModelToCanvas(scale: number, opts?: ExportOpts): Pro
         paintFill(ctx, o.backgroundFill || state.model.canvas.background, bounds.w, bounds.h);
         ctx.fillRect(0, 0, bounds.w, bounds.h);
     }
-    const maskIds = clipMaskIdSet(state.model.elements);
+    const maskIds = clipMaskIdSet(list);
     for (const el of list) {
         if (maskIds.has(el.id) || !el.exportVisible || !el.visible) continue;
         await drawExportElement(ctx, el, bounds.x, bounds.y);
@@ -516,7 +617,11 @@ export function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: 
     });
 }
 
-export async function doExport(): Promise<void> {
+export function doExport(): Promise<void> {
+    return runBusy(doExportInternal);
+}
+
+async function doExportInternal(): Promise<void> {
     const exportW = Number($<HTMLInputElement>('exportW').value);
     if (!Number.isFinite(exportW) || !Number.isInteger(exportW) || exportW < 16 || exportW > 16000) {
         toast('导出宽度必须是 16–16000 之间的整数', 'error'); return;
@@ -531,13 +636,15 @@ export async function doExport(): Promise<void> {
     try {
         if (scope === 'batch') { await batchExport(name, format, transparent, quality); return; }
         if (scope === 'document' && format === 'pdf') {
+            syncActivePageToModel(state.model);
             const pages=state.model.pages || [];
+            if(!pages.length) throw new Error('文档中没有可导出的页面');
             const pdfPages=[];
             for(const page of pages){
                 const w=exportW,h=Math.max(1,Math.round(exportW*page.canvas.h/page.canvas.w));
                 if(w*h>MAX_EXPORT_PIXELS) throw new Error(`页面「${page.name}」导出尺寸过大，请调低导出宽度`);
                 const bounds={x:0,y:0,w:page.canvas.w,h:page.canvas.h};
-                const large=await renderModelToCanvas(rasterExportScale(bounds,exportW/page.canvas.w),{bounds,elements:page.elements,backgroundFill:page.canvas.background});
+                const large=await renderModelToCanvas(rasterExportScale(bounds,exportW/page.canvas.w),{bounds,elements:sortedPageElements(page),backgroundFill:page.canvas.background});
                 const final=document.createElement('canvas');final.width=w;final.height=h;
                 const ctx=final.getContext('2d');if(!ctx)throw new Error('Canvas 2D context unavailable');
                 ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(large,0,0,w,h);

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Template 17 — 竖栏 Vertical</title>
+<style>
+  :root {
+    --paper: #F5F1E8;
+    --ink: #171512;
+    --muted: #6E685C;
+    --line: #D2CABC;
+    --accent: #B4462C;
+    --accent-deep: #8F3420;
+    --on-block: #F7F2E6;
+    --serif-d: 'Bodoni Bd BT', 'Bodoni 72', 'Didot', 'Bodoni MT', Georgia, 'Times New Roman', serif;
+    --sans-d: 'Futura Md BT', 'Futura', 'Century Gothic', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  /* 顶部刊头 */
+  .masthead { position: absolute; top: 44px; left: 56px; right: 56px; display: flex; justify-content: space-between; align-items: baseline; }
+  .masthead .brand { font-family: var(--serif-d); font-weight: 700; font-size: 64px; line-height: 1; letter-spacing: .04em; color: var(--ink); text-transform: uppercase; }
+  .masthead .cat { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 15px; letter-spacing: .2em; color: var(--muted); }
+  .rule-top { position: absolute; top: 132px; left: 56px; right: 56px; height: 1px; background: var(--ink); }
+
+  /* 左侧主图 + 文案 */
+  .left { position: absolute; left: 56px; top: 158px; width: 660px; }
+  .frame { position: relative; width: 660px; height: 1010px; border: 1px solid var(--line); overflow: hidden; background: #E7E0D2; }
+  .frame img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 46%; display: block; }
+  .frame .ov { position: absolute; left: 0; top: 0; padding: 14px 20px; background: var(--paper); font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .22em; color: var(--ink); }
+  .frame .pn { position: absolute; right: 0; bottom: 0; padding: 12px 20px; background: var(--paper); font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 18px; letter-spacing: .16em; color: var(--ink); }
+
+  .caption { position: absolute; top: 1196px; left: 56px; width: 660px; }
+  .caption h2 { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 52px; line-height: 68px; letter-spacing: .02em; color: var(--ink); }
+  .caption .sub { margin-top: 16px; display: flex; align-items: center; gap: 12px; }
+  .caption .sub .pn { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 19px; letter-spacing: .18em; color: var(--accent); }
+  .caption .sub .dm { width: 5px; height: 5px; background: var(--accent); transform: rotate(45deg); }
+  .caption .sub .en { font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .22em; color: var(--muted); }
+
+  .benefits { position: absolute; left: 56px; top: 1424px; width: 660px; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .benefit { display: flex; flex-direction: column; padding-right: 8px; }
+  .benefit + .benefit { border-left: 1px solid var(--line); padding-left: 12px; }
+  .benefit .num { font-family: var(--sans-d); font-weight: 700; font-size: 16px; letter-spacing: .16em; color: var(--accent); }
+  .benefit .hook { margin-top: 10px; font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 20px; line-height: 30px; letter-spacing: 0; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 15px; line-height: 23px; color: var(--muted); }
+
+  /* 右侧强调色竖栏：竖排大标题 */
+  .band { position: absolute; top: 158px; right: 0; width: 340px; height: 1562px; background: var(--accent); display: flex; flex-direction: column; align-items: center; padding: 60px 0 48px; }
+  .band .no { font-family: var(--sans-d); font-weight: 700; font-size: 15px; letter-spacing: .24em; color: var(--on-block); }
+  .band .vr { margin-top: 44px; writing-mode: vertical-rl; text-orientation: upright; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 72px; line-height: 1.32; letter-spacing: .1em; color: var(--on-block); }
+  .band .vr em { font-style: normal; background: var(--on-block); color: var(--accent); padding: 4px 2px; }
+  .band .foot-v { margin-top: auto; writing-mode: vertical-rl; font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .26em; color: var(--on-block); opacity: .85; }
+  .band .rule-v { width: 1px; height: 90px; background: var(--on-block); opacity: .5; margin-bottom: 24px; }
+
+  /* 底部 */
+  .rule-bot { position: absolute; top: 1752px; left: 56px; right: 56px; height: 1px; background: var(--ink); }
+  .foot { position: absolute; top: 1772px; left: 56px; right: 56px; display: flex; justify-content: space-between; align-items: center; }
+  .qr-wrap { display: flex; align-items: center; gap: 16px; }
+  .qr-box { width: 78px; height: 78px; position: relative; border: 1.5px solid var(--ink); display: grid; place-items: center; flex: 0 0 auto; }
+  .qr-box .mark { font-family: var(--sans-d); font-weight: 700; font-size: 13px; letter-spacing: .16em; color: var(--ink); }
+  .qr-text .e { font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .26em; color: var(--accent); }
+  .qr-text .c { margin-top: 6px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 20px; letter-spacing: .06em; color: var(--ink); }
+  .foot .edition { text-align: right; }
+  .foot .edition .a { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 14px; letter-spacing: .2em; color: var(--ink); }
+  .foot .edition .b { margin-top: 8px; font-family: var(--sans-d); font-weight: 700; font-size: 11px; letter-spacing: .24em; color: var(--muted); }
+</style>
+</head>
+<body data-tpl="17-vertical">
+  <main class="poster">
+    <header class="masthead">
+      <div class="brand" data-slot="brand">ORIÈLE</div>
+      <div class="cat" data-slot="category">SKINCARE / 高定护肤</div>
+    </header>
+    <div class="rule-top"></div>
+
+    <section class="left">
+      <div class="frame">
+        <img data-slot="image" src="../assets/serum.svg" alt="">
+        <div class="ov" data-slot="overline">NEW SEASON / 琥珀修护系列</div>
+        <div class="pn" data-slot="productName">琥珀修护精华液</div>
+      </div>
+    </section>
+
+    <section class="caption">
+      <h2 data-slot="campaignHeadline">一滴精华，稳住整夜修护</h2>
+      <div class="sub">
+        <span class="pn" data-slot="sideNote">ORIÈLE — SKINCARE</span>
+        <span class="dm"></span>
+        <span class="en">N°01 — VERTICAL EDITION</span>
+      </div>
+    </section>
+
+    <section class="benefits" data-slot="benefits"></section>
+
+    <aside class="band">
+      <div class="no">N°01 / 2026</div>
+      <div class="vr" data-slot="headline"></div>
+      <div class="rule-v"></div>
+      <div class="foot-v" data-slot="qrLabel">MORE INFO</div>
+    </aside>
+
+    <div class="rule-bot"></div>
+    <footer class="foot">
+      <div class="qr-wrap">
+        <div class="qr-box"><span class="mark" data-slot="qrMark">QR</span></div>
+        <div class="qr-text">
+          <div class="e">SCAN TO EXPLORE</div>
+          <div class="c" data-slot="qrCaption">扫码了解更多</div>
+        </div>
+      </div>
+      <div class="edition">
+        <div class="a" data-slot="productName">琥珀修护精华液</div>
+        <div class="b">ORIÈLE — SKINCARE</div>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var d = new URLSearchParams(location.search).get('demo');
+      if (d) document.write('<script src="../configs/' + d + '.js"><\/script>');
+    })();
+  </script>
+  <script>
+    /* ===== 换产品只改这一段 ===== */
+    window.POSTER_CONFIG = window.POSTER_CONFIG || {
+      title: 'ORIÈLE · 琥珀修护精华液 · 竖栏版',
+      image: '../assets/serum.svg',
+      brand: 'ORIÈLE',
+      category: 'SKINCARE / 高定护肤',
+      overline: 'NEW SEASON / 琥珀修护系列',
+      headline: ['把光，', [{ t: '养进' }, { t: '皮肤里', hl: true }]],
+      productName: '琥珀修护精华液',
+      campaignHeadline: '一滴精华，稳住整夜修护',
+      sideNote: 'ORIÈLE — SKINCARE',
+      benefits: [
+        { hook: '吸收快，不黏不闷', support: '轻质油感，上脸即化' },
+        { hook: '修护屏障，换季不慌', support: '神经酰胺，稳住水油' },
+        { hook: '早晚两滴，妆前服帖', support: '一滴管设计，用量刚好' }
+      ],
+      qrLabel: 'MORE INFO',
+      qrCaption: '扫码了解更多',
+      qrMark: 'QR'
+    };
+  </script>
+  <script src="../configs/palettes.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>

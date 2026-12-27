@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>ORIÈLE · 琥珀修护精华液 · 上图上文版</title>
+<style>
+
+  :root {
+    --paper: #F4EFE5;
+    --ink: #1E1B18;
+    --muted: #6B655B;
+    --line: #CFC7BA;
+    --accent: #C9DC4E;
+    --accent-deep: #6F7D18;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    background: var(--paper);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+
+  .poster {
+    position: relative;
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: var(--paper);
+  }
+
+  .hero {
+    position: absolute;
+    inset: 0 0 480px 0;
+    overflow: hidden;
+    background: #0E1E18;
+  }
+
+  .hero img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    filter: brightness(0.94) contrast(1.05) saturate(0.92);
+    transform: translateX(80px);
+  }
+
+  .shade-left,
+  .shade-top,
+  .shade-bottom {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .shade-left {
+    background: linear-gradient(
+      90deg,
+      rgba(17, 16, 14, 0.78) 0%,
+      rgba(17, 16, 14, 0.46) 26%,
+      rgba(17, 16, 14, 0.08) 55%,
+      rgba(17, 16, 14, 0) 72%
+    );
+  }
+
+  .shade-top {
+    background: linear-gradient(
+      180deg,
+      rgba(17, 16, 14, 0.62) 0%,
+      rgba(17, 16, 14, 0.28) 15%,
+      rgba(17, 16, 14, 0) 30%
+    );
+  }
+
+  .shade-bottom {
+    background: linear-gradient(
+      0deg,
+      rgba(17, 16, 14, 0.54) 0%,
+      rgba(17, 16, 14, 0.18) 15%,
+      rgba(17, 16, 14, 0) 32%
+    );
+  }
+
+  .header {
+    position: absolute;
+    top: 48px;
+    left: 64px;
+    right: 64px;
+    height: 56px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .brand {
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 40px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.16em;
+    color: #FFFDF8;
+  }
+
+  .category {
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 22px;
+    font-weight: 400;
+    line-height: 40px;
+    letter-spacing: 0.08em;
+    color: rgba(255, 253, 248, 0.82);
+  }
+
+  .header-rule {
+    position: absolute;
+    top: 104px;
+    left: 64px;
+    right: 64px;
+    height: 1px;
+    background: rgba(255, 253, 248, 0.32);
+  }
+
+  .hero-copy {
+    position: absolute;
+    top: 216px;
+    left: 64px;
+    width: 540px;
+  }
+
+  .hero-overline {
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 24px;
+    font-weight: 400;
+    line-height: 32px;
+    letter-spacing: 0.08em;
+    color: rgba(255, 253, 248, 0.80);
+    margin-bottom: 18px;
+  }
+
+  .hero-headline {
+    font-family: 'Noto Serif SC', serif;
+    font-size: 78px;
+    font-weight: 600;
+    line-height: 96px;
+    letter-spacing: 0.01em;
+    color: #FFFDF8;
+    text-shadow: 0 2px 22px rgba(0, 0, 0, 0.22);
+  }
+
+  .hero-accent {
+    width: 88px;
+    height: 3px;
+    background: var(--accent);
+    margin-top: 30px;
+  }
+
+  .look-block {
+    position: absolute;
+    left: 64px;
+    bottom: 88px;
+    display: flex;
+    align-items: flex-end;
+    gap: 24px;
+  }
+
+  .look-index {
+    writing-mode: vertical-rl;
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 24px;
+    font-weight: 400;
+    letter-spacing: 0.14em;
+    color: rgba(255, 253, 248, 0.78);
+  }
+
+  .look-name {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 30px;
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 28px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: #FFFDF8;
+    white-space: nowrap;
+  }
+
+  .look-name::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex: 0 0 auto;
+  }
+
+  .panel {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 480px;
+    background: var(--paper);
+  }
+
+  .panel::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: color-mix(in srgb, var(--ink) 16%, transparent);
+  }
+
+  .copy-area {
+    position: absolute;
+    top: 44px;
+    left: 64px;
+    width: 700px;
+  }
+
+  .panel-overline {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 32px;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+
+  .panel-overline::before {
+    content: '';
+    width: 28px;
+    height: 2px;
+    background: var(--accent);
+    flex: 0 0 auto;
+  }
+
+  .campaign-headline {
+    font-family: 'Noto Serif SC', serif;
+    font-size: 52px;
+    font-weight: 600;
+    line-height: 64px;
+    letter-spacing: 0.01em;
+    color: var(--ink);
+    margin-top: 8px;
+    white-space: nowrap;
+  }
+
+  .benefits {
+    margin-top: 24px;
+    border-top: 1px solid var(--line);
+  }
+
+  .benefit {
+    display: grid;
+    grid-template-columns: 54px 1fr;
+    column-gap: 12px;
+    align-items: start;
+    min-height: 88px;
+    padding: 10px 0 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .benefit:last-child {
+    border-bottom: 0;
+  }
+
+  .benefit-num {
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 26px;
+    font-weight: 500;
+    line-height: 38px;
+    letter-spacing: 0.02em;
+    color: var(--accent-deep);
+  }
+
+  .benefit-copy {
+    min-width: 0;
+  }
+
+  .benefit-hook {
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 34px;
+    font-weight: 500;
+    line-height: 38px;
+    letter-spacing: 0.01em;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  .benefit-support {
+    margin-top: 2px;
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 27px;
+    font-weight: 400;
+    line-height: 34px;
+    letter-spacing: 0.01em;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .qr-rule {
+    position: absolute;
+    top: 44px;
+    bottom: 44px;
+    left: 800px;
+    width: 1px;
+    background: color-mix(in srgb, var(--ink) 22%, transparent);
+  }
+
+  .qr-rail {
+    position: absolute;
+    top: 118px;
+    left: 832px;
+    width: 184px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .qr-overline {
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 20px;
+    font-weight: 500;
+    line-height: 28px;
+    letter-spacing: 0.18em;
+    color: #8A8478;
+    margin-bottom: 12px;
+  }
+
+  .qr-box {
+    width: 160px;
+    height: 160px;
+    position: relative;
+    border: 1.5px solid var(--ink);
+    background: #FBF8F1;
+  }
+
+  .qr-box::before,
+  .qr-box::after {
+    content: '';
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    border-color: var(--ink);
+    border-style: solid;
+  }
+
+  .qr-box::before {
+    top: 12px;
+    left: 12px;
+    border-width: 2px 0 0 2px;
+  }
+
+  .qr-box::after {
+    bottom: 12px;
+    right: 12px;
+    border-width: 0 2px 2px 0;
+  }
+
+  .qr-mark {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 20px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    color: #8A8478;
+  }
+
+  .qr-caption {
+    margin-top: 12px;
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 24px;
+    font-weight: 400;
+    line-height: 32px;
+    letter-spacing: 0.03em;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body data-tpl="00-editorial-panel">
+  <main class="poster">
+    <section class="hero">
+      <img src="./assets/serum.svg" alt="ORIÈLE 琥珀修护精华液">
+      <div class="shade-left"></div>
+      <div class="shade-top"></div>
+      <div class="shade-bottom"></div>
+
+      <header class="header">
+        <div class="brand">ORIÈLE</div>
+        <div class="category">SKINCARE / 高定护肤</div>
+      </header>
+      <div class="header-rule"></div>
+
+      <div class="hero-copy">
+        <div class="hero-overline">NEW SEASON / 琥珀修护系列</div>
+        <h1 class="hero-headline">把光，<br>养进皮肤里</h1>
+        <div class="hero-accent"></div>
+      </div>
+
+      <div class="look-block">
+        <div class="look-index">LOOK 01</div>
+        <div class="look-name">琥珀修护精华液</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="copy-area">
+        <div class="panel-overline">WHY YOU'LL LOVE IT / 高定护肤</div>
+        <h2 class="campaign-headline">一滴精华，稳住整夜修护</h2>
+        <div class="benefits">
+          <div class="benefit">
+            <div class="benefit-num">01</div>
+            <div class="benefit-copy">
+              <div class="benefit-hook">吸收快，不黏不闷</div>
+              <div class="benefit-support">轻质油感，上脸即化</div>
+            </div>
+          </div>
+          <div class="benefit">
+            <div class="benefit-num">02</div>
+            <div class="benefit-copy">
+              <div class="benefit-hook">修护屏障，换季不慌</div>
+              <div class="benefit-support">神经酰胺，稳住水油</div>
+            </div>
+          </div>
+          <div class="benefit">
+            <div class="benefit-num">03</div>
+            <div class="benefit-copy">
+              <div class="benefit-hook">早晚两滴，妆前服帖</div>
+              <div class="benefit-support">一滴管设计，用量刚好</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="qr-rule"></div>
+      <aside class="qr-rail">
+        <div class="qr-overline">MORE INFO</div>
+        <div class="qr-box">
+          <div class="qr-mark">QR</div>
+        </div>
+        <div class="qr-caption">扫码了解更多</div>
+      </aside>
+    </section>
+  </main>
+  <script src="./configs/palettes.js"></script>
+  <script src="./templates/engine.js"></script>
+</body>
+</html>

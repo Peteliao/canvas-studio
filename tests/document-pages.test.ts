@@ -9,7 +9,7 @@ describe('document pages', () => {
         const second={...page,id:'page_2',name:'反面',canvas:{...page.canvas,w:400},elements:[]};
         const loaded=validateProject({...model,pages:[page,second],activePageId:'page_2'});
         expect(loaded.activePageId).toBe('page_2');
-        expect(loaded.pages?.map(p=>p.canvas.w)).toEqual([800,400]);
+        expect(loaded.pages?.map(p=>p.canvas.w)).toEqual([793.7,400]);
         expect(loaded.pages?.[1].elements).toEqual([]);
     });
     it('writes a PDF page tree for all rendered pages', async () => {

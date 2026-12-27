@@ -6,9 +6,9 @@ const read = (path: string): string => readFileSync(new URL(path, import.meta.ur
 describe('文字渐变填充', () => {
     it('填充面板对文字开放，渐变色标逻辑纳入文字', () => {
         const panel = read('../src/panel.ts');
-        expect(panel).toContain("$<HTMLSelectElement>('elBgType').disabled = isLine || isCurve;");
+        expect(panel).toContain("$<HTMLSelectElement>('elBgType').disabled = !cap.canFill;");
         const styles = read('../src/styles.ts');
-        expect(styles).toMatch(/function isFillableShape[\s\S]{0,160}el\.type !== 'curve'/);
+        expect(styles).toMatch(/function isFillableShape[\s\S]{0,220}el\.type === 'text' \|\| elCanFill\(el\)/);
         expect(styles).toContain('// 文字的 fill 即字形填充，同样支持纯色 / 渐变');
     });
 

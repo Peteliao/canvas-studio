@@ -1,8 +1,8 @@
 /* 内置自检 */
-import { VERSION, DB_NAME, HEX_RE, SHADOW_PRESETS, POLYGON_POINTS, CLIP_PATHS, VECTOR_SHAPE_PRESETS, TYPES } from './constants';
+import { VERSION, DB_NAME, HEX_RE, SHADOW_PRESETS, POLYGON_POINTS, CLIP_PATHS, VECTOR_SHAPE_PRESETS, TYPES, SELFTEST_KEY } from './constants';
 import type { CanvasElement, AABB, ElementType, CurveNode, SnapPoint, StrokeAlign } from './types';
 import { state } from './state';
-import { $, iconEl, round2 } from './utils';
+import { $, iconEl, round2, deepCopy } from './utils';
 import { validateProject, snapshotJSON, makeFill, makeLine, makeStroke, makeShadow, makeText, buildElement, validateElement,
     curvePathD, curveFillOn, curveStrokeOn, validateGuide, curveSegPts, splitCubic, cubicAt, sortedElements,
     curveNodesBox, curveLocalBox, selectedEls, expandAtomicUnits, rekeyLightClones, sanitizeLightBindings } from './model';
@@ -26,7 +26,8 @@ import { dbAvailable } from './db';
 import { EFFECT_PRESETS } from './effects';
 import { applyStyleToElement, styleOptionEnabled, canConvertShape, convertElementShape, syncSelectionTools } from './selectiontools';
 import { showFitFloat, hideFitFloat, viewportRect } from './view';
-import { previewMirrorSnap, startMirrorPending, beginMirrorAxis, updateMirrorAxis, finishMirrorAxis } from './mirror';
+import { previewMirrorSnap, startMirrorPending, beginMirrorAxis, captureMirrorEnd, updateMirrorAxis, finishMirrorAxis } from './mirror';
+import { endInteraction } from './interaction';
 import { beginStrokeAlignPreview, endStrokeAlignPreview } from './railstroke';
 import { showAlignPreview, resetAlignHighlight } from './alignguide';
 import { togglePreview } from './tools';
@@ -46,6 +47,33 @@ export function runSelfTest(): void {
         catch (e) { results.push({ name, ok: false, detail: (e as Error).message }); }
     };
     const assert = (cond: unknown, msg: string): void => { if (!cond) throw new Error(msg); };
+    // 交互类检查在临时空白模型里运行，避免当前文档中的其他物件影响捕捉点或标注避让
+    const withIsolatedModel = <T>(fn: () => T): T => {
+        const prevModel = state.model, prevSel = state.selection.slice(), prevZoom = state.zoom;
+        const prevPan = { x: state.pan.x, y: state.pan.y };
+        const prevNodeSel = state.nodeSel, prevGuideSel = state.guideSel, prevInteraction = state.interaction;
+        const layer = $('transformLayer'), prevTransition = layer.style.transition;
+        try {
+            state.model = {
+                version: VERSION, name: '自检沙箱', canvas: deepCopy(prevModel.canvas),
+                elements: [], guides: [], activePageId: undefined, pages: undefined,
+                sharedElements: undefined, components: undefined
+            };
+            state.selection = []; state.nodeSel = null; state.guideSel = null; state.interaction = null;
+            // 屏幕捕捉半径为 8px，标注按视口裁剪；固定 100% 与原点平移，并临时关闭过渡，避免 reduced-motion 下读到上一帧的变换
+            state.zoom = 1; state.pan = { x: 0, y: 0 };
+            layer.style.transition = 'none';
+            renderAll(); syncTransform();
+            return fn();
+        } finally {
+            state.model = prevModel;
+            state.selection = prevSel; state.nodeSel = prevNodeSel;
+            state.guideSel = prevGuideSel; state.interaction = prevInteraction;
+            state.zoom = prevZoom; state.pan = prevPan;
+            renderAll(); syncTransform(); refreshRotateMarks(); drawMeasure(); syncSelectionTools();
+            layer.style.transition = prevTransition;
+        }
+    };
     check('数据模型可用', () => { assert(state.model && Array.isArray(state.model.elements), '模型未初始化'); return `${state.model.elements.length} 个元素`; });
     check('项目 schema 校验', () => {
         const p = validateProject(JSON.parse(snapshotJSON()));
@@ -384,11 +412,11 @@ export function runSelfTest(): void {
         return '内容点反射 · 双重镜像复原';
     });
     check('镜像轴捕捉与镜像副本', () => {
-        const prevSel = state.selection.slice(), prevTool = state.tool, prevSnap = state.settings.snap;
+        const prevTool = state.tool, prevSnap = state.settings.snap;
+        return withIsolatedModel(() => {
         const a = buildElement('rect', 200, 100);
         const b = buildElement('rect', 500, 100);
-        const idsBefore = new Set(state.model.elements.map(e => e.id));
-        const baseCount = state.model.elements.length;
+        const baseCount = 0;
         state.model.elements.push(a, b);
         try {
             renderAll();
@@ -414,13 +442,21 @@ export function runSelfTest(): void {
             let it = state.interaction;
             if (!it || it.kind !== 'mirroraxis') throw new Error('镜像轴交互未开始');
             assert(Math.abs(it.start.x - 500) < 1e-6 && Math.abs(it.start.y - 100) < 1e-6, '轴向起点未捕捉到端点');
+            endInteraction(pe('pointerup', 504, 96));
+            it = state.interaction;
+            if (!it || it.kind !== 'mirroraxis') throw new Error('第一次点击松手后镜像轴交互被误结束');
+            assert(it.phase === 'end', '第一次点击松手后未进入等待终点阶段');
             updateMirrorAxis(pe('pointermove', 495, 245));
             it = state.interaction;
             if (!it || it.kind !== 'mirroraxis') throw new Error('镜像轴交互中断');
             assert(it.active, '镜像轴未生效');
             assert(!!it.snap && it.snap.label === '端点', '轴向终点未捕捉到端点');
             assert(Math.abs(it.current.x - 500) < 1e-6 && Math.abs(it.current.y - 250) < 1e-6, '轴向终点未落在捕捉点');
+            assert(!!document.querySelector('#guidesLayer .mirror-guide-seg'), '起点跟随鼠标的虚线轴线未显示');
+            assert(!!document.querySelector('#guidesLayer .mirror-ghost svg'), '镜像物虚线轮廓未预览');
             assert(!!document.querySelector('#guidesLayer .snap-point'), '捕捉点未显示提示');
+            assert(a.x === 200 && a.y === 100 && a.flipY === false, '预览阶段不应改动原件几何');
+            captureMirrorEnd(pe('pointerdown', 495, 245));
             finishMirrorAxis(pe('pointerup', 495, 245));
             assert(a.x === 200 && a.y === 100 && a.flipY === false, '副本模式下原件未恢复原位');
             assert(state.model.elements.length === baseCount + 3, '镜像副本未加入模型');
@@ -444,14 +480,33 @@ export function runSelfTest(): void {
             const unsnapped = (type: string, wx: number, wy: number): PointerEvent =>
                 new PointerEvent(type, Object.assign({ bubbles: true, pointerId: 99, isPrimary: true, altKey: true }, client(wx, wy)));
             beginMirrorAxis(unsnapped('pointerdown', 300, 450));
+            endInteraction(unsnapped('pointerup', 300, 450));
             updateMirrorAxis(unsnapped('pointermove', 300, 150));
+            captureMirrorEnd(unsnapped('pointerdown', 300, 150));
             finishMirrorAxis(unsnapped('pointerup', 300, 150));
             assert(state.model.elements.length === baseCount + 3, '原位镜像不应新增元素');
             const afterInPlace = worldOf(a);
             locals.forEach((_, i) => {
                 assert(Math.abs(afterInPlace[i].x - (600 - beforeInPlace[i].x)) < 0.05 && Math.abs(afterInPlace[i].y - beforeInPlace[i].y) < 0.05, '原位镜像几何不正确');
             });
-            return '悬停预览 · 端点捕捉 · 提示显示 · 原件保留副本 · 原位镜像';
+
+            // 起点、终点都取自被镜像物件自身的角点：终点不得因物件被选中镜像而忽略捕捉
+            a.x = 200; a.y = 100; a.rotation = 0; a.flipX = false; a.flipY = false;
+            syncElement(a.id);
+            setSelection([a.id]);
+            startMirrorPending(false);
+            beginMirrorAxis(pe('pointerdown', 202, 98));
+            endInteraction(pe('pointerup', 202, 98));
+            it = state.interaction;
+            if (!it || it.kind !== 'mirroraxis') throw new Error('自身角点起点交互中断');
+            assert(Math.abs(it.start.x - 200) < 1e-6 && Math.abs(it.start.y - 100) < 1e-6, '自身角点起点未捕捉');
+            updateMirrorAxis(pe('pointermove', 403, 253));
+            it = state.interaction;
+            if (!it || it.kind !== 'mirroraxis') throw new Error('自身角点终点交互中断');
+            assert(!!it.snap && Math.abs(it.current.x - 400) < 1e-6 && Math.abs(it.current.y - 250) < 1e-6, '终点无法捕捉被镜像物件自身角点');
+            captureMirrorEnd(pe('pointerdown', 403, 253));
+            finishMirrorAxis(pe('pointerup', 403, 253));
+            return '两次点击定轴 · 虚线轴线与镜像轮廓预览 · 自身端点捕捉 · 原件保留副本 · 原位镜像';
         } finally {
             state.settings.snap = prevSnap;
             state.tool = prevTool;
@@ -459,12 +514,10 @@ export function runSelfTest(): void {
             state.mirrorCopy = false;
             if (state.interaction && state.interaction.kind === 'mirroraxis') state.interaction = null;
             $('viewport').classList.remove('mirror-pending');
-            state.model.elements = state.model.elements.filter(e => idsBefore.has(e.id));
-            setSelection(prevSel);
-            renderAll();
             const gl = document.getElementById('guidesLayer');
             if (gl) gl.textContent = '';
         }
+        });
     });
     check('文本投影渲染', () => {
         const el = buildElement('text', 40, 40);
@@ -534,10 +587,11 @@ export function runSelfTest(): void {
         return '四角可拖拽 · 小圆点不被数值 / 按钮遮挡 · 两类控件自动避让';
     });
     check('画布角度数值可编辑', () => {
-        const prevSel = state.selection.slice(), prevTool = state.tool, prevMode = state.transformMode;
-        const el = state.model.elements.find(e => !e.locked && e.visible !== false && e.type !== 'line' && e.type !== 'curve');
-        if (!el) return '当前画布无物件，跳过';
-        const prevRot = el!.rotation;
+        const prevTool = state.tool, prevMode = state.transformMode;
+        return withIsolatedModel(() => {
+        const el = buildElement('rect', 300, 200);
+        el.w = 200; el.h = 150;
+        state.model.elements.push(el);
         try {
             state.tool = 'select';
             setTransformMode(false);
@@ -555,7 +609,7 @@ export function runSelfTest(): void {
             if (rot) {
                 const a = tag!.getBoundingClientRect(), b = rot.getBoundingClientRect();
                 assert(Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2) < 80 && a.bottom <= b.top + 1,
-                    '角度数值未紧挨旋转手柄');
+                    `角度数值未紧挨旋转手柄（标签 ${Math.round(a.left)},${Math.round(a.top)}–${Math.round(a.right)},${Math.round(a.bottom)}；手柄 ${Math.round(b.left)},${Math.round(b.top)}–${Math.round(b.right)},${Math.round(b.bottom)}）`);
                 const hit = (x: DOMRect, y: DOMRect) =>
                     Math.min(x.right, y.right) > Math.max(x.left, y.left) && Math.min(x.bottom, y.bottom) > Math.max(x.top, y.top);
                 const allTags = Array.from(document.querySelectorAll<HTMLElement>('#measureLayer .measure-tag'));
@@ -569,13 +623,11 @@ export function runSelfTest(): void {
             drawMeasure();
             assert(!document.querySelector('#measureLayer .measure-tag.angle'), '未旋转时不应显示角度数值');
         } finally {
-            el!.rotation = prevRot;
-            syncElement(el!.id);
             state.tool = prevTool;
             setTransformMode(prevMode);
-            setSelection(prevSel);
         }
         return '∠ 角度标签 · 紧挨旋转手柄 · 点击直接改角度';
+        });
     });
     check('虚线描边渲染', () => {
         const el = buildElement('rect', 0, 0);
@@ -1160,7 +1212,7 @@ export function runSelfTest(): void {
         return '0 个外部请求';
     });
     check('本地存储可写', () => {
-        localStorage.setItem('__selftest__', '1'); localStorage.removeItem('__selftest__');
+        localStorage.setItem(SELFTEST_KEY, '1'); localStorage.removeItem(SELFTEST_KEY);
         return 'localStorage 正常';
     });
     check('IndexedDB 资源库', () => dbAvailable ? '已连接 ' + DB_NAME : '不可用（已降级内联存储）');

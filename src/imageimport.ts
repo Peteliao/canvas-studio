@@ -1,5 +1,6 @@
 import type { BlendMode as PsdBlendMode, Layer, LayerMaskData, Psd } from 'ag-psd';
 import type { BlendMode } from './types';
+import { runBusy } from './busy';
 
 const PSD_RE = /\.(psd|psb)$/i;
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i;
@@ -61,7 +62,11 @@ export function isPsdFile(file: File): boolean {
     return PSD_RE.test(file.name) || file.type === 'image/vnd.adobe.photoshop';
 }
 
-export async function decodeImageFile(file: File): Promise<DecodedImage> {
+export function decodeImageFile(file: File): Promise<DecodedImage> {
+    return runBusy(() => decodeImageFileInner(file));
+}
+
+async function decodeImageFileInner(file: File): Promise<DecodedImage> {
     if (isPsdFile(file)) return decodePsdFile(file);
     const { readFileAsDataURL, loadImage } = await import('./utils');
     const dataURL = await readFileAsDataURL(file);
@@ -179,8 +184,9 @@ function applyLayerMasks(layer: Layer, canvas: HTMLCanvasElement, ag: AgPsd): HT
     return out;
 }
 
-async function decodePsdLayers(descriptors: readonly PsdLayerDescriptor[], ag: AgPsd): Promise<DecodedPsdLayer[]> {
+async function decodePsdLayers(descriptors: readonly PsdLayerDescriptor[], ag: AgPsd): Promise<{ layers: DecodedPsdLayer[]; skipped: string[] }> {
     const layers: DecodedPsdLayer[] = [];
+    const skipped: string[] = [];
     for (const descriptor of descriptors) {
         try {
             let canvas = ag.getLayerCanvas(descriptor.source);
@@ -190,7 +196,8 @@ async function decodePsdLayers(descriptors: readonly PsdLayerDescriptor[], ag: A
                 delete descriptor.source.rawData;
                 continue;
             }
-            if (!canvas || !canvas.width || !canvas.height) throw new Error('图层像素为空');
+            // 单个空图层（如调整层/纯文字层无像素）只跳过并汇总提示，不放弃其余有效图层
+            if (!canvas || !canvas.width || !canvas.height) { skipped.push(descriptor.name); continue; }
             canvas = applyLayerMasks(descriptor.source, canvas, ag);
             const dataURL = canvasToPng(canvas);
             layers.push({
@@ -206,7 +213,7 @@ async function decodePsdLayers(descriptors: readonly PsdLayerDescriptor[], ag: A
             delete descriptor.source.rawData;
         }
     }
-    return layers;
+    return { layers, skipped };
 }
 
 async function decodeCompositeFallback(ag: AgPsd, buffer: ArrayBuffer, psd: Psd | undefined, notice: string): Promise<DecodedImage> {
@@ -247,7 +254,7 @@ async function decodePsdFile(file: File): Promise<DecodedImage> {
     if (file.size > MAX_PSD_BYTES) throw new Error('PSD 文件过大（上限 200 MB）');
     let ag: AgPsd;
     try { ag = await import('ag-psd'); }
-    catch { throw new Error('PSD 解码模块加载失败，请检查网络后重试'); }
+    catch { throw new Error('PSD 解码模块加载失败，请刷新页面后重试'); }
     const buffer = await file.arrayBuffer();
     let psd: Psd;
     try {
@@ -267,9 +274,10 @@ async function decodePsdFile(file: File): Promise<DecodedImage> {
         return decodeCompositeFallback(ag, buffer, psd, 'PSD 中没有可导入的图层，已回退为合成图');
     }
     try {
-        const layers = await decodePsdLayers(flattened.layers, ag);
+        const { layers, skipped } = await decodePsdLayers(flattened.layers, ag);
         if (!layers.length) throw new Error('没有可用的图层像素');
-        return { dataURL: null, width, height, layers, groupCount: flattened.groupCount };
+        const notice = skipped.length ? `已跳过 ${skipped.length} 个无像素图层（${skipped.slice(0, 3).join('、')}）` : undefined;
+        return { dataURL: null, width, height, layers, groupCount: flattened.groupCount, notice };
     } catch (e) {
         return decodeCompositeFallback(ag, buffer, psd, `PSD 分层导入失败，已回退为合成图：${(e as Error).message}`);
     }

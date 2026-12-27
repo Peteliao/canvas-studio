@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Layout 01 — 杂志封面 / Full-bleed Cover</title>
+<style>
+  :root {
+    --paper: #F4EFE5;
+    --ink: #1E1B18;
+    --muted: #6B655B;
+    --line: #CFC7BA;
+    --accent: #C9DC4E;
+    --accent-deep: #6F7D18;
+    --night: #12110E;
+    --on: #FFFDF8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--night); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--night); }
+
+  .bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 42%; display: block; filter: brightness(0.95) contrast(1.06) saturate(0.9); transform: translateY(-170px); }
+
+  .scrim-top { position: absolute; inset: 0 0 auto 0; height: 360px; background: linear-gradient(180deg, color-mix(in srgb, var(--night) 72%, transparent) 0%, color-mix(in srgb, var(--night) 38%, transparent) 45%, transparent 100%); }
+  .scrim-bottom { position: absolute; inset: auto 0 0 0; height: 900px; background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--night) 50%, transparent) 30%, color-mix(in srgb, var(--night) 86%, transparent) 58%, color-mix(in srgb, var(--night) 97%, transparent) 80%, var(--night) 100%); }
+  .scrim-left { position: absolute; inset: 0; background: linear-gradient(90deg, color-mix(in srgb, var(--night) 42%, transparent) 0%, transparent 46%); }
+
+  .masthead { position: absolute; top: 54px; left: 64px; right: 64px; display: flex; justify-content: space-between; align-items: flex-start; }
+  .brand { font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 42px; line-height: 1; letter-spacing: .2em; color: var(--on); }
+  .cat { font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 22px; line-height: 42px; letter-spacing: .1em; color: color-mix(in srgb, var(--on) 82%, transparent); }
+  .masthead-rule { position: absolute; top: 116px; left: 64px; right: 64px; height: 1px; background: color-mix(in srgb, var(--on) 34%, transparent); }
+
+  .issue { position: absolute; top: 152px; left: 64px; display: flex; align-items: center; gap: 14px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 23px; letter-spacing: .12em; color: color-mix(in srgb, var(--on) 90%, transparent); }
+  .issue::before { content: ''; width: 9px; height: 9px; background: var(--accent); }
+
+  /* 右侧悬浮二维码 —— 杂志封面上的“本期二维码” */
+  .qr-float { position: absolute; top: 660px; right: 60px; width: 176px; display: flex; flex-direction: column; align-items: center; }
+  .qr-float .qr-label { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 18px; letter-spacing: .26em; color: var(--accent); margin-bottom: 12px; }
+  .qr-box { width: 150px; height: 150px; position: relative; border: 1.5px solid color-mix(in srgb, var(--on) 85%, transparent); background: color-mix(in srgb, var(--night) 42%, transparent); }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 20px; height: 20px; border: 0 solid var(--accent); }
+  .qr-box::before { top: -1.5px; left: -1.5px; border-width: 3px 0 0 3px; }
+  .qr-box::after { bottom: -1.5px; right: -1.5px; border-width: 0 3px 3px 0; }
+  .qr-mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 20px; letter-spacing: .18em; color: color-mix(in srgb, var(--on) 75%, transparent); }
+  .qr-float .qr-cap { margin-top: 12px; font-family: 'Noto Sans SC', sans-serif; font-size: 22px; letter-spacing: .04em; color: color-mix(in srgb, var(--on) 92%, transparent); white-space: nowrap; }
+
+  /* 封面主标题 */
+  .cover-copy { position: absolute; left: 64px; bottom: 480px; width: 952px; }
+  .cover-copy .kicker { font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 25px; letter-spacing: .1em; color: color-mix(in srgb, var(--on) 80%, transparent); margin-bottom: 20px; }
+  .cover-copy h1 { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 118px; line-height: 134px; letter-spacing: .01em; color: var(--on); text-shadow: 0 4px 30px rgba(0,0,0,.35); }
+  .cover-copy h1 em { font-style: normal; color: var(--accent); }
+  .accent-bar { width: 96px; height: 4px; background: var(--accent); margin-top: 30px; }
+  .look-line { margin-top: 24px; display: flex; align-items: center; gap: 16px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 28px; letter-spacing: .04em; color: var(--on); }
+  .look-line .idx { font-weight: 400; font-size: 23px; letter-spacing: .2em; color: var(--accent); padding-right: 16px; border-right: 1px solid color-mix(in srgb, var(--on) 35%, transparent); line-height: 1.2; }
+
+  /* 底部三栏卖点 —— 封面导读 */
+  .benefits { position: absolute; left: 64px; right: 64px; bottom: 62px; display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 28px; padding-top: 26px; border-top: 1px solid color-mix(in srgb, var(--on) 32%, transparent); }
+  .benefit { position: relative; padding-left: 0; }
+  .benefit .num { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 26px; letter-spacing: .04em; color: var(--accent); }
+  .benefit .hook { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 30px; line-height: 38px; letter-spacing: .01em; color: var(--on); white-space: nowrap; }
+  .benefit .sup { margin-top: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 23px; line-height: 30px; color: color-mix(in srgb, var(--on) 64%, transparent); white-space: nowrap; }
+</style>
+</head>
+<body data-tpl="01-cover">
+  <main class="poster">
+    <img class="bg" src="../assets/serum.svg" alt="ORIÈLE 琥珀修护精华液">
+    <div class="scrim-top"></div>
+    <div class="scrim-left"></div>
+    <div class="scrim-bottom"></div>
+
+    <header class="masthead">
+      <div class="brand">ORIÈLE</div>
+      <div class="cat">SKINCARE / 高定护肤</div>
+    </header>
+    <div class="masthead-rule"></div>
+    <div class="issue">NEW SEASON / 琥珀修护系列</div>
+
+    <aside class="qr-float">
+      <div class="qr-label">MORE INFO</div>
+      <div class="qr-box"><div class="qr-mark">QR</div></div>
+      <div class="qr-cap">扫码了解更多</div>
+    </aside>
+
+    <section class="cover-copy">
+      <div class="kicker">一滴精华，稳住整夜修护</div>
+      <h1>把光，<br>养进<em>皮肤里</em></h1>
+      <div class="accent-bar"></div>
+      <div class="look-line"><span class="idx">LOOK 01</span><span>琥珀修护精华液</span></div>
+    </section>
+
+    <section class="benefits">
+      <div class="benefit">
+        <div class="num">01</div>
+        <div class="hook">吸收快，不黏不闷</div>
+        <div class="sup">轻质油感，上脸即化</div>
+      </div>
+      <div class="benefit">
+        <div class="num">02</div>
+        <div class="hook">修护屏障，换季不慌</div>
+        <div class="sup">神经酰胺，稳住水油</div>
+      </div>
+      <div class="benefit">
+        <div class="num">03</div>
+        <div class="hook">早晚两滴，妆前服帖</div>
+        <div class="sup">一滴管设计，用量刚好</div>
+      </div>
+    </section>
+  </main>
+  <script src="../configs/palettes.js"></script>
+  <script src="../templates/engine.js"></script>
+</body>
+</html>

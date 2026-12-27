@@ -6,6 +6,7 @@ import { hideAlignPreview, scheduleAlignHighlight, showAlignPreview, syncBoundar
 import { commit, hasPendingCommit, scheduleCommit } from './history';
 import { drawMeasure } from './measure';
 import type { CanvasElement, Stroke, StrokeAlign } from './types';
+import { elementCapabilities } from './capabilities';
 
 function widthTargets(): CanvasElement[] {
     return selectedEls().filter(e => !e.locked && e.type !== 'text');
@@ -17,10 +18,10 @@ function elementWidth(el: CanvasElement): number {
         : finite(el.stroke && el.stroke.width, 0);
 }
 
-/** 属性面板与左侧描边弹层共用同一份对齐状态 */
+/** 属性面板与左侧描边弹层共用同一份能力判定与对齐状态 */
 export function syncStrokeAlignControls(): void {
     const el = selectedEls()[0];
-    const disabled = !el || el.type === 'line' || el.type === 'curve';
+    const disabled = !elementCapabilities(selectedEls()).canStrokeAlign;
     const align: StrokeAlign = el && el.stroke && el.stroke.align ? el.stroke.align : 'center';
     (['outside', 'center', 'inside'] as const).forEach(a => {
         const cap = a[0].toUpperCase() + a.slice(1);
@@ -42,7 +43,8 @@ let previewBtn: Element | null = null;
 let previewAlign: StrokeAlign | null = null;
 
 function previewTargets(): CanvasElement[] {
-    return selectedEls().filter(e => !e.locked && e.type !== 'line' && e.type !== 'curve');
+    if (!elementCapabilities(selectedEls()).canStrokeAlign) return [];
+    return selectedEls().filter(e => !e.locked);
 }
 
 /** 悬停试穿：快照原描边后临时改 align，只重绘、不落历史；点击时再正式提交 */

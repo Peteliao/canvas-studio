@@ -1,4 +1,4 @@
-import { MAX_CANVAS_SIDE } from './constants';
+import { MAX_CANVAS_SIDE, lengthInputToPx } from './constants';
 import type { CanvasElement, ElementType } from './types';
 import { state } from './state';
 import { $, clamp, deepCopy, finite, round2, toast, uid } from './utils';
@@ -14,6 +14,9 @@ import { syncGeoInputs, syncPivotInputs } from './interaction';
 import { drawMeasure } from './measure';
 import { canConvertToCurve, convertShapeToCurve } from './convert-curve';
 import { syncBoundRimLights } from './lighting';
+import { applyTablePreset, createTable } from './table-core';
+import { sanitizeDimensionBindings, syncBoundDimensions } from './dimension-core';
+import type { TablePreset, TableSpec } from './types';
 
 export function convertSelectedToCurve(): void {
     const els = selectedEls().filter(e => !e.locked && canConvertToCurve(e));
@@ -37,6 +40,21 @@ export function addShape(type: ElementType): void {
     commit();
 }
 
+/** 在画布中心插入原生表格（支持自定义解析后的 TableSpec 与风格预设） */
+export function insertTableElement(rows: number, cols: number, preset: TablePreset = 'grid', customSpec?: TableSpec): void {
+    const proto = buildElement('table', 0, 0);
+    proto.table = customSpec ? (preset === 'grid' ? customSpec : applyTablePreset(customSpec, preset)) : createTable(rows, cols, preset);
+    const spec = proto.table!;
+    proto.w = Math.round(clamp(spec.cols * 96, 260, 960));
+    proto.h = Math.round(clamp(spec.rows * 44, 132, 660));
+    const pos = canvasCenterFor(proto.w, proto.h);
+    proto.x = round2(pos.x); proto.y = round2(pos.y);
+    state.model.elements.push(proto);
+    renderAll();
+    setSelection([proto.id]);
+    commit();
+}
+
 export function deleteSelected(): void {
     const removable = selectedEls().filter(e => !e.locked).map(e => e.id);
     const lockedCount = state.selection.length - removable.length;
@@ -47,6 +65,7 @@ export function deleteSelected(): void {
     state.model.elements = state.model.elements.filter(e => !removable.includes(e.id));
     sanitizeClipLinks(state.model.elements);
     sanitizeLightBindings(state.model.elements);
+    sanitizeDimensionBindings(state.model.elements);
     state.selection = [];
     renderAll(); updateUI();
     commit();
@@ -68,6 +87,12 @@ export function duplicateSelected(): void {
         if (c.clipId) {
             if (idMap.has(c.clipId)) c.clipId = idMap.get(c.clipId)!;
             else delete c.clipId;
+        }
+        if (c.dimension?.bindings) {
+            c.dimension.bindings = c.dimension.bindings.map(b => {
+                if (!b) return null;
+                return idMap.has(b.elId) ? { ...b, elId: idMap.get(b.elId)! } : null;
+            });
         }
         return validateElement(c);
     });
@@ -95,6 +120,12 @@ export function cloneSelectedInPlace(): CanvasElement[] {
             if (idMap.has(c.clipId)) c.clipId = idMap.get(c.clipId)!;
             else delete c.clipId;
         }
+        if (c.dimension?.bindings) {
+            c.dimension.bindings = c.dimension.bindings.map(b => {
+                if (!b) return null;
+                return idMap.has(b.elId) ? { ...b, elId: idMap.get(b.elId)! } : null;
+            });
+        }
         return validateElement(c);
     });
     rekeyLightClones(clones, src, idMap);
@@ -103,34 +134,6 @@ export function cloneSelectedInPlace(): CanvasElement[] {
     renderAll();
     commit();
     return clones;
-}
-
-export function copyToClipboard(): void {
-    if (!state.selection.length) return;
-    state.clipboard = selectedEls().map(deepCopy);
-    toast(`已复制 ${state.clipboard.length} 个元素`, 'success');
-}
-
-export function pasteFromClipboard(): void {
-    if (!state.clipboard.length) return;
-    const src = state.clipboard;
-    const idMap = new Map(src.map(e => [e.id, uid('el')]));
-    const clones = src.map(e => {
-        const c = validateElement(deepCopy(e));
-        c.id = idMap.get(e.id)!; c.x = round2(c.x + 20); c.y = round2(c.y + 20);
-        c.zIndex = nextZIndex(); c.locked = false;
-        c.groupId = null; c.linkId = null;
-        c.componentId = null; c.componentInstanceId = null; c.componentSourceId = null;
-        if (c.clipId) {
-            if (idMap.has(c.clipId)) c.clipId = idMap.get(c.clipId)!;
-            else delete c.clipId;
-        }
-        return c;
-    });
-    rekeyLightClones(clones, src, idMap);
-    state.model.elements.push(...clones);
-    sanitizeClipLinks(state.model.elements);
-    renderAll(); setSelection(clones.map(c => c.id)); commit();
 }
 
 export function toggleLock(): void {
@@ -173,12 +176,20 @@ export function updateGeo(type: 'x' | 'y' | 'w' | 'h' | 'r'): void {
     if (ratioLocked) state.geoRatio = ratio;
     if (type === 'x') el.x = value;
     else if (type === 'y') el.y = value;
-    else if (type === 'w') {
+    else     if (type === 'w') {
         el.w = Math.max(1, value);
-        if (ratioLocked) { el.h = round2(Math.max(1, el.w / ratio)); $<HTMLInputElement>('geoH').value = String(Math.round(el.h)); }
+        if (ratioLocked) {
+            el.h = round2(Math.max(1, el.w / ratio));
+            const partner = $<HTMLInputElement>('geoH');
+            if (document.activeElement !== partner) partner.value = String(Math.round(el.h));
+        }
     } else if (type === 'h') {
         el.h = Math.max(1, value);
-        if (ratioLocked) { el.w = round2(Math.max(1, el.h * ratio)); $<HTMLInputElement>('geoW').value = String(Math.round(el.w)); }
+        if (ratioLocked) {
+            el.w = round2(Math.max(1, el.h * ratio));
+            const partner = $<HTMLInputElement>('geoW');
+            if (document.activeElement !== partner) partner.value = String(Math.round(el.w));
+        }
     } else if (type === 'r') { el.rotation = value; }
     if (el.type === 'text' && (type === 'w' || type === 'h') && el.text!.sizeMode !== 'fixed') {
         rememberTextAutoMode(el);
@@ -186,6 +197,7 @@ export function updateGeo(type: 'x' | 'y' | 'w' | 'h' | 'r'): void {
         $<HTMLSelectElement>('textSizeMode').value = 'fixed';
     }
     if (el.type === 'text') updateTextStats(el);
+    if (syncBoundDimensions(state.model.elements, el => syncElement(el.id))) renderAll();
     if (type === 'w' || type === 'h') syncElement(el.id);
     else syncElementTransform(el.id);
     drawMeasure();
@@ -229,15 +241,24 @@ export function moveSelected(dx: number, dy: number): void {
     scheduleCommit(160);
 }
 
+export function setCanvasSizePx(widthPx: number, heightPx: number): void {
+    const c = state.model.canvas;
+    c.w = Math.round(clamp(widthPx, 1, MAX_CANVAS_SIDE) * 100) / 100;
+    c.h = Math.round(clamp(heightPx, 1, MAX_CANVAS_SIDE) * 100) / 100;
+    syncCanvasSize();
+    drawMeasure();
+    scheduleCommit();
+}
+
 export function resizeCanvasSize(source?: string): void {
     const c = state.model.canvas;
-    let w = finite($<HTMLInputElement>('canvasW').value, c.w), h = finite($<HTMLInputElement>('canvasH').value, c.h);
+    const unit = state.moveStepUnit || 'px';
+    let w = lengthInputToPx($<HTMLInputElement>('canvasW').value, c.w, unit);
+    let h = lengthInputToPx($<HTMLInputElement>('canvasH').value, c.h, unit);
     w = clamp(w, 1, MAX_CANVAS_SIDE); h = clamp(h, 1, MAX_CANVAS_SIDE);
     if (state.canvasRatioLocked) {
-        if (source === 'w') { h = Math.round(w / state.canvasRatio); $<HTMLInputElement>('canvasH').value = String(h); }
-        else if (source === 'h') { w = Math.round(h * state.canvasRatio); $<HTMLInputElement>('canvasW').value = String(w); }
+        if (source === 'w') h = clamp(w / state.canvasRatio, 1, MAX_CANVAS_SIDE);
+        else if (source === 'h') w = clamp(h * state.canvasRatio, 1, MAX_CANVAS_SIDE);
     }
-    c.w = w; c.h = h;
-    syncCanvasSize();
-    scheduleCommit();
+    setCanvasSizePx(w, h);
 }

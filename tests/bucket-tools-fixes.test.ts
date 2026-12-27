@@ -129,10 +129,10 @@ import { elementWorldToLocal } from '../src/geometry';
 import {
     applyBucketColor, applyPaintColorNow, applyPaintNone, bindPaintPopoverControls,
     bucketColor, bucketDetectTarget, closePaintPopover, commitBucketPicker,
-    elementSlotColor, openBucketPicker, previewBucketPicker, setBucketColor, syncBucketFromSelection
+    elementSlotColor, openBucketPicker, setBucketColor, syncBucketFromSelection
 } from '../src/bucket';
 import { applyPaintStrokeWidth, syncPaintStrokeWidth } from '../src/railstroke';
-import { pickEyedropperAt, updateEyedropperHover, warmEyedropper, releaseEyedropper } from '../src/eyedropper';
+import { pickEyedropperAt, warmEyedropper, releaseEyedropper } from '../src/eyedropper';
 import { applyLightColor } from '../src/lighting';
 
 function makeRect(id: string, x = 0, y = 0, w = 100, h = 100): CanvasElement {
@@ -544,8 +544,9 @@ describe('其他接线校验', () => {
         const src = read('../src/actions.ts');
         const idx = src.indexOf('async function pickScreenColor()');
         const block = src.slice(idx, idx + 900);
-        expect(block).toContain("if (typeof ED !== 'function')");
+        expect(block).toContain("pickScreenHex(");
         expect(block).toContain("setTool('eyedropper')");
         expect(block).not.toContain("setBucketColor(slot === 'stroke' ? 'fill' : 'stroke', hex)");
+        expect(read('../src/screen-picker.ts')).toContain("typeof ED !== 'function'");
     });
 });

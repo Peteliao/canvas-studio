@@ -1,4 +1,4 @@
-import type { BlendMode, CurveNodeType, ElementType, FillMode, FontWeight, LineCapStyle, LineStyle, Shadow, ShadowType, StrokeAlign, StrokeStyle, TextAlign } from './types';
+import type { BlendMode, CurveNodeType, ElementType, FillMode, FontWeight, LengthUnit, LineCapStyle, LineStyle, Shadow, ShadowType, StrokeAlign, StrokeStyle, TextAlign } from './types';
 import { blobPoints, splashPoints, wavePoints } from './fluid';
 
 export const VERSION = 4;
@@ -9,6 +9,8 @@ export const TEXT_LAYOUT_REV_KEY = 'canvas_text_layout_rev';
 export const STORAGE_KEY = 'canvas_autosave_v2';
 export const LEGACY_KEY = 'canvas_autosave_v1';
 export const SETTINGS_KEY = 'canvas_studio_settings_v3';
+export const FAV_KEY = 'canvas-studio-tpl-favorites';
+export const SELFTEST_KEY = '__selftest__';
 export const DB_NAME = 'CanvasAssetsDB';
 export const DB_STORE = 'assets';              // 旧版：资源 ID -> dataURL（启动时迁移后清空）
 export const DB_BLOBS = 'blobs';               // 内容哈希 -> Blob（同一张图只存一份）
@@ -19,6 +21,151 @@ export const DB_FONTS = 'fonts';                // 自定义字体（仅本机�
 export const MAX_HISTORY = 50;
 export const MAX_EXPORT_PIXELS = 16 * 1000 * 1000;
 export const MAX_CANVAS_SIDE = 20000;
+export const CSS_PIXELS_PER_INCH = 96;
+export const LENGTH_UNIT_PX: Record<LengthUnit, number> = {
+    px: 1,
+    mm: CSS_PIXELS_PER_INCH / 25.4,
+    cm: CSS_PIXELS_PER_INCH / 2.54,
+    in: CSS_PIXELS_PER_INCH
+};
+export const LENGTH_UNIT_OPTIONS: readonly { value: LengthUnit; label: string }[] = [
+    { value: 'px', label: 'px' },
+    { value: 'mm', label: '毫米' },
+    { value: 'cm', label: '厘米' },
+    { value: 'in', label: '英寸' }
+];
+export const MOVE_STEP_MAX_PX = 10000;
+
+export function isLengthUnit(value: string): value is LengthUnit {
+    return LENGTH_UNIT_OPTIONS.some(u => u.value === value);
+}
+export function lengthToPx(value: number, unit: LengthUnit): number {
+    return value * LENGTH_UNIT_PX[unit];
+}
+/** 默认画布：A4 纵向 210×297mm @ 96dpi。保留毫米换算精度（px 仅保留 2 位小数），px 模式下界面再取整显示 */
+export const DEFAULT_CANVAS_WIDTH = Math.round(lengthToPx(210, 'mm') * 100) / 100;
+export const DEFAULT_CANVAS_HEIGHT = Math.round(lengthToPx(297, 'mm') * 100) / 100;
+export function pxToLength(px: number, unit: LengthUnit): number {
+    return px / LENGTH_UNIT_PX[unit];
+}
+/** 步长输入（指定单位）→ 内部像素位移；非法或越界输入做安全收敛 */
+export function moveStepPxFromInput(raw: string, unit: LengthUnit): number {
+    const parsed = raw.trim() === '' ? NaN : Number(raw);
+    const minPx = lengthToPx(0.01, unit);
+    const px = Number.isFinite(parsed) ? lengthToPx(parsed, unit) : minPx;
+    return Math.round(Math.min(MOVE_STEP_MAX_PX, Math.max(minPx, px)) * 10000) / 10000;
+}
+export function moveStepInputLimits(unit: LengthUnit): { min: string; max: string; step: string } {
+    const max = Number(pxToLength(MOVE_STEP_MAX_PX, unit).toFixed(2));
+    return {
+        min: '0.01',
+        max: String(max),
+        step: unit === 'px' ? '1' : unit === 'in' ? '0.05' : '0.1'
+    };
+}
+export function formatMoveStepInput(px: number, unit: LengthUnit): string {
+    return String(Number(pxToLength(px, unit).toFixed(4)));
+}
+/** 标注标签上的长度文本（数值部分，不含单位）：px 沿用整数，物理单位保留两位小数 */
+export function formatLengthDisplay(px: number, unit: LengthUnit): string {
+    return unit === 'px' ? String(Math.round(px)) : String(Number(pxToLength(px, unit).toFixed(2)));
+}
+/** 点击标注进入编辑态时的初值；Esc 回退仍使用调用方保存的精确 px */
+export function formatLengthEdit(px: number, unit: LengthUnit): string {
+    return String(Number(pxToLength(px, unit).toFixed(2)));
+}
+/** 用户输入（当前单位）→ px；空串或非法数字回退到 fallbackPx。允许负值以兼容间距/对齐差 */
+export function lengthInputToPx(raw: string, fallbackPx: number, unit: LengthUnit): number {
+    const n = raw.trim() === '' ? NaN : Number(raw);
+    return Number.isFinite(n) ? lengthToPx(n, unit) : fallbackPx;
+}
+
+/** 物理纸张预设不取整到像素整数（否则 210mm 会变 793.7→794px，反算成 210.08mm），保留 0.01px 精度 */
+const mmToCanvasPx = (mm: number): number => Math.round(lengthToPx(mm, 'mm') * 100) / 100;
+export interface CanvasSizePreset { label: string; w: number; h: number; spec?: string; }
+export interface CanvasPresetGroup { label: string; items: CanvasSizePreset[]; }
+
+/** 国内外常用纸张、开本、证件照、社媒与屏幕尺寸；纸张按物理毫米/英寸折算，印刷组单独标注 300dpi */
+export const CANVAS_PRESET_GROUPS: readonly CanvasPresetGroup[] = [
+    {
+        label: '国际标准纸张（A / B 系列 · 96dpi）',
+        items: [
+            { label: 'A4 纵向（默认）', w: DEFAULT_CANVAS_WIDTH, h: DEFAULT_CANVAS_HEIGHT, spec: '210×297mm' },
+            { label: 'A4 横向', w: DEFAULT_CANVAS_HEIGHT, h: DEFAULT_CANVAS_WIDTH, spec: '297×210mm' },
+            { label: 'A3 纵向', w: mmToCanvasPx(297), h: mmToCanvasPx(420), spec: '297×420mm' },
+            { label: 'A3 横向', w: mmToCanvasPx(420), h: mmToCanvasPx(297), spec: '420×297mm' },
+            { label: 'A2 纵向', w: mmToCanvasPx(420), h: mmToCanvasPx(594), spec: '420×594mm' },
+            { label: 'A5 纵向', w: mmToCanvasPx(148), h: mmToCanvasPx(210), spec: '148×210mm' },
+            { label: 'A6 纵向', w: mmToCanvasPx(105), h: mmToCanvasPx(148), spec: '105×148mm' },
+            { label: 'ISO B5 纵向', w: mmToCanvasPx(176), h: mmToCanvasPx(250), spec: '176×250mm' }
+        ]
+    },
+    {
+        label: '国内开本与印刷物料',
+        items: [
+            { label: '大度 16 开', w: mmToCanvasPx(210), h: mmToCanvasPx(285), spec: '210×285mm' },
+            { label: '正度 16 开', w: mmToCanvasPx(185), h: mmToCanvasPx(260), spec: '185×260mm' },
+            { label: '大度 32 开', w: mmToCanvasPx(140), h: mmToCanvasPx(203), spec: '140×203mm' },
+            { label: '正度 32 开', w: mmToCanvasPx(130), h: mmToCanvasPx(185), spec: '130×185mm' },
+            { label: '名片 横版', w: mmToCanvasPx(90), h: mmToCanvasPx(54), spec: '90×54mm' },
+            { label: '名片 竖版', w: mmToCanvasPx(54), h: mmToCanvasPx(90), spec: '54×90mm' },
+            { label: '一寸证件照 300dpi', w: 295, h: 413, spec: '25×35mm' },
+            { label: '两寸证件照 300dpi', w: 413, h: 579, spec: '35×49mm' }
+        ]
+    },
+    {
+        label: '北美常用纸张（96dpi）',
+        items: [
+            { label: 'US Letter 纵向', w: Math.round(lengthToPx(8.5, 'in')), h: Math.round(lengthToPx(11, 'in')), spec: '8.5×11in' },
+            { label: 'US Letter 横向', w: Math.round(lengthToPx(11, 'in')), h: Math.round(lengthToPx(8.5, 'in')), spec: '11×8.5in' },
+            { label: 'US Legal 纵向', w: Math.round(lengthToPx(8.5, 'in')), h: Math.round(lengthToPx(14, 'in')), spec: '8.5×14in' },
+            { label: 'Tabloid / Ledger', w: Math.round(lengthToPx(11, 'in')), h: Math.round(lengthToPx(17, 'in')), spec: '11×17in' }
+        ]
+    },
+    {
+        label: '高清印刷输出（300dpi）',
+        items: [
+            { label: 'A4 300dpi 纵向', w: 2480, h: 3508, spec: '210×297mm' },
+            { label: 'A4 300dpi 横向', w: 3508, h: 2480, spec: '297×210mm' },
+            { label: 'A3 300dpi 纵向', w: 3508, h: 4961, spec: '297×420mm' },
+            { label: 'A5 300dpi 纵向', w: 1748, h: 2480, spec: '148×210mm' },
+            { label: 'US Letter 300dpi', w: 2550, h: 3300, spec: '8.5×11in' }
+        ]
+    },
+    {
+        label: '社媒、电商与国内平台',
+        items: [
+            { label: '小红书 3:4', w: 1080, h: 1440 },
+            { label: '方形社媒 1:1', w: 1080, h: 1080 },
+            { label: '竖屏海报 / 抖音 9:16', w: 1080, h: 1920 },
+            { label: '微信公众号首图 2.35:1', w: 900, h: 383 },
+            { label: '微信公众号次图', w: 500, h: 500 },
+            { label: '社交分享卡片 1.91:1', w: 1200, h: 630 },
+            { label: '电商方图', w: 800, h: 800 },
+            { label: '电商详情页宽', w: 750, h: 1334 }
+        ]
+    },
+    {
+        label: '屏幕与视频',
+        items: [
+            { label: 'Full HD 1080p', w: 1920, h: 1080 },
+            { label: 'QHD 2K', w: 2560, h: 1440 },
+            { label: 'UHD 4K', w: 3840, h: 2160 },
+            { label: '笔记本 16:10', w: 1920, h: 1200 },
+            { label: 'iPad 横向 4:3', w: 2048, h: 1536 }
+        ]
+    }
+];
+export function canvasPresetOptionLabel(item: CanvasSizePreset): string {
+    return `${item.label} · ${item.spec || `${item.w}×${item.h}`}`;
+}
+export function canvasPresetValue(item: CanvasSizePreset): string {
+    return `${item.w}x${item.h}`;
+}
+export function findCanvasPresetBySize(wPx: number, hPx: number, tolerancePx = 0.05): CanvasSizePreset | undefined {
+    return CANVAS_PRESET_GROUPS.flatMap(g => g.items).find(p => Math.abs(p.w - wPx) <= tolerancePx && Math.abs(p.h - hPx) <= tolerancePx);
+}
+
 export const MIN_ZOOM = 0.1, MAX_ZOOM = 8;
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -27,7 +174,7 @@ export const VECTOR_SHAPE_TYPES: ElementType[] = ['hexagon', 'pentagon', 'diamon
 /** 透明特效专用流体形状（不进普通形状库，由左侧「特效」菜单调用） */
 export const FLUID_SHAPE_TYPES: ElementType[] = ['blob', 'wave', 'splash'];
 export const TYPES: ElementType[] = ['rect', 'circle', 'triangle', 'star', 'arrow', 'line', 'curve', 'text', 'image', 'boolean',
-    ...VECTOR_SHAPE_TYPES, ...FLUID_SHAPE_TYPES];
+    ...VECTOR_SHAPE_TYPES, ...FLUID_SHAPE_TYPES, 'table', 'dimension'];
 export const FILL_MODES: FillMode[] = ['solid', 'linear', 'radial', 'conic'];
 export const LINE_STYLES: LineStyle[] = ['solid', 'dashed', 'dotted', 'wavy'];
 export const LINE_CAP_STYLES: LineCapStyle[] = ['none', 'arrow', 'arrowSolid', 'arrowWide', 'chevronDouble',
@@ -46,12 +193,12 @@ export const BLEND_MODES: BlendMode[] = ['normal', 'multiply', 'screen', 'soft-l
 export const TYPE_LABELS: Record<ElementType | 'group', string> = { rect: '矩形', circle: '圆形', triangle: '三角形', star: '五角星', arrow: '箭头', line: '线条', curve: '曲线', text: '文本', image: '图片', boolean: '布尔图形', group: '组合',
     hexagon: '六边形', pentagon: '五边形', diamond: '菱形', trapezoid: '梯形', parallelogram: '平行四边形', cross: '十字',
     semicircle: '半圆', heart: '心形', cloud: '云朵', moon: '月牙', speech: '对话气泡', drop: '水滴',
-    blob: '流体', wave: '波浪', splash: '水花' };
+    blob: '流体', wave: '波浪', splash: '水花', table: '表格', dimension: '标注' };
 // 多边形形状的图标由 POLYGON_POINTS 实时生成，其余类型使用 SVG 符号
-export const TYPE_ICONS: Partial<Record<ElementType, string>> = { rect: 'square', circle: 'circle', triangle: 'triangle', star: 'star', arrow: 'arrow', line: 'line', curve: 'curve', text: 'font', image: 'image', boolean: 'union' };
+export const TYPE_ICONS: Partial<Record<ElementType, string>> = { rect: 'square', circle: 'circle', triangle: 'triangle', star: 'star', arrow: 'arrow', line: 'line', curve: 'curve', text: 'font', image: 'image', boolean: 'union', table: 'table', dimension: 'dimension' };
 export const EXPORT_BLEND: Record<string, GlobalCompositeOperation> = { multiply: 'multiply', screen: 'screen', 'soft-light': 'soft-light', overlay: 'overlay', darken: 'darken', lighten: 'lighten', difference: 'difference' };
 export const HEX_RE = /^#[0-9a-fA-F]{6}$/;
-export const DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/;
+export const DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|gif|webp|bmp|avif|x-icon|svg\+xml)(;charset=[A-Za-z0-9._-]+)?(;base64,[A-Za-z0-9+/=\s]+|,(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-fA-F]{2})*)$/i;
 
 export const POLYGON_POINTS: Record<string, [number, number][]> = {
     triangle: [[50, 0], [0, 100], [100, 100]],
@@ -82,7 +229,7 @@ export const STROKE_SVG_TYPES: ElementType[] = ['rect', 'circle', 'image', ...(O
 /** 轮廓逆光：未绑定时的开口月牙弧光参数（起止角 / 偏心率） */
 export const RIM_ARC_DEFAULT = { start: 170, sweep: 200, eccentricity: 0.55 };
 
-export const MAX_CURVE_NODES = 200;
+export const MAX_CURVE_NODES = 2000;
 export const CURVE_NODE_TYPES: CurveNodeType[] = ['smooth', 'cusp'];
 
 export const PRESET_COLORS = ['#4f6bff', '#12b886', '#f79009', '#e5484d', '#9b6bff', '#0ea5e9',
@@ -131,28 +278,3 @@ export const SHADOW_PRESETS: Record<string, Omit<Shadow, 'enabled'>> = {
     neon: { type: 'glow', color: '#3b82f6', x: 0, y: 0, blur: 22, opacity: 0.9 }
 };
 
-export const SHORTCUTS: [string, string][] = [
-    ['撤销 / 重做', 'Ctrl+Z / Ctrl+Y'], ['复制 / 粘贴', 'Ctrl+C / Ctrl+V'],
-    ['原位粘贴', 'Ctrl+Shift+V'], ['图层循环选择（跳过隐藏 / 锁定）', 'Tab / Shift+Tab'],
-    ['创建副本', 'Ctrl+D'], ['全选', 'Ctrl+A'], ['保存项目', 'Ctrl+S'],
-    ['组合 / 解组', 'Ctrl+G / Ctrl+Shift+G'], ['适应屏幕', 'Alt+Z'],
-    ['显示网格', "Ctrl+'"],     ['选择 / 平移 / 移动 / 文本 / 段落文本 / 钢笔 / 颜料桶 / 吸管 / 透明', 'V / H / M / T / Shift+T / P / B / I / Y'], ['插入矩形', 'R'],
-    ['选择工具：Alt+拖动', '复制物件'],
-    ['吸管：缩放定位 / 取色', '滚轮缩放后点击'],
-    ['标注开关：尺寸 / 边距 / 间距 / 对齐 / 辅助线', '1–5 或 Alt+1–5'],
-    ['智能捕捉开关（吸附 / 捕捉点）', '6 或 Alt+6'],
-    ['捕捉点：端点 / 中点 / 圆心 / 象限点 / 黄金分割', '靠近时自动吸附'],
-    ['锚点移动：角点 / 节点 / 中心 / 黄金分割', 'Ctrl / ⌘ + 拖动锚点'],
-    ['钢笔：闭合路径', '点回起点'], ['钢笔：结束 / 取消', 'Enter / Esc'],
-    ['钢笔：下一段拉直', 'Alt+点击锚点 / 落点'],
-    ['颜料桶：连续上色 / 吸色', '按住拖动 / Alt+点击'],
-    ['颜料桶：强制改描边', 'Shift + 点击'],
-    ['曲线：双击线段 / 节点', '加点 / 删点'], ['节点对称吸附', 'Shift 拖拽控制柄'],
-    ['方向键移动', '↑ ↓ ← →'], ['大步长移动', 'Shift + 方向键'],
-    ['等比缩放 / 角度吸附', 'Shift + 拖拽'], ['临时平移', '空格 + 拖拽'],
-    ['滚轮上下滚动', '以指针为中心放大 / 缩小'], ['按住中键拖动', '平移画布'],
-    ['鼠标右键', '工具快捷菜单；确认并结束当前命令（钢笔 / 文本 / 样式刷 / 拖动）'],
-    ['跳过吸附', 'Alt + 拖拽'], ['删除', 'Delete'], ['取消 / 取消选择', 'Esc'],
-    ['快捷键说明', '?'], ['双击文本', '编辑内容'], ['双击图片', '裁剪'], ['双击旋转中心', '复位到中心'],
-    ['编辑选中文字', 'Enter / F2'], ['结束文本编辑', 'Esc / Ctrl+Enter']
-];

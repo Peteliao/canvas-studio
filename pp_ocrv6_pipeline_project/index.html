@@ -1,0 +1,3199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PP-OCRv6 ONNX 三段式流水线交互 Demo</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    html, body {
+      font-family: var(--font-sans);
+      background-color: #f4f6fa;
+      color: #0f172a;
+      overflow-x: hidden;
+    }
+    .font-mono-code { font-family: var(--font-mono); }
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    /* Range slider styling */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 5px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: #2563eb;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+      cursor: pointer;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: #2563eb;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+      cursor: pointer;
+    }
+    .canvas-checker {
+      background-image:
+        linear-gradient(45deg, #e2e8f0 25%, transparent 25%),
+        linear-gradient(-45deg, #e2e8f0 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #e2e8f0 75%),
+        linear-gradient(-45deg, transparent 75%, #e2e8f0 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-5 py-2.5">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <i data-lucide="scan-text" class="w-4.5 h-4.5"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-bold text-slate-900 truncate">PP-OCRv6 ONNX 流水线实验台</h1>
+            <span class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">det → rec → post</span>
+          </div>
+          <p class="text-[11px] text-slate-500 truncate hidden md:block">端到端浏览器端算法演示 · 支持挂载本地 det.onnx / rec.onnx / ppocrv6_dict.txt</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <!-- Tier Selector (with Auto smart selection) -->
+        <div class="hidden md:flex items-center bg-slate-100 rounded-lg p-0.5 border border-slate-200 text-[11px]" title="PP-OCRv6 模型档位（支持智能推荐与手动切换）">
+          <button data-tier="auto" id="tierAutoBtn" class="tier-btn px-2 py-1 rounded-md font-semibold transition bg-white text-indigo-700 shadow-sm flex items-center gap-1">
+            <i data-lucide="sparkles" class="w-3 h-3"></i>智能
+          </button>
+          <button data-tier="tiny" class="tier-btn px-2 py-1 rounded-md font-medium transition text-slate-600">Tiny 1.5M</button>
+          <button data-tier="small" class="tier-btn px-2 py-1 rounded-md font-medium transition text-slate-600">Small 7.7M</button>
+          <button data-tier="medium" class="tier-btn px-2 py-1 rounded-md font-medium transition text-slate-600">Medium 34.5M</button>
+        </div>
+
+        <!-- Mode Toggle -->
+        <div class="flex items-center bg-slate-100 rounded-lg p-0.5 border border-slate-200 text-[11px]">
+          <button id="modeDemoBtn" class="px-2.5 py-1 rounded-md font-medium transition bg-white text-slate-900 shadow-sm flex items-center gap-1">
+            <i data-lucide="cpu" class="w-3 h-3 text-emerald-600"></i> 演示算法引擎
+          </button>
+          <button id="modeOnnxBtn" class="px-2.5 py-1 rounded-md font-medium transition text-slate-600 hover:text-slate-900 flex items-center gap-1">
+            <i data-lucide="boxes" class="w-3 h-3 text-indigo-600"></i> 本地 ONNX
+          </button>
+        </div>
+
+        <button id="openContractBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 transition" title="查看 PP-OCRv6 模型输入输出契约">
+          <i data-lucide="file-code-2" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">部署契约</span>
+        </button>
+
+        <button id="runAllBtn" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 transition">
+          <i data-lucide="play" class="w-3.5 h-3.5"></i> 运行全流程
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Local ONNX Loader Drawer (Hidden in Demo mode unless opened) -->
+  <div id="onnxPanel" class="hidden bg-indigo-50/80 border-b border-indigo-200 px-3 sm:px-5 py-3">
+    <div class="max-w-[1600px] mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <span class="text-xs font-semibold text-indigo-900 flex items-center gap-1.5">
+          <i data-lucide="hard-drive-upload" class="w-4 h-4"></i> 挂载本地模型文件（浏览器纯前端 WASM 推理，不上传服务器）
+        </span>
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-indigo-200 hover:border-indigo-400 text-[11px] font-medium text-slate-700 shadow-sm">
+          <i data-lucide="file-box" class="w-3.5 h-3.5 text-blue-600"></i>
+          <span id="detFileName">det.onnx</span>
+          <input id="detFileInput" type="file" accept=".onnx" class="hidden" />
+        </label>
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-indigo-200 hover:border-indigo-400 text-[11px] font-medium text-slate-700 shadow-sm">
+          <i data-lucide="file-box" class="w-3.5 h-3.5 text-emerald-600"></i>
+          <span id="recFileName">rec.onnx</span>
+          <input id="recFileInput" type="file" accept=".onnx" class="hidden" />
+        </label>
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-indigo-200 hover:border-indigo-400 text-[11px] font-medium text-slate-700 shadow-sm">
+          <i data-lucide="book-open-text" class="w-3.5 h-3.5 text-violet-600"></i>
+          <span id="dictFileName">ppocrv6_dict.txt</span>
+          <input id="dictFileInput" type="file" accept=".txt" class="hidden" />
+        </label>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="onnxStatusText" class="text-[11px] text-indigo-800 font-medium">未加载模型 · 需同时提供 det/rec 与 18,708 行字典</span>
+        <button id="initOnnxBtn" class="px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition disabled:opacity-50" disabled>初始化会话</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3-Stage Pipeline Stepper -->
+  <section class="bg-white border-b border-slate-200 px-3 sm:px-5 py-2">
+    <div class="max-w-[1600px] mx-auto grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <button data-stage="1" class="stage-tab flex items-center justify-between gap-2 px-3 py-2 rounded-xl border-2 border-blue-600 bg-blue-50/60 text-left transition">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">01</span>
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-900 truncate">文本检测 (Detection)</div>
+            <div class="text-[10px] text-slate-600 truncate">DetResize → DBNet 二值化 → 凸包/旋转框 → Unclip</div>
+          </div>
+        </div>
+        <div class="text-right shrink-0">
+          <div id="statDetCount" class="text-xs font-bold text-blue-700 font-mono-code">0 框</div>
+          <div id="statDetTime" class="text-[10px] text-slate-500 font-mono-code">0.0 ms</div>
+        </div>
+      </button>
+
+      <button data-stage="2" class="stage-tab flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-left transition">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-6 h-6 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">02</span>
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-900 truncate">文本识别 (Recognition)</div>
+            <div class="text-[10px] text-slate-600 truncate">透视矫正 → 竖排旋转 → [3,48,W] → CTC 解码</div>
+          </div>
+        </div>
+        <div class="text-right shrink-0">
+          <div id="statRecCount" class="text-xs font-bold text-emerald-700 font-mono-code">0/0</div>
+          <div id="statRecTime" class="text-[10px] text-slate-500 font-mono-code">0.0 ms</div>
+        </div>
+      </button>
+
+      <button data-stage="3" class="stage-tab flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-left transition">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-6 h-6 rounded-full bg-violet-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">03</span>
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-900 truncate">后处理整理 (Post-Process)</div>
+            <div class="text-[10px] text-slate-600 truncate">倾斜补偿 → XY-Cut 分栏 → 行聚类 → 实体/导出</div>
+          </div>
+        </div>
+        <div class="text-right shrink-0">
+          <div id="statPostCount" class="text-xs font-bold text-violet-700 font-mono-code">0 段</div>
+          <div id="statPostTime" class="text-[10px] text-slate-500 font-mono-code">0.0 ms</div>
+        </div>
+      </button>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-3 grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+
+    <!-- Left Column: Sample Picker + Multi-layer Canvas Viewport -->
+    <div class="lg:col-span-7 xl:col-span-8 flex flex-col gap-3 min-w-0">
+
+      <!-- Sample Selector & Upload Toolbar -->
+      <div class="bg-white rounded-xl border border-slate-200 p-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-[11px] font-semibold text-slate-500 mr-1">样本图：</span>
+          <button data-sample="receipt" class="sample-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-blue-600 text-white transition">商业发票</button>
+          <button data-sample="twocol" class="sample-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition">双栏论文</button>
+          <button data-sample="skew" class="sample-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition">倾斜名片</button>
+          <button data-sample="industrial" class="sample-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition">工业点阵/PCB</button>
+        </div>
+
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-dashed border-blue-400 bg-blue-50/50 hover:bg-blue-50 text-blue-700 transition">
+          <i data-lucide="upload" class="w-3.5 h-3.5"></i> 上传图片
+          <input id="imageUploadInput" type="file" accept="image/*" class="hidden" />
+        </label>
+      </div>
+
+      <!-- Canvas Viewport Card -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        <!-- Overlay Layer Bar -->
+        <div class="px-3 py-2 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1 flex-wrap text-[11px]">
+            <button data-layer="raw" class="layer-toggle px-2 py-0.5 rounded-md font-medium border border-slate-300 bg-white text-slate-800">原图</button>
+            <button data-layer="prob" class="layer-toggle px-2 py-0.5 rounded-md font-medium border border-transparent text-slate-600 hover:bg-slate-200/70">概率图</button>
+            <button data-layer="binary" class="layer-toggle px-2 py-0.5 rounded-md font-medium border border-transparent text-slate-600 hover:bg-slate-200/70">二值图</button>
+            <span class="w-px h-4 bg-slate-300 mx-0.5"></span>
+            <label class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer hover:bg-slate-200/60 text-slate-700">
+              <input id="chkShowPoly" type="checkbox" checked class="accent-amber-500 rounded" /> 原始框
+            </label>
+            <label class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer hover:bg-slate-200/60 text-slate-700">
+              <input id="chkShowUnclip" type="checkbox" checked class="accent-blue-600 rounded" /> Unclip框
+            </label>
+            <label class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer hover:bg-slate-200/60 text-slate-700">
+              <input id="chkShowOrder" type="checkbox" checked class="accent-violet-600 rounded" /> 阅读序
+            </label>
+            <label class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer hover:bg-slate-200/60 text-slate-700">
+              <input id="chkShowCols" type="checkbox" checked class="accent-emerald-600 rounded" /> 分栏线
+            </label>
+          </div>
+
+          <div class="flex items-center gap-1.5 text-[11px] font-mono-code text-slate-600">
+            <span id="canvasMetaText" class="hidden sm:inline">0×0 → 0×0</span>
+            <button id="zoomOutBtn" class="p-1 rounded hover:bg-slate-200" title="缩小"><i data-lucide="zoom-out" class="w-3.5 h-3.5"></i></button>
+            <span id="zoomLabel" class="w-10 text-center">100%</span>
+            <button id="zoomInBtn" class="p-1 rounded hover:bg-slate-200" title="放大"><i data-lucide="zoom-in" class="w-3.5 h-3.5"></i></button>
+            <button id="zoomResetBtn" class="p-1 rounded hover:bg-slate-200" title="重置视图"><i data-lucide="maximize-2" class="w-3.5 h-3.5"></i></button>
+          </div>
+        </div>
+
+        <!-- Canvas Dropzone Container -->
+        <div id="canvasViewport" class="relative canvas-checker overflow-auto p-4 min-h-[420px] max-h-[680px]">
+          <canvas id="mainCanvas" class="rounded-lg shadow-md bg-white cursor-crosshair block shrink-0"></canvas>
+          <div id="dropOverlay" class="hidden absolute inset-2 rounded-xl border-2 border-dashed border-blue-500 bg-blue-50/90 flex flex-col items-center justify-center gap-2 pointer-events-none">
+            <i data-lucide="image-plus" class="w-8 h-8 text-blue-600"></i>
+            <span class="text-sm font-semibold text-blue-800">松开即可载入本地图片</span>
+          </div>
+        </div>
+
+        <!-- Bottom Quick Diagnostics Bar -->
+        <div class="px-3 py-2 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+          <div class="flex items-center gap-3 flex-wrap">
+            <span><span class="inline-block w-2 h-2 rounded-full bg-amber-400 mr-1"></span>minAreaRect 原始框</span>
+            <span><span class="inline-block w-2 h-2 rounded-full bg-blue-600 mr-1"></span>Unclip 外扩框</span>
+            <span><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1"></span>置信度 ≥ 阈值</span>
+            <span><span class="inline-block w-2 h-2 rounded-full bg-slate-400 mr-1"></span>低置信过滤</span>
+          </div>
+          <span id="skewReadout" class="font-mono-code text-slate-700">全局倾斜估算: 0.0°</span>
+        </div>
+      </div>
+
+      <!-- Selected Box Inspector Strip -->
+      <div id="selectedBoxCard" class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold text-slate-800">当前选中文本框剖析</span>
+            <span id="selBoxBadge" class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-mono-code">点击画布任意框查看</span>
+          </div>
+          <span id="selBoxTensor" class="text-[10px] font-mono-code text-slate-500"></span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          <div class="md:col-span-5 bg-slate-50 border border-slate-200 rounded-lg p-2 flex flex-col items-center justify-center min-h-[72px]">
+            <canvas id="selectedCropCanvas" class="max-w-full h-12 rounded border border-slate-300 bg-white"></canvas>
+            <div class="text-[10px] text-slate-500 mt-1 font-mono-code" id="selCropCaption">透视矫正后输入条 [1, 3, 48, W]</div>
+          </div>
+          <div class="md:col-span-7 flex flex-col gap-1.5">
+            <div class="flex items-baseline justify-between gap-2">
+              <span id="selRecText" class="text-sm font-bold text-slate-900 break-all">—</span>
+              <span id="selScores" class="text-[11px] font-mono-code text-emerald-700 shrink-0"></span>
+            </div>
+            <div id="selCharStrip" class="flex flex-wrap gap-1 min-h-[26px]"></div>
+            <div id="selGeomMeta" class="text-[10px] font-mono-code text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Interactive Recognized Content + Stage Parameter Controls -->
+    <div class="lg:col-span-5 xl:col-span-4 flex flex-col gap-3 min-w-0">
+
+      <!-- ALWAYS-VISIBLE RECOGNIZED CONTENT LIST (Click to Jump & Highlight Left) -->
+      <div id="quickResultsCard" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        <div class="px-3.5 py-2.5 bg-gradient-to-r from-blue-50 via-indigo-50/60 to-white border-b border-slate-200 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-lucide="list-checks" class="w-4 h-4 text-blue-600 shrink-0"></i>
+            <h2 class="text-xs font-bold text-slate-900 truncate">识别内容（点击自动跳转定位）</h2>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex items-center bg-white/80 border border-slate-200 rounded-md p-0.5 text-[10px]">
+              <button type="button" id="quickModeListBtn" class="px-1.5 py-0.5 rounded font-semibold bg-blue-600 text-white transition">条目</button>
+              <button type="button" id="quickModeFullBtn" class="px-1.5 py-0.5 rounded font-medium text-slate-600 hover:text-slate-900 transition">全文</button>
+            </div>
+            <span id="quickResultCount" class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 text-[10px] font-mono-code font-semibold">0 行</span>
+            <button id="quickCopyAllBtn" class="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10px] font-semibold text-slate-700 transition" title="复制全部识别文本">复制</button>
+          </div>
+        </div>
+
+        <div class="px-3 pt-2.5 pb-1.5 flex items-center gap-2 border-b border-slate-100">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="quickSearchInput" type="text" placeholder="搜索识别内容并点击定位…" class="w-full pl-7 pr-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-[11px]" />
+          </div>
+          <label class="inline-flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer shrink-0">
+            <input id="chkAutoZoomJump" type="checkbox" checked class="accent-blue-600 rounded" /> 自动放大定位
+          </label>
+        </div>
+
+        <div id="quickNoticeBar" class="hidden px-3 py-1.5 bg-amber-50 border-b border-amber-200 text-[10px] text-amber-900 leading-snug"></div>
+        <div id="quickResultsList" class="p-2 space-y-1.5 max-h-[300px] overflow-y-auto"></div>
+        <div id="quickResultsFull" class="hidden p-3 max-h-[300px] overflow-y-auto text-xs leading-relaxed text-slate-800 space-y-2.5 bg-slate-50/40"></div>
+      </div>
+
+      <!-- STAGE 1 PANEL: DETECTION -->
+      <div id="panelStage1" class="stage-panel bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-3.5 py-2.5 bg-blue-50/70 border-b border-blue-100 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i data-lucide="scan" class="w-4 h-4 text-blue-600"></i>
+            <h2 class="text-xs font-bold text-slate-900">阶段 01 · DBNet 文本检测参数</h2>
+          </div>
+          <button id="resetDetParamsBtn" class="text-[10px] text-blue-700 hover:underline font-medium">恢复默认</button>
+        </div>
+
+        <div class="p-3.5 space-y-3 text-xs">
+          <!-- Preprocess stats -->
+          <div class="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-[11px] font-mono-code grid grid-cols-2 gap-1.5">
+            <div><span class="text-slate-500">输入张量:</span> <span id="detTensorShape" class="text-slate-900 font-semibold">[1,3,H,W]</span></div>
+            <div><span class="text-slate-500">色彩顺序:</span> <span class="text-slate-900 font-semibold">BGR</span></div>
+            <div><span class="text-slate-500">归一化:</span> <span class="text-slate-900">ImageNet</span></div>
+            <div><span class="text-slate-500">32 对齐补白:</span> <span id="detPadInfo" class="text-slate-900">0×0</span></div>
+          </div>
+
+          <!-- Sliders -->
+          <div>
+            <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">limit_side_len (最长边缩放)</span><span id="valLimitSide" class="font-mono-code font-semibold text-blue-700">960</span></div>
+            <input id="paramLimitSide" type="range" min="320" max="1600" step="32" value="960" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">thresh (概率图二值化阈值)</span><span id="valDetThresh" class="font-mono-code font-semibold text-blue-700">0.30</span></div>
+            <input id="paramDetThresh" type="range" min="0.10" max="0.80" step="0.02" value="0.30" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">box_thresh (多边形置信阈值)</span><span id="valBoxThresh" class="font-mono-code font-semibold text-blue-700">0.60</span></div>
+            <input id="paramBoxThresh" type="range" min="0.15" max="0.95" step="0.02" value="0.60" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">unclip_ratio (Vatti 外扩系数)</span><span id="valUnclip" class="font-mono-code font-semibold text-blue-700">1.50</span></div>
+            <input id="paramUnclip" type="range" min="1.00" max="2.60" step="0.05" value="1.50" class="w-full" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">min_size (px)</span><span id="valMinSize" class="font-mono-code font-semibold text-blue-700">6</span></div>
+              <input id="paramMinSize" type="range" min="3" max="28" step="1" value="6" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">NMS IoU 合并</span><span id="valNmsIou" class="font-mono-code font-semibold text-blue-700">0.45</span></div>
+              <input id="paramNmsIou" type="range" min="0.10" max="0.95" step="0.05" value="0.45" class="w-full" />
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-1 border-t border-slate-100">
+            <div class="flex flex-col gap-1.5">
+              <label class="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
+                <input id="paramUseDilation" type="checkbox" checked class="accent-blue-600 rounded" />
+                3×3 形态学膨胀 (use_dilation)
+              </label>
+              <label class="inline-flex items-center gap-2 cursor-pointer text-indigo-800 font-semibold">
+                <input id="paramAutoRecursive" type="checkbox" checked class="accent-indigo-600 rounded" />
+                递归自我迭代优化 J(θ) (深度≤3)
+              </label>
+            </div>
+            <span class="text-[10px] text-slate-500 font-mono-code">max_candidates=1000</span>
+          </div>
+
+          <!-- Detection Funnel Diagnostics -->
+          <div class="rounded-lg border border-slate-200 p-2.5 space-y-1.5">
+            <div class="text-[11px] font-bold text-slate-700">检测过滤漏斗（实时算法统计）</div>
+            <div id="detFunnel" class="grid grid-cols-4 gap-1.5 text-center font-mono-code text-[10px]"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STAGE 2 PANEL: RECOGNITION -->
+      <div id="panelStage2" class="stage-panel hidden bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-3.5 py-2.5 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i data-lucide="type" class="w-4 h-4 text-emerald-600"></i>
+            <h2 class="text-xs font-bold text-slate-900">阶段 02 · 透视矫正与 CTC 识别</h2>
+          </div>
+          <span class="text-[10px] font-mono-code text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">18,710 类</span>
+        </div>
+
+        <div class="p-3.5 space-y-3 text-xs">
+          <div class="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-[11px] font-mono-code grid grid-cols-2 gap-1.5">
+            <div><span class="text-slate-500">固定高度:</span> <span class="font-semibold text-slate-900">H = 48</span></div>
+            <div><span class="text-slate-500">序列长度:</span> <span class="font-semibold text-slate-900">T = ⌊(W+3)/8⌋</span></div>
+            <div><span class="text-slate-500">归一化:</span> <span class="text-slate-900">(p/255-0.5)/0.5</span></div>
+            <div><span class="text-slate-500">类别布局:</span> <span class="text-slate-900">0=blk · 18709=␣</span></div>
+          </div>
+
+          <div>
+            <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">drop_score (识别置信度过滤)</span><span id="valDropScore" class="font-mono-code font-semibold text-emerald-700">0.50</span></div>
+            <input id="paramDropScore" type="range" min="0.00" max="0.98" step="0.02" value="0.50" class="w-full" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">竖排旋转比 (h/w)</span><span id="valVertRatio" class="font-mono-code font-semibold text-emerald-700">1.50</span></div>
+              <input id="paramVertRatio" type="range" min="1.10" max="3.00" step="0.10" value="1.50" class="w-full" />
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">CTC 解码器</label>
+              <select id="paramCtcDecoder" class="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium focus:outline-none focus:border-emerald-500">
+                <option value="greedy">Greedy 贪心解码</option>
+                <option value="beam3">Prefix Beam (W=3)</option>
+                <option value="beam5">Prefix Beam (W=5)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Crop & Decode List -->
+          <div class="border-t border-slate-100 pt-2">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[11px] font-bold text-slate-700">切片与解码结果 (<span id="recListCount">0</span>)</span>
+              <label class="inline-flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer">
+                <input id="chkShowDropped" type="checkbox" checked class="accent-amber-500" /> 显示被过滤项
+              </label>
+            </div>
+            <div id="recCropList" class="space-y-2 max-h-[380px] overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STAGE 3 PANEL: POST-PROCESSING & STRUCTURED EXPORT -->
+      <div id="panelStage3" class="stage-panel hidden bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-3.5 py-2.5 bg-violet-50/70 border-b border-violet-100 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i data-lucide="layout-list" class="w-4 h-4 text-violet-600"></i>
+            <h2 class="text-xs font-bold text-slate-900">阶段 03 · 版面整理与结构化输出</h2>
+          </div>
+          <span id="postColBadge" class="text-[10px] font-mono-code text-violet-800 bg-violet-100 px-1.5 py-0.5 rounded">1 栏</span>
+        </div>
+
+        <div class="p-3.5 space-y-3 text-xs">
+          <!-- Layout Algorithm Controls -->
+          <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
+              <input id="optDeskew" type="checkbox" checked class="accent-violet-600" /> 倾斜补偿 Deskew
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
+              <input id="optXyCut" type="checkbox" checked class="accent-violet-600" /> XY-Cut 分栏检测
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
+              <input id="optMergeHyphen" type="checkbox" checked class="accent-violet-600" /> 跨行连字符合并
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
+              <input id="optNormFullwidth" type="checkbox" checked class="accent-violet-600" /> 全角字母数字归一化
+            </label>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">行重叠阈值</span><span id="valLineOverlap" class="font-mono-code font-semibold text-violet-700">0.45</span></div>
+              <input id="paramLineOverlap" type="range" min="0.15" max="0.85" step="0.05" value="0.45" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span class="font-medium text-slate-700">分栏留白比例</span><span id="valColGap" class="font-mono-code font-semibold text-violet-700">1.8</span></div>
+              <input id="paramColGap" type="range" min="0.8" max="4.0" step="0.2" value="1.8" class="w-full" />
+            </div>
+          </div>
+
+          <!-- Extracted Entities -->
+          <div class="rounded-lg bg-violet-50/50 border border-violet-100 p-2">
+            <div class="text-[11px] font-bold text-violet-900 mb-1 flex items-center justify-between">
+              <span>正则实体抽取结果</span>
+              <span id="entityCountBadge" class="font-mono-code text-[10px] text-violet-700">0 项</span>
+            </div>
+            <div id="entityChips" class="flex flex-wrap gap-1 text-[10px] min-h-[20px]"></div>
+          </div>
+
+          <!-- Output Format Tabs -->
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <div class="flex items-center bg-slate-100 p-0.5 rounded-lg text-[11px]">
+                <button data-out="text" class="out-tab px-2 py-0.5 rounded-md font-medium bg-white text-slate-900 shadow-sm">纯文本</button>
+                <button data-out="md" class="out-tab px-2 py-0.5 rounded-md font-medium text-slate-600">Markdown</button>
+                <button data-out="redact" class="out-tab px-2 py-0.5 rounded-md font-medium text-slate-600">脱敏</button>
+                <button data-out="json" class="out-tab px-2 py-0.5 rounded-md font-medium text-slate-600">JSON</button>
+              </div>
+              <div class="flex items-center gap-1">
+                <button id="copyOutputBtn" class="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10px] font-semibold text-slate-700 flex items-center gap-1">
+                  <i data-lucide="copy" class="w-3 h-3"></i> 复制
+                </button>
+                <button id="downloadOutputBtn" class="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[10px] font-semibold text-slate-700 flex items-center gap-1">
+                  <i data-lucide="download" class="w-3 h-3"></i> 导出
+                </button>
+              </div>
+            </div>
+            <pre id="postOutputPre" class="font-mono-code text-[11px] leading-relaxed bg-slate-900 text-slate-100 rounded-lg p-3 overflow-auto max-h-[290px] whitespace-pre-wrap break-words"></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Stage Pipeline Log -->
+      <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+            <i data-lucide="terminal" class="w-3.5 h-3.5 text-slate-500"></i> 流水线执行日志
+          </span>
+          <span id="totalTimeBadge" class="text-[10px] font-mono-code text-slate-500">总耗时: 0.0 ms</span>
+        </div>
+        <div id="autoTierBadge" class="mb-1.5 px-2 py-1 rounded-md bg-indigo-50 border border-indigo-100 text-[10px] font-mono-code text-indigo-800 flex items-center justify-between gap-2">
+          <span>智能档位: —</span>
+          <span id="iterBadge" class="text-emerald-700 font-semibold"></span>
+        </div>
+        <div id="pipelineLog" class="font-mono-code text-[10px] text-slate-600 space-y-0.5 max-h-[115px] overflow-y-auto"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Deployment Contract Modal -->
+  <div id="contractModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">PP-OCRv6 ONNX 部署契约与模型规格</h3>
+          <p class="text-[11px] text-slate-500">依据 PaddleOCR PP-OCRv6 官方导出规范整理</p>
+        </div>
+        <button id="closeContractBtn" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 overflow-y-auto text-xs space-y-4">
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="rounded-xl border border-slate-200 p-3 bg-slate-50">
+            <div class="font-bold text-slate-900">Tiny</div>
+            <div class="text-lg font-bold text-blue-600 font-mono-code">1.5M</div>
+            <div class="text-[10px] text-slate-500">浏览器端 / 极低算力边缘设备</div>
+          </div>
+          <div class="rounded-xl border border-blue-200 p-3 bg-blue-50/50">
+            <div class="font-bold text-slate-900">Small</div>
+            <div class="text-lg font-bold text-blue-600 font-mono-code">7.7M</div>
+            <div class="text-[10px] text-slate-500">移动端 / 嵌入式主力模型</div>
+          </div>
+          <div class="rounded-xl border border-slate-200 p-3 bg-slate-50">
+            <div class="font-bold text-slate-900">Medium</div>
+            <div class="text-lg font-bold text-blue-600 font-mono-code">34.5M</div>
+            <div class="text-[10px] text-slate-500">检测 H-mean 86.2% · 识别 83.2%</div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-[11px]">
+            <thead>
+              <tr class="border-b border-slate-200 text-slate-500">
+                <th class="py-1.5 pr-3">参数项</th>
+                <th class="py-1.5 pr-3">检测模型 (det.onnx)</th>
+                <th class="py-1.5">识别模型 (rec.onnx)</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 font-mono-code">
+              <tr><td class="py-1.5 pr-3 font-sans text-slate-600">输入张量名 / 形状</td><td class="py-1.5 pr-3">x: [N, 3, H, W] (动态)</td><td class="py-1.5">x: [N, 3, 48, W] (H固定48)</td></tr>
+              <tr><td class="py-1.5 pr-3 font-sans text-slate-600">输出张量名 / 形状</td><td class="py-1.5 pr-3">fetch_name_0: [N, 1, H, W]</td><td class="py-1.5">fetch_name_0: [N, T, 18710]</td></tr>
+              <tr><td class="py-1.5 pr-3 font-sans text-slate-600">序列长度公式</td><td class="py-1.5 pr-3">全分辨率概率图</td><td class="py-1.5">T = floor((W + 3) / 8)</td></tr>
+              <tr><td class="py-1.5 pr-3 font-sans text-slate-600">色彩通道</td><td class="py-1.5 pr-3">BGR</td><td class="py-1.5">BGR</td></tr>
+              <tr><td class="py-1.5 pr-3 font-sans text-slate-600">缩放策略</td><td class="py-1.5 pr-3">limit_side_len=960, 补齐32倍数</td><td class="py-1.5">H=48, W=ceil(48*w/h)</td></tr>
+              <tr><td class="py-1.5 pr-3 font-sans text-slate-600">归一化</td><td class="py-1.5 pr-3">(p/255 - ImageNet_mean) / std</td><td class="py-1.5">(p/255 - 0.5) / 0.5</td></tr>
+              <tr><td class="py-1.5 pr-3 font-sans text-slate-600">字典布局</td><td class="py-1.5 pr-3">—</td><td class="py-1.5">0=blank, 1..18708=字典, 18709=空格</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900">
+          提示：PP-OCRv6 单模型支持 <strong>50 种语言</strong>，并对工业点阵喷码、数码管、电路板等特殊场景做了增强。在浏览器「本地 ONNX」模式下，本应用会按需从 jsDelivr 加载 <code class="font-mono-code">onnxruntime-web@1.31.1</code> 在纯客户端执行推理。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium shadow-lg"></div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    // =========================================================================
+    // 1. GLOBAL STATE & MODEL CONFIG
+    // =========================================================================
+    const IMAGENET_MEAN = [0.485, 0.456, 0.406];
+    const IMAGENET_STD  = [0.229, 0.224, 0.225];
+    const ORT_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js';
+
+    const state = {
+      tier: 'small',
+      tierMode: 'auto', // 'auto' | 'manual'
+      autoTierReason: '',
+      recursiveEnabled: true,
+      iterHistory: [],
+      mode: 'demo', // 'demo' | 'onnx'
+      activeStage: 1,
+      activeLayer: 'raw', // 'raw' | 'prob' | 'binary'
+      activeOutTab: 'text',
+      zoom: 1.0,
+      sampleId: 'receipt',
+      selectedBoxIdx: -1,
+      quickSearch: '',
+      quickViewMode: 'list', // 'list' | 'full'
+      longImageTiles: 1,
+      tileBounds: [],
+      pulseBoxIdx: -1,
+      pulseUntil: 0,
+      pulseRaf: null,
+
+      // Source image
+      srcCanvas: document.createElement('canvas'),
+      gtRegions: [], // Only used in built-in demo samples for realistic CTC logits
+
+      // ONNX runtime state
+      onnx: {
+        ready: false,
+        detFile: null,
+        recFile: null,
+        dictFile: null,
+        dict: [], // 18708 chars
+        detSession: null,
+        recSession: null,
+        loading: false
+      },
+
+      // Detection params (Stage 1)
+      detParams: {
+        limit_side_len: 960,
+        thresh: 0.30,
+        box_thresh: 0.60,
+        unclip_ratio: 1.50,
+        min_size: 6,
+        nms_iou: 0.45,
+        use_dilation: true,
+        max_candidates: 1000
+      },
+
+      // Recognition params (Stage 2)
+      recParams: {
+        drop_score: 0.50,
+        vert_ratio: 1.50,
+        decoder: 'greedy', // 'greedy' | 'beam3' | 'beam5'
+        show_dropped: true
+      },
+
+      // Post-processing params (Stage 3)
+      postParams: {
+        deskew: true,
+        xycut: true,
+        merge_hyphen: true,
+        norm_fullwidth: true,
+        line_overlap: 0.45,
+        col_gap: 1.8
+      },
+
+      // Pipeline intermediate artifacts
+      detResult: {
+        padW: 0, padH: 0, scaleX: 1, scaleY: 1,
+        origW: 0, origH: 0,
+        workCanvas: null,
+        probMap: null,
+        binaryMap: null,
+        boxes: [], // [{ id, rawQuad, unclipQuad, score, area, w, h, angle, gtText }]
+        funnel: { cc: 0, sizeOk: 0, scoreOk: 0, final: 0 },
+        timeMs: 0
+      },
+      recResult: {
+        items: [], // [{ ...box, cropCanvas, recW, T, rotated, text, score, geoScore, chars, dropped }]
+        timeMs: 0
+      },
+      postResult: {
+        skewDeg: 0,
+        columns: [],
+        colDividers: [], // x coordinates in orig image space
+        orderedItems: [],
+        paragraphs: [],
+        entities: [],
+        plainText: '',
+        markdown: '',
+        redactedText: '',
+        jsonText: '',
+        timeMs: 0
+      },
+      logs: []
+    };
+
+    // =========================================================================
+    // 2. BUILT-IN SAMPLE GENERATORS (Programmatic crisp canvases)
+    // =========================================================================
+    function generateSample(sampleId) {
+      const c = document.createElement('canvas');
+      const gt = [];
+      let w = 760, h = 540;
+
+      const drawTextGT = (ctx, text, x, y, font, color = '#111827', align = 'left', angle = 0) => {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'top';
+        const m = ctx.measureText(text);
+        const pxSize = parseInt((font.match(/(\d+)px/) || [0, 20])[1], 10);
+        const tw = m.width;
+        const th = pxSize * 1.18;
+        let ox = x;
+        if (align === 'center') ox = x - tw / 2;
+        if (align === 'right') ox = x - tw;
+
+        if (angle !== 0) {
+          ctx.translate(x, y);
+          ctx.rotate(angle);
+          ctx.fillText(text, 0, 0);
+          const cos = Math.cos(angle), sin = Math.sin(angle);
+          const pts = [[0, 0], [tw, 0], [tw, th], [0, th]].map(([px, py]) => [
+            x + px * cos - py * sin,
+            y + px * sin + py * cos
+          ]);
+          gt.push({ text, quad: pts, confBase: 0.94 });
+        } else {
+          ctx.fillText(text, x, y);
+          gt.push({
+            text,
+            quad: [[ox, y], [ox + tw, y], [ox + tw, y + th], [ox, y + th]],
+            confBase: 0.95
+          });
+        }
+        ctx.restore();
+      };
+
+      if (sampleId === 'receipt') {
+        w = 720; h = 580; c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#eef2f6'; ctx.fillRect(0, 0, w, h);
+        // Receipt paper card
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = 'rgba(15,23,42,0.10)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+        ctx.fillRect(90, 28, 540, 524);
+        ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1; ctx.strokeRect(90, 28, 540, 524);
+
+        // Header bar
+        ctx.fillStyle = '#eff6ff'; ctx.fillRect(91, 29, 538, 66);
+        drawTextGT(ctx, '电子增值税普通发票', 360, 44, 'bold 24px Inter, sans-serif', '#1e3a8a', 'center');
+        drawTextGT(ctx, 'NO. 20261226-8842', 120, 114, '600 15px JetBrains Mono, monospace', '#334155');
+        drawTextGT(ctx, '开票日期: 2026-12-26', 600, 114, '15px Inter, sans-serif', '#334155', 'right');
+
+        ctx.strokeStyle = '#cbd5e1'; ctx.beginPath(); ctx.moveTo(120, 144); ctx.lineTo(600, 144); ctx.stroke();
+
+        drawTextGT(ctx, '购买方: 星辰智算科技有限公司', 120, 160, '16px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '联系邮箱: billing@starcompute.example', 120, 192, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, '联系电话: 138-0013-8026', 120, 224, '15px Inter, sans-serif', '#1e293b');
+
+        // Items
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(118, 266, 484, 30);
+        drawTextGT(ctx, '货物或服务名称', 126, 272, 'bold 14px Inter, sans-serif', '#475569');
+        drawTextGT(ctx, '金额 (CNY)', 592, 272, 'bold 14px Inter, sans-serif', '#475569', 'right');
+
+        drawTextGT(ctx, 'PP-OCRv6 推理加速服务', 126, 314, '15px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '¥1,280.00', 592, 314, '600 15px JetBrains Mono, monospace', '#0f172a', 'right');
+
+        drawTextGT(ctx, 'ONNX 边缘端算力节点 x2', 126, 352, '15px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '¥640.50', 592, 352, '600 15px JetBrains Mono, monospace', '#0f172a', 'right');
+
+        drawTextGT(ctx, '多语言字典定制包', 126, 390, '15px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '¥300.00', 592, 390, '600 15px JetBrains Mono, monospace', '#0f172a', 'right');
+
+        ctx.strokeStyle = '#94a3b8'; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(120, 428); ctx.lineTo(600, 428); ctx.stroke(); ctx.setLineDash([]);
+
+        drawTextGT(ctx, '价税合计（小写）', 126, 446, 'bold 17px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '¥2,220.50', 592, 444, 'bold 20px JetBrains Mono, monospace', '#1d4ed8', 'right');
+
+        drawTextGT(ctx, '验真地址: https://verify.tax.example/2026', 126, 496, '13px JetBrains Mono, monospace', '#64748b');
+        // Add subtle stamp mark (low confidence simulated noise)
+        ctx.strokeStyle = 'rgba(220,38,38,0.45)'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(540, 492, 34, 0, Math.PI * 2); ctx.stroke();
+        drawTextGT(ctx, '财务章', 514, 483, 'bold 14px Inter, sans-serif', 'rgba(220,38,38,0.55)');
+        gt[gt.length - 1].confBase = 0.44;
+      } else if (sampleId === 'twocol') {
+        w = 820; h = 540; c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
+
+        drawTextGT(ctx, 'PP-OCRv6 Architecture Notes', 410, 28, 'bold 24px Inter, sans-serif', '#0f172a', 'center');
+        drawTextGT(ctx, 'Unified 1.5M - 34.5M Text Detection & Recognition', 410, 62, '14px Inter, sans-serif', '#475569', 'center');
+
+        // Left column (x: 42..365)
+        drawTextGT(ctx, '1. Backbone & Neck', 42, 110, 'bold 17px Inter, sans-serif', '#1e3a8a');
+        drawTextGT(ctx, 'LCNetV4 replaces legacy blocks', 42, 144, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'with lightweight reparam-', 42, 174, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'eterized depthwise kernels.', 42, 204, '15px Inter, sans-serif', '#1e293b');
+
+        drawTextGT(ctx, 'On Intel Xeon CPUs, medium', 42, 256, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'achieves 86.2% det H-mean', 42, 286, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'and 83.2% rec accuracy.', 42, 316, '15px Inter, sans-serif', '#1e293b');
+
+        drawTextGT(ctx, 'Supports 50 languages in', 42, 368, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'one unified 18710-class', 42, 398, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'CTC recognition head.', 42, 428, '15px Inter, sans-serif', '#1e293b');
+
+        // Right column (x: 455..780)
+        drawTextGT(ctx, '2. Post-Processing', 455, 110, 'bold 17px Inter, sans-serif', '#1e3a8a');
+        drawTextGT(ctx, 'XY-Cut detects column gutters', 455, 144, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'before Y-overlap line sorting.', 455, 174, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'This prevents cross-column', 455, 204, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'reading order corruption.', 455, 234, '15px Inter, sans-serif', '#1e293b');
+
+        drawTextGT(ctx, 'Hyphenated tokens split across', 455, 286, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'lines can be merged automat-', 455, 316, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, 'ically during reconstruction.', 455, 346, '15px Inter, sans-serif', '#1e293b');
+
+        drawTextGT(ctx, 'Ref: arxiv.org/abs/2606.13108', 455, 404, '14px JetBrains Mono, monospace', '#475569');
+        drawTextGT(ctx, 'Release Date: 2026-06-11', 455, 434, '14px JetBrains Mono, monospace', '#475569');
+
+        // Light gutter guide hint
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(408, 106, 4, 360);
+      } else if (sampleId === 'skew') {
+        w = 740; h = 500; c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, w, h);
+
+        const ang = -0.14; // ~ -8 deg skew
+        ctx.save();
+        ctx.translate(370, 250);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = 'rgba(15,23,42,0.18)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 10;
+        ctx.fillRect(-260, -145, 520, 290);
+        ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+        ctx.fillStyle = '#1d4ed8'; ctx.fillRect(-260, -145, 14, 290);
+        ctx.restore();
+
+        drawTextGT(ctx, '陈 思 远  /  Siyuan Chen', 155, 168, 'bold 26px Inter, sans-serif', '#0f172a', 'left', ang);
+        drawTextGT(ctx, '计算机视觉算法工程师', 162, 214, '17px Inter, sans-serif', '#2563eb', 'left', ang);
+        drawTextGT(ctx, 'Tel: +886-912-345-678', 171, 268, '16px JetBrains Mono, monospace', '#334155', 'left', ang);
+        drawTextGT(ctx, 'Email: chen.sy@visionlab.example', 177, 304, '16px JetBrains Mono, monospace', '#334155', 'left', ang);
+        drawTextGT(ctx, 'https://visionlab.example/ppocr', 183, 340, '15px JetBrains Mono, monospace', '#475569', 'left', ang);
+        drawTextGT(ctx, '新北市新店区安康路二段 168 号', 189, 376, '15px Inter, sans-serif', '#475569', 'left', ang);
+      } else {
+        // industrial dot-matrix / PCB label
+        w = 760; h = 480; c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#14532d'; ctx.fillRect(0, 0, w, h);
+        // PCB trace lines
+        ctx.strokeStyle = 'rgba(134,239,172,0.18)'; ctx.lineWidth = 3;
+        for (let i = 0; i < 12; i++) {
+          ctx.beginPath(); ctx.moveTo(0, 40 * i); ctx.lineTo(220, 40 * i); ctx.lineTo(280, 40 * i + 25); ctx.lineTo(w, 40 * i + 25); ctx.stroke();
+        }
+        // White industrial sticker
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(85, 65, 590, 340);
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 3; ctx.strokeRect(85, 65, 590, 340);
+
+        drawTextGT(ctx, 'INDUSTRIAL CONTROLLER PCB', 115, 92, 'bold 21px JetBrains Mono, monospace', '#0f172a');
+        drawTextGT(ctx, 'MODEL: V6-EDGE-960M', 115, 140, 'bold 24px JetBrains Mono, monospace', '#1d4ed8');
+        drawTextGT(ctx, 'LOT: 20261226-TW04', 115, 190, '600 18px JetBrains Mono, monospace', '#0f172a');
+        drawTextGT(ctx, 'INPUT: DC 24V / 2.5A', 115, 232, '600 18px JetBrains Mono, monospace', '#0f172a');
+        drawTextGT(ctx, 'MFG DATE: 2026-12-26', 115, 274, '600 18px JetBrains Mono, monospace', '#0f172a');
+        drawTextGT(ctx, 'SN: ＡＢＣ－２０２６－００９８', 115, 316, '600 18px JetBrains Mono, monospace', '#334155');
+        // Vertical serial badge
+        drawTextGT(ctx, 'QC-PASS', 610, 128, 'bold 18px JetBrains Mono, monospace', '#15803d', 'left', Math.PI / 2);
+      }
+
+      return { canvas: c, gt };
+    }
+
+    // =========================================================================
+    // 3. GEOMETRY & DBNET POST-PROCESSING ALGORITHMS (Pure JS)
+    // =========================================================================
+    function polygonArea(pts) {
+      let a = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const j = (i + 1) % pts.length;
+        a += pts[i][0] * pts[j][1] - pts[j][0] * pts[i][1];
+      }
+      return Math.abs(a) * 0.5;
+    }
+
+    function polygonPerimeter(pts) {
+      let p = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const j = (i + 1) % pts.length;
+        p += Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]);
+      }
+      return p;
+    }
+
+    // Andrew's Monotone Chain Convex Hull O(n log n)
+    function convexHull(points) {
+      if (points.length <= 3) return points.slice();
+      const sorted = points.slice().sort((a, b) => a[0] === b[0] ? a[1] - b[1] : a[0] - b[0]);
+      const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const lower = [];
+      for (const p of sorted) {
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+        lower.push(p);
+      }
+      const upper = [];
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const p = sorted[i];
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+        upper.push(p);
+      }
+      lower.pop();
+      upper.pop();
+      return lower.concat(upper);
+    }
+
+    // Order 4 quad points clockwise: [TL, TR, BR, BL]
+    function orderPointsClockwise(pts) {
+      const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+      const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+      const sorted = pts.slice().sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+      // Pick top-left as minimum (x + y)
+      let minIdx = 0, minVal = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const v = sorted[i][0] + sorted[i][1];
+        if (v < minVal) { minVal = v; minIdx = i; }
+      }
+      const out = [];
+      for (let i = 0; i < 4; i++) out.push(sorted[(minIdx + i) % 4]);
+      return out;
+    }
+
+    // Minimum-area oriented bounding box from convex hull (edge-projection method)
+    function minAreaRect(hull) {
+      if (hull.length < 3) {
+        const xs = hull.map(p => p[0]), ys = hull.map(p => p[1]);
+        const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+        return { quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], width: x1 - x0, height: y1 - y0, area: (x1 - x0) * (y1 - y0), angle: 0 };
+      }
+      let bestArea = Infinity;
+      let bestQuad = null;
+      let bestW = 0, bestH = 0, bestAngle = 0;
+
+      for (let i = 0; i < hull.length; i++) {
+        const p1 = hull[i], p2 = hull[(i + 1) % hull.length];
+        const dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+        const len = Math.hypot(dx, dy);
+        if (len < 1e-6) continue;
+        const ux = dx / len, uy = dy / len;
+        const vx = -uy, vy = ux;
+
+        let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+        for (const p of hull) {
+          const u = p[0] * ux + p[1] * uy;
+          const v = p[0] * vx + p[1] * vy;
+          if (u < minU) minU = u;
+          if (u > maxU) maxU = u;
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+        const w = maxU - minU, h = maxV - minV;
+        const area = w * h;
+        if (area < bestArea) {
+          bestArea = area;
+          bestW = w;
+          bestH = h;
+          bestAngle = Math.atan2(uy, ux);
+          bestQuad = [
+            [minU * ux + minV * vx, minU * uy + minV * vy],
+            [maxU * ux + minV * vx, maxU * uy + minV * vy],
+            [maxU * ux + maxV * vx, maxU * uy + maxV * vy],
+            [minU * ux + maxV * vx, minU * uy + maxV * vy]
+          ];
+        }
+      }
+      const ordered = orderPointsClockwise(bestQuad);
+      const edgeW = Math.hypot(ordered[1][0] - ordered[0][0], ordered[1][1] - ordered[0][1]);
+      const edgeH = Math.hypot(ordered[3][0] - ordered[0][0], ordered[3][1] - ordered[0][1]);
+      let angle = Math.atan2(ordered[1][1] - ordered[0][1], ordered[1][0] - ordered[0][0]);
+      if (angle > Math.PI / 2) angle -= Math.PI;
+      if (angle < -Math.PI / 2) angle += Math.PI;
+      return { quad: ordered, width: edgeW, height: edgeH, area: bestArea, angle };
+    }
+
+    // Vatti-style outward polygon offsetting for DBNet unclip
+    function unclipPolygon(quad, unclipRatio) {
+      const area = polygonArea(quad);
+      const peri = polygonPerimeter(quad);
+      if (peri < 1e-5 || unclipRatio <= 1.001) return quad.map(p => p.slice());
+      // Exact PaddleOCR DBPostProcess distance formula: d = area * unclip_ratio / length
+      // Since our demo uses slightly tighter initial contours, map smoothly:
+      const dist = (area * (unclipRatio - 1.0) * 0.65) / peri;
+      const n = quad.length;
+      const cx = quad.reduce((s, p) => s + p[0], 0) / n;
+      const cy = quad.reduce((s, p) => s + p[1], 0) / n;
+
+      // Compute outward offset lines
+      const lines = [];
+      for (let i = 0; i < n; i++) {
+        const a = quad[i], b = quad[(i + 1) % n];
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy) || 1;
+        let nx = dy / len, ny = -dx / len;
+        // Ensure normal points outward from centroid
+        const mx = (a[0] + b[0]) * 0.5 - cx;
+        const my = (a[1] + b[1]) * 0.5 - cy;
+        if (nx * mx + ny * my < 0) { nx = -nx; ny = -ny; }
+        lines.push({
+          x: a[0] + nx * dist,
+          y: a[1] + ny * dist,
+          dx: dx / len,
+          dy: dy / len
+        });
+      }
+
+      // Intersect consecutive offset lines with miter clamp
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const l1 = lines[(i - 1 + n) % n];
+        const l2 = lines[i];
+        const denom = l1.dx * l2.dy - l1.dy * l2.dx;
+        if (Math.abs(denom) < 1e-4) {
+          out.push([l2.x, l2.y]);
+        } else {
+          const t = ((l2.x - l1.x) * l2.dy - (l2.y - l1.y) * l2.dx) / denom;
+          let ix = l1.x + t * l1.dx;
+          let iy = l1.y + t * l1.dy;
+          const ox = quad[i][0], oy = quad[i][1];
+          const offLen = Math.hypot(ix - ox, iy - oy);
+          const maxMiter = dist * 2.5;
+          if (offLen > maxMiter) {
+            ix = ox + (ix - ox) * (maxMiter / offLen);
+            iy = oy + (iy - oy) * (maxMiter / offLen);
+          }
+          out.push([ix, iy]);
+        }
+      }
+      return orderPointsClockwise(out);
+    }
+
+    function pointInQuad(px, py, q) {
+      let inside = false;
+      for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
+        const xi = q[i][0], yi = q[i][1];
+        const xj = q[j][0], yj = q[j][1];
+        const intersect = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-9) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    function boxScoreFast(probMap, w, h, quad) {
+      let minX = w - 1, maxX = 0, minY = h - 1, maxY = 0;
+      for (const p of quad) {
+        minX = Math.min(minX, Math.floor(p[0]));
+        maxX = Math.max(maxX, Math.ceil(p[0]));
+        minY = Math.min(minY, Math.floor(p[1]));
+        maxY = Math.max(maxY, Math.ceil(p[1]));
+      }
+      minX = Math.max(0, minX); maxX = Math.min(w - 1, maxX);
+      minY = Math.max(0, minY); maxY = Math.min(h - 1, maxY);
+
+      let sum = 0, count = 0;
+      const step = (maxX - minX) * (maxY - minY) > 12000 ? 2 : 1;
+      for (let y = minY; y <= maxY; y += step) {
+        for (let x = minX; x <= maxX; x += step) {
+          if (pointInQuad(x, y, quad)) {
+            sum += probMap[y * w + x];
+            count++;
+          }
+        }
+      }
+      return count > 0 ? sum / count : 0;
+    }
+
+    function dilateBinary3x3(src, w, h) {
+      const dst = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const y0 = Math.max(0, y - 1), y1 = Math.min(h - 1, y + 1);
+        for (let x = 0; x < w; x++) {
+          if (src[y * w + x]) { dst[y * w + x] = 1; continue; }
+          const x0 = Math.max(0, x - 1), x1 = Math.min(w - 1, x + 1);
+          let found = 0;
+          for (let yy = y0; yy <= y1 && !found; yy++) {
+            const row = yy * w;
+            for (let xx = x0; xx <= x1; xx++) {
+              if (src[row + xx]) { found = 1; break; }
+            }
+          }
+          dst[y * w + x] = found;
+        }
+      }
+      return dst;
+    }
+
+    function connectedComponents8(bin, w, h, maxComponents = 1000) {
+      const visited = new Uint8Array(w * h);
+      const qx = new Int32Array(w * h);
+      const qy = new Int32Array(w * h);
+      const comps = [];
+
+      for (let sy = 0; sy < h; sy++) {
+        for (let sx = 0; sx < w; sx++) {
+          const sidx = sy * w + sx;
+          if (!bin[sidx] || visited[sidx]) continue;
+
+          let head = 0, tail = 0;
+          qx[tail] = sx; qy[tail] = sy; tail++;
+          visited[sidx] = 1;
+          const borderPts = [];
+          let count = 0;
+
+          while (head < tail) {
+            const x = qx[head], y = qy[head]; head++;
+            count++;
+            let isBorder = false;
+            for (let dy = -1; dy <= 1; dy++) {
+              const ny = y + dy;
+              if (ny < 0 || ny >= h) { isBorder = true; continue; }
+              for (let dx = -1; dx <= 1; dx++) {
+                if (dx === 0 && dy === 0) continue;
+                const nx = x + dx;
+                if (nx < 0 || nx >= w) { isBorder = true; continue; }
+                const nidx = ny * w + nx;
+                if (!bin[nidx]) {
+                  isBorder = true;
+                } else if (!visited[nidx]) {
+                  visited[nidx] = 1;
+                  qx[tail] = nx; qy[tail] = ny; tail++;
+                }
+              }
+            }
+            if (isBorder) borderPts.push([x, y]);
+          }
+
+          if (count >= 12 && count < w * h * 0.45) {
+            comps.push({ pts: borderPts, count });
+            if (comps.length >= maxComponents) return comps;
+          }
+        }
+      }
+      return comps;
+    }
+
+    function bboxOfQuad(q) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of q) {
+        if (p[0] < x0) x0 = p[0];
+        if (p[1] < y0) y0 = p[1];
+        if (p[0] > x1) x1 = p[0];
+        if (p[1] > y1) y1 = p[1];
+      }
+      return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+    }
+
+    function boxIoU(a, b) {
+      const ix0 = Math.max(a.x0, b.x0), iy0 = Math.max(a.y0, b.y0);
+      const ix1 = Math.min(a.x1, b.x1), iy1 = Math.min(a.y1, b.y1);
+      const iw = Math.max(0, ix1 - ix0), ih = Math.max(0, iy1 - iy0);
+      const inter = iw * ih;
+      const union = a.w * a.h + b.w * b.h - inter;
+      return union > 0 ? inter / union : 0;
+    }
+
+    function boxContainment(a, b) {
+      const ix0 = Math.max(a.x0, b.x0), iy0 = Math.max(a.y0, b.y0);
+      const ix1 = Math.min(a.x1, b.x1), iy1 = Math.min(a.y1, b.y1);
+      const inter = Math.max(0, ix1 - ix0) * Math.max(0, iy1 - iy0);
+      const minArea = Math.min(a.w * a.h, b.w * b.h);
+      return minArea > 0 ? inter / minArea : 0;
+    }
+
+    function nmsBoxes(boxes, iouThresh) {
+      // Sort by score descending, breaking ties toward larger readable boxes
+      const sorted = boxes.slice().sort((a, b) => (b.score - a.score) || (b.area - a.area));
+      const keep = [];
+      for (const box of sorted) {
+        const bb = bboxOfQuad(box.unclipQuad);
+        let suppressed = false;
+        for (const k of keep) {
+          const kb = bboxOfQuad(k.unclipQuad);
+          if (boxIoU(bb, kb) > iouThresh || boxContainment(bb, kb) > 0.78) {
+            suppressed = true; break;
+          }
+        }
+        if (!suppressed) keep.push(box);
+      }
+      return keep;
+    }
+
+    // =========================================================================
+    // 4. PERSPECTIVE WARP & CTC RECOGNITION ALGORITHMS
+    // =========================================================================
+    function solve8x8(A, b) {
+      const n = 8;
+      const M = A.map((row, i) => [...row, b[i]]);
+      for (let i = 0; i < n; i++) {
+        let maxRow = i;
+        for (let r = i + 1; r < n; r++) {
+          if (Math.abs(M[r][i]) > Math.abs(M[maxRow][i])) maxRow = r;
+        }
+        [M[i], M[maxRow]] = [M[maxRow], M[i]];
+        const pivot = M[i][i] || 1e-12;
+        for (let c = i; c <= n; c++) M[i][c] /= pivot;
+        for (let r = 0; r < n; r++) {
+          if (r === i) continue;
+          const factor = M[r][i];
+          for (let c = i; c <= n; c++) M[r][c] -= factor * M[i][c];
+        }
+      }
+      return M.map(row => row[n]);
+    }
+
+    // Maps destination rectangle (0..dstW, 0..dstH) -> source quad [TL, TR, BR, BL]
+    function computeInverseHomography(dstW, dstH, srcQuad) {
+      const dstPts = [[0, 0], [dstW, 0], [dstW, dstH], [0, dstH]];
+      const A = [], b = [];
+      for (let i = 0; i < 4; i++) {
+        const [x, y] = dstPts[i];
+        const [u, v] = srcQuad[i];
+        A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+        A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+      }
+      const h = solve8x8(A, b);
+      return [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1];
+    }
+
+    function warpPerspectiveBilinear(srcCanvas, quad, outH = 48, maxOutW = 640, vertRatio = 1.5) {
+      const wTop = Math.hypot(quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]);
+      const wBot = Math.hypot(quad[2][0] - quad[3][0], quad[2][1] - quad[3][1]);
+      const hLeft = Math.hypot(quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]);
+      const hRight = Math.hypot(quad[2][0] - quad[1][0], quad[2][1] - quad[1][1]);
+      const cropW = Math.max(4, Math.round(Math.max(wTop, wBot)));
+      const cropH = Math.max(4, Math.round(Math.max(hLeft, hRight)));
+
+      const rotated = (cropH / cropW) > vertRatio;
+      const dstW = rotated ? cropH : cropW;
+      const dstH = rotated ? cropW : cropH;
+
+      // Target recognition patch: fixed height 48, proportional width
+      const recW = Math.max(32, Math.min(maxOutW, Math.ceil((outH * dstW) / dstH)));
+      const recCanvas = document.createElement('canvas');
+      recCanvas.width = recW; recCanvas.height = outH;
+
+      const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+      const sw = srcCanvas.width, sh = srcCanvas.height;
+      const sData = sctx.getImageData(0, 0, sw, sh).data;
+
+      const dctx = recCanvas.getContext('2d');
+      const dImg = dctx.createImageData(recW, outH);
+      const dData = dImg.data;
+
+      // If rotated 90° CCW, reorder quad so vertical text becomes horizontal left-to-right
+      const q = rotated ? [quad[1], quad[2], quad[3], quad[0]] : quad;
+      const H = computeInverseHomography(recW, outH, q);
+
+      for (let y = 0; y < outH; y++) {
+        for (let x = 0; x < recW; x++) {
+          const denom = H[6] * x + H[7] * y + H[8];
+          const sx = (H[0] * x + H[1] * y + H[2]) / denom;
+          const sy = (H[3] * x + H[4] * y + H[5]) / denom;
+          const di = (y * recW + x) * 4;
+          if (sx < 0 || sx >= sw - 1 || sy < 0 || sy >= sh - 1) {
+            dData[di] = 255; dData[di + 1] = 255; dData[di + 2] = 255; dData[di + 3] = 255;
+            continue;
+          }
+          const x0 = Math.floor(sx), y0 = Math.floor(sy);
+          const fx = sx - x0, fy = sy - y0;
+          const i00 = (y0 * sw + x0) * 4;
+          const i10 = i00 + 4;
+          const i01 = i00 + sw * 4;
+          const i11 = i01 + 4;
+          for (let ch = 0; ch < 3; ch++) {
+            const v0 = sData[i00 + ch] * (1 - fx) + sData[i10 + ch] * fx;
+            const v1 = sData[i01 + ch] * (1 - fx) + sData[i11 + ch] * fx;
+            dData[di + ch] = Math.round(v0 * (1 - fy) + v1 * fy);
+          }
+          dData[di + 3] = 255;
+        }
+      }
+      dctx.putImageData(dImg, 0, 0);
+      return { canvas: recCanvas, recW, rotated, T: Math.floor((recW + 3) / 8) };
+    }
+
+    // Numerically stable softmax + CTC Greedy Decode matching PP-OCRv6 dict layout:
+    // 0 = blank, 1..dictLen = dict[idx - 1], dictLen + 1 (18709) = space
+    function ctcDecodeReal(logits, T, C, dict, mode = 'greedy') {
+      const idxToChar = (idx) => {
+        if (idx === 0) return '';
+        if (idx === C - 1) return ' ';
+        return dict[idx - 1] !== undefined ? dict[idx - 1] : '';
+      };
+
+      if (mode === 'greedy') {
+        let prev = -1;
+        const chars = [];
+        let sumP = 0, logSum = 0;
+        for (let t = 0; t < T; t++) {
+          const offset = t * C;
+          let maxV = -Infinity, maxIdx = 0;
+          for (let c = 0; c < C; c++) {
+            const v = logits[offset + c];
+            if (v > maxV) { maxV = v; maxIdx = c; }
+          }
+          let expSum = 0;
+          for (let c = 0; c < C; c++) expSum += Math.exp(logits[offset + c] - maxV);
+          const prob = 1 / (expSum || 1);
+
+          if (maxIdx !== 0 && maxIdx !== prev) {
+            const ch = idxToChar(maxIdx);
+            if (ch !== '') {
+              chars.push({ ch, t, prob });
+              sumP += prob;
+              logSum += Math.log(Math.max(prob, 1e-7));
+            }
+          }
+          prev = maxIdx;
+        }
+        const n = chars.length;
+        return {
+          text: chars.map(c => c.ch).join(''),
+          score: n > 0 ? sumP / n : 0,
+          geoScore: n > 0 ? Math.exp(logSum / n) : 0,
+          chars
+        };
+      }
+
+      // Simple Prefix Beam Search (top-k candidates per timestep for fast JS execution)
+      const beamW = mode === 'beam5' ? 5 : 3;
+      const topK = 8;
+      let beams = new Map([['', { pb: 1.0, pnb: 0.0, chars: [] }]]);
+
+      const logAddExp = (a, b) => a + b; // linear probabilities with renorm
+      for (let t = 0; t < T; t++) {
+        const offset = t * C;
+        let maxV = -Infinity;
+        for (let c = 0; c < C; c++) if (logits[offset + c] > maxV) maxV = logits[offset + c];
+        let expSum = 0;
+        for (let c = 0; c < C; c++) expSum += Math.exp(logits[offset + c] - maxV);
+
+        // Extract topK indices at step t
+        const top = [];
+        for (let c = 0; c < C; c++) {
+          const p = Math.exp(logits[offset + c] - maxV) / expSum;
+          if (top.length < topK) {
+            top.push([c, p]);
+            top.sort((a, b) => b[1] - a[1]);
+          } else if (p > top[topK - 1][1]) {
+            top[topK - 1] = [c, p];
+            top.sort((a, b) => b[1] - a[1]);
+          }
+        }
+
+        const next = new Map();
+        const getOrCreate = (key, baseChars) => {
+          if (!next.has(key)) next.set(key, { pb: 0, pnb: 0, chars: baseChars });
+          return next.get(key);
+        };
+
+        for (const [prefix, val] of beams.entries()) {
+          const total = val.pb + val.pnb;
+          for (const [cIdx, p] of top) {
+            if (cIdx === 0) {
+              const entry = getOrCreate(prefix, val.chars);
+              entry.pb += total * p;
+            } else {
+              const ch = idxToChar(cIdx);
+              if (!ch) continue;
+              const lastCh = prefix.length > 0 ? prefix[prefix.length - 1] : '';
+              if (ch === lastCh) {
+                const same = getOrCreate(prefix, val.chars);
+                same.pnb += val.pnb * p;
+                const extKey = prefix + ch;
+                const ext = getOrCreate(extKey, [...val.chars, { ch, t, prob: p }]);
+                ext.pnb += val.pb * p;
+              } else {
+                const extKey = prefix + ch;
+                const ext = getOrCreate(extKey, [...val.chars, { ch, t, prob: p }]);
+                ext.pnb += total * p;
+              }
+            }
+          }
+        }
+        // Prune & renormalize to prevent underflow
+        const ranked = Array.from(next.entries()).sort((a, b) => (b[1].pb + b[1].pnb) - (a[1].pb + a[1].pnb)).slice(0, beamW);
+        const norm = ranked.reduce((s, [, v]) => s + v.pb + v.pnb, 0) || 1;
+        beams = new Map(ranked.map(([k, v]) => [k, { pb: v.pb / norm, pnb: v.pnb / norm, chars: v.chars }]));
+      }
+
+      const [bestText, bestVal] = Array.from(beams.entries())[0] || ['', { chars: [] }];
+      const n = bestVal.chars.length;
+      const sumP = bestVal.chars.reduce((s, c) => s + c.prob, 0);
+      const logSum = bestVal.chars.reduce((s, c) => s + Math.log(Math.max(c.prob, 1e-7)), 0);
+      return {
+        text: bestText,
+        score: n > 0 ? sumP / n : 0,
+        geoScore: n > 0 ? Math.exp(logSum / n) : 0,
+        chars: bestVal.chars
+      };
+    }
+
+    // Deterministic simulated CTC alignment for built-in demo samples
+    function simulateCtcDecode(text, T, confBase = 0.94, mode = 'greedy', seed = 1) {
+      const chars = [];
+      let s = seed * 9301 + 49297;
+      const rand = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+      const bonus = mode === 'beam5' ? 0.018 : mode === 'beam3' ? 0.01 : 0;
+
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const t = Math.min(T - 1, Math.floor((i + 0.5) * T / Math.max(1, text.length)));
+        const jitter = (rand() - 0.45) * 0.12;
+        const p = Math.max(0.28, Math.min(0.998, confBase + jitter + bonus));
+        chars.push({ ch, t, prob: p });
+      }
+      const n = chars.length;
+      const score = n ? chars.reduce((a, b) => a + b.prob, 0) / n : 0;
+      const geoScore = n ? Math.exp(chars.reduce((a, b) => a + Math.log(Math.max(b.prob, 1e-6)), 0) / n) : 0;
+      return { text, score, geoScore, chars };
+    }
+
+    // =========================================================================
+    // 5. STAGE 3 POST-PROCESSING: DESKEW, XY-CUT, LINE CLUSTER, ENTITIES
+    // =========================================================================
+    function toHalfWidth(str) {
+      return str
+        .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/\u3000/g, ' ');
+    }
+
+    function isCJK(ch) {
+      return /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(ch);
+    }
+
+    function smartJoin(a, b) {
+      if (!a) return b;
+      if (!b) return a;
+      const last = a[a.length - 1];
+      const first = b[0];
+      if (isCJK(last) && isCJK(first)) return a + b;
+      if (/[\s\-/([{"'“（【《]$/.test(a) || /^[\s.,;:!?)\]}"'”），。；：！？】》]/.test(b)) return a + b;
+      return a + ' ' + b;
+    }
+
+    function estimateMedianSkew(items) {
+      const angles = [];
+      for (const it of items) {
+        if (it.rotated) continue; // ignore vertical text labels
+        const deg = (it.angle * 180) / Math.PI;
+        if (Math.abs(deg) <= 35 && it.w > it.h * 1.2) {
+          angles.push(deg);
+        }
+      }
+      if (!angles.length) return 0;
+      angles.sort((a, b) => a - b);
+      return angles[Math.floor(angles.length / 2)];
+    }
+
+    function rotatePoint(x, y, cx, cy, rad) {
+      const dx = x - cx, dy = y - cy;
+      const c = Math.cos(rad), s = Math.sin(rad);
+      return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+    }
+
+    // Recursive XY-Cut vertical projection column finder
+    function detectColumnsXYCut(items, imgW, colGapRatio) {
+      if (items.length < 4) return { groups: [items], dividers: [] };
+      const avgCharW = Math.max(8, items.reduce((s, it) => s + (it.rectW / Math.max(1, it.text.length)), 0) / items.length);
+      const minGap = avgCharW * colGapRatio;
+
+      // Build x projection occupancy
+      const bins = Math.max(64, Math.min(400, Math.round(imgW / 3)));
+      const scale = bins / imgW;
+      const occ = new Int32Array(bins);
+      let minXBin = bins, maxXBin = 0;
+
+      for (const it of items) {
+        const b0 = Math.max(0, Math.floor(it.rx0 * scale));
+        const b1 = Math.min(bins - 1, Math.ceil(it.rx1 * scale));
+        minXBin = Math.min(minXBin, b0);
+        maxXBin = Math.max(maxXBin, b1);
+        for (let b = b0; b <= b1; b++) occ[b]++;
+      }
+
+      // Find interior whitespace runs wide enough to split columns
+      // Ignore header lines spanning >60% width by testing only items with width < 0.58 * imgW
+      const bodyItems = items.filter(it => it.rectW < imgW * 0.58);
+      if (bodyItems.length < 4) return { groups: [items], dividers: [] };
+
+      const bOcc = new Int32Array(bins);
+      let bMin = bins, bMax = 0;
+      for (const it of bodyItems) {
+        const b0 = Math.max(0, Math.floor(it.rx0 * scale));
+        const b1 = Math.min(bins - 1, Math.ceil(it.rx1 * scale));
+        bMin = Math.min(bMin, b0);
+        bMax = Math.max(bMax, b1);
+        for (let b = b0; b <= b1; b++) bOcc[b]++;
+      }
+
+      const dividers = [];
+      let runStart = -1;
+      for (let b = bMin; b <= bMax; b++) {
+        if (bOcc[b] === 0) {
+          if (runStart === -1) runStart = b;
+        } else {
+          if (runStart !== -1) {
+            const gapPx = (b - runStart) / scale;
+            const leftRatio = (runStart - bMin) / Math.max(1, bMax - bMin);
+            const rightRatio = (bMax - b) / Math.max(1, bMax - bMin);
+            if (gapPx >= minGap && leftRatio > 0.18 && rightRatio > 0.18) {
+              const splitX = ((runStart + b) * 0.5) / scale;
+              // Ensure both sides have at least 2 body items
+              const lc = bodyItems.filter(it => it.rcx < splitX).length;
+              const rc = bodyItems.filter(it => it.rcx >= splitX).length;
+              if (lc >= 2 && rc >= 2) dividers.push(splitX);
+            }
+            runStart = -1;
+          }
+        }
+      }
+
+      if (dividers.length === 0) return { groups: [items], dividers: [] };
+
+      // Split header spanning items into a separate top group
+      const headers = [];
+      const colBuckets = Array.from({ length: dividers.length + 1 }, () => []);
+      for (const it of items) {
+        const crosses = dividers.some(dx => it.rx0 < dx - 4 && it.rx1 > dx + 4);
+        if (crosses) {
+          headers.push(it);
+        } else {
+          let cIdx = 0;
+          while (cIdx < dividers.length && it.rcx >= dividers[cIdx]) cIdx++;
+          colBuckets[cIdx].push(it);
+        }
+      }
+
+      const groups = [];
+      if (headers.length) groups.push(headers);
+      for (const b of colBuckets) if (b.length) groups.push(b);
+      return { groups, dividers };
+    }
+
+    function clusterIntoLines(items, lineOverlapThresh) {
+      const sorted = items.slice().sort((a, b) => a.rcy - b.rcy);
+      const lines = [];
+      for (const it of sorted) {
+        let bestLine = null, bestOverlap = 0;
+        for (const ln of lines) {
+          const overlap = Math.min(it.ry1, ln.y1) - Math.max(it.ry0, ln.y0);
+          const minH = Math.max(1, Math.min(it.rectH, ln.avgH));
+          const ratio = overlap / minH;
+          if (ratio >= lineOverlapThresh && ratio > bestOverlap) {
+            bestOverlap = ratio;
+            bestLine = ln;
+          }
+        }
+        if (bestLine) {
+          bestLine.items.push(it);
+          bestLine.y0 = Math.min(bestLine.y0, it.ry0);
+          bestLine.y1 = Math.max(bestLine.y1, it.ry1);
+          bestLine.avgH = bestLine.items.reduce((s, x) => s + x.rectH, 0) / bestLine.items.length;
+        } else {
+          lines.push({ items: [it], y0: it.ry0, y1: it.ry1, avgH: it.rectH });
+        }
+      }
+      lines.sort((a, b) => a.y0 - b.y0);
+      for (const ln of lines) {
+        ln.items.sort((a, b) => a.rx0 - b.rx0);
+      }
+      return lines;
+    }
+
+    function extractEntities(text) {
+      const rules = [
+        { type: 'URL', regex: /https?:\/\/[^\s，。；;]+/gi },
+        { type: 'EMAIL', regex: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g },
+        { type: 'DATE', regex: /\b\d{4}[-/.]\d{2}[-/.]\d{2}\b/g },
+        { type: 'AMOUNT', regex: /[¥￥$]\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?/g },
+        { type: 'PHONE', regex: /(?:\+?\d{2,3}[-\s]?)?\d{3}[-\s]?\d{3,4}[-\s]?\d{3,4}/g },
+        { type: 'SERIAL', regex: /\b(?:NO\.?\s?)?[A-Z0-9]{2,}-\d{3,}(?:-[A-Z0-9]+)?\b/g }
+      ];
+      const entities = [];
+      const seen = new Set();
+      let redacted = text;
+      let idx = 1;
+
+      for (const r of rules) {
+        const matches = text.match(r.regex) || [];
+        for (const m of matches) {
+          const val = m.trim();
+          if (val.length < 4 || seen.has(val)) continue;
+          // Avoid matching dates as phones
+          if (r.type === 'PHONE' && /^\d{4}-\d{2}-\d{2}$/.test(val)) continue;
+          seen.add(val);
+          const tag = `[${r.type}_${idx++}]`;
+          entities.push({ type: r.type, value: val, tag });
+          redacted = redacted.split(val).join(tag);
+        }
+      }
+      return { entities, redacted };
+    }
+
+    // =========================================================================
+    // 6. CORE PIPELINE EXECUTION (Stages 1 -> 2 -> 3)
+    // =========================================================================
+    function addLog(msg, color = 'text-slate-600') {
+      const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      state.logs.unshift({ t, msg, color });
+      if (state.logs.length > 40) state.logs.pop();
+    }
+
+    function computeDetResize(origW, origH, limitSideLen) {
+      let ratio = 1.0;
+      const maxSide = Math.max(origW, origH);
+      if (maxSide > limitSideLen) {
+        ratio = limitSideLen / maxSide;
+      }
+      const resizeW = Math.max(32, Math.round(origW * ratio));
+      const resizeH = Math.max(32, Math.round(origH * ratio));
+      const padW = Math.ceil(resizeW / 32) * 32;
+      const padH = Math.ceil(resizeH / 32) * 32;
+      return { resizeW, resizeH, padW, padH, scaleX: origW / resizeW, scaleY: origH / resizeH };
+    }
+
+    // Build realistic probability map for Demo mode from actual canvas pixels
+    function buildDemoProbMap(workCanvas, padW, padH, scaleX, scaleY, gtRegions) {
+      const prob = new Float32Array(padW * padH);
+      if (gtRegions && gtRegions.length > 0) {
+        // Project ground-truth regions into workCanvas space as DBNet shrunk-core probability Gaussians
+        // (with subtle edge falloff so `thresh` and `unclip_ratio` visibly expand/contract real boxes!)
+        for (const r of gtRegions) {
+          const sq = r.quad.map(([x, y]) => [x / scaleX, y / scaleY]);
+          const cx = sq.reduce((s, p) => s + p[0], 0) / 4;
+          const cy = sq.reduce((s, p) => s + p[1], 0) / 4;
+          // Slightly shrink core to mirror real DBNet training targets
+          const core = sq.map(([x, y]) => [cx + (x - cx) * 0.94, cy + (y - cy) * 0.72]);
+          const bb = bboxOfQuad(sq);
+          const x0 = Math.max(0, Math.floor(bb.x0 - 6));
+          const x1 = Math.min(padW - 1, Math.ceil(bb.x1 + 6));
+          const y0 = Math.max(0, Math.floor(bb.y0 - 6));
+          const y1 = Math.min(padH - 1, Math.ceil(bb.y1 + 6));
+          const peak = r.confBase >= 0.8 ? 0.94 : 0.72;
+
+          for (let y = y0; y <= y1; y++) {
+            for (let x = x0; x <= x1; x++) {
+              if (pointInQuad(x, y, core)) {
+                prob[y * padW + x] = Math.max(prob[y * padW + x], peak - Math.random() * 0.05);
+              } else if (pointInQuad(x, y, sq)) {
+                prob[y * padW + x] = Math.max(prob[y * padW + x], peak * 0.44);
+              }
+            }
+          }
+        }
+        // Light 3x3 smoothing pass
+        const smooth = new Float32Array(prob.length);
+        for (let y = 1; y < padH - 1; y++) {
+          for (let x = 1; x < padW - 1; x++) {
+            const i = y * padW + x;
+            smooth[i] = (
+              prob[i] * 4 +
+              prob[i - 1] + prob[i + 1] + prob[i - padW] + prob[i + padW]
+            ) / 8;
+          }
+        }
+        return smooth;
+      }
+
+      // Uploaded arbitrary image in Demo mode: real Sobel gradient + horizontal smear textness map
+      const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
+      const data = ctx.getImageData(0, 0, padW, padH).data;
+      const gray = new Float32Array(padW * padH);
+      for (let i = 0; i < padW * padH; i++) {
+        gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+      }
+      const edge = new Float32Array(padW * padH);
+      for (let y = 1; y < padH - 1; y++) {
+        for (let x = 1; x < padW - 1; x++) {
+          const i = y * padW + x;
+          const gx = Math.abs(gray[i + 1] - gray[i - 1]);
+          const gy = Math.abs(gray[i + padW] - gray[i - padW]);
+          edge[i] = Math.min(1, (gx + gy) / 140);
+        }
+      }
+      // O(1) Integral Image (Summed-Area Table) horizontal box blur for fast long-image textness
+      const iw = padW + 1;
+      const sat = new Float64Array(iw * (padH + 1));
+      for (let y = 0; y < padH; y++) {
+        let rowSum = 0;
+        const srcRow = y * padW;
+        const dstRow = (y + 1) * iw;
+        const prevRow = y * iw;
+        for (let x = 0; x < padW; x++) {
+          rowSum += edge[srcRow + x];
+          sat[dstRow + x + 1] = sat[prevRow + x + 1] + rowSum;
+        }
+      }
+      const rx = 5, ry = 2;
+      const areaInv = 1 / ((2 * rx + 1) * (2 * ry + 1));
+      for (let y = ry; y < padH - ry; y++) {
+        const y0 = y - ry, y1 = y + ry + 1;
+        const r0 = y0 * iw, r1 = y1 * iw;
+        for (let x = rx; x < padW - rx; x++) {
+          const x0 = x - rx, x1 = x + rx + 1;
+          const sum = sat[r1 + x1] - sat[r0 + x1] - sat[r1 + x0] + sat[r0 + x0];
+          prob[y * padW + x] = Math.min(1, sum * areaInv * 2.4);
+        }
+      }
+      return prob;
+    }
+
+    function buildDetTensorCHW(workCanvas, padW, padH) {
+      const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
+      const data = ctx.getImageData(0, 0, padW, padH).data;
+      const hw = padW * padH;
+      const chw = new Float32Array(3 * hw);
+      for (let i = 0; i < hw; i++) {
+        const b = data[i * 4 + 2] / 255;
+        const g = data[i * 4 + 1] / 255;
+        const r = data[i * 4] / 255;
+        chw[i]          = (b - IMAGENET_MEAN[0]) / IMAGENET_STD[0];
+        chw[hw + i]     = (g - IMAGENET_MEAN[1]) / IMAGENET_STD[1];
+        chw[2 * hw + i] = (r - IMAGENET_MEAN[2]) / IMAGENET_STD[2];
+      }
+      return chw;
+    }
+
+    function buildRecTensorCHW(cropCanvas) {
+      const w = cropCanvas.width, h = cropCanvas.height;
+      const ctx = cropCanvas.getContext('2d', { willReadFrequently: true });
+      const data = ctx.getImageData(0, 0, w, h).data;
+      const hw = w * h;
+      const chw = new Float32Array(3 * hw);
+      for (let i = 0; i < hw; i++) {
+        const b = data[i * 4 + 2] / 255;
+        const g = data[i * 4 + 1] / 255;
+        const r = data[i * 4] / 255;
+        chw[i]          = (b - 0.5) / 0.5;
+        chw[hw + i]     = (g - 0.5) / 0.5;
+        chw[2 * hw + i] = (r - 0.5) / 0.5;
+      }
+      return chw;
+    }
+
+    async function detectSingleTile(tileCanvas, offsetY, p, gtSlice) {
+      const tw = tileCanvas.width;
+      const th = tileCanvas.height;
+      const resizeInfo = computeDetResize(tw, th, p.limit_side_len);
+      const { resizeW, resizeH, padW, padH, scaleX, scaleY } = resizeInfo;
+
+      const workCanvas = document.createElement('canvas');
+      workCanvas.width = padW; workCanvas.height = padH;
+      const wctx = workCanvas.getContext('2d');
+      wctx.fillStyle = '#ffffff';
+      wctx.fillRect(0, 0, padW, padH);
+      wctx.drawImage(tileCanvas, 0, 0, tw, th, 0, 0, resizeW, resizeH);
+
+      let probMap;
+      if (state.mode === 'onnx' && state.onnx.ready && state.onnx.detSession) {
+        const chw = buildDetTensorCHW(workCanvas, padW, padH);
+        const inputTensor = new window.ort.Tensor('float32', chw, [1, 3, padH, padW]);
+        const feeds = { [state.onnx.detSession.inputNames[0]]: inputTensor };
+        const res = await state.onnx.detSession.run(feeds);
+        const out = res[state.onnx.detSession.outputNames[0]];
+        probMap = Float32Array.from(out.data);
+      } else {
+        probMap = buildDemoProbMap(workCanvas, padW, padH, scaleX, scaleY, gtSlice);
+      }
+
+      let bin = new Uint8Array(padW * padH);
+      for (let i = 0; i < probMap.length; i++) {
+        bin[i] = probMap[i] > p.thresh ? 1 : 0;
+      }
+      if (p.use_dilation) {
+        bin = dilateBinary3x3(bin, padW, padH);
+      }
+
+      const comps = connectedComponents8(bin, padW, padH, p.max_candidates);
+      let sizeOk = 0, scoreOk = 0;
+      const boxes = [];
+      for (const comp of comps) {
+        const hull = convexHull(comp.pts);
+        const rect = minAreaRect(hull);
+        if (Math.min(rect.width, rect.height) < p.min_size) continue;
+        sizeOk++;
+        const score = boxScoreFast(probMap, padW, padH, rect.quad);
+        if (score < p.box_thresh) continue;
+        scoreOk++;
+        const unclipped = unclipPolygon(rect.quad, p.unclip_ratio);
+        const rawOrig = rect.quad.map(([x, y]) => [
+          Math.max(0, Math.min(tw, x * scaleX)),
+          Math.max(0, Math.min(th, y * scaleY)) + offsetY
+        ]);
+        const unclipOrig = unclipped.map(([x, y]) => [
+          Math.max(0, Math.min(tw, x * scaleX)),
+          Math.max(0, Math.min(th, y * scaleY)) + offsetY
+        ]);
+        boxes.push({
+          rawQuad: rawOrig,
+          unclipQuad: unclipOrig,
+          score,
+          area: rect.area * scaleX * scaleY,
+          w: rect.width * scaleX,
+          h: rect.height * scaleY,
+          angle: rect.angle,
+          gtText: null,
+          gtConf: Math.max(0.45, Math.min(0.88, score))
+        });
+      }
+      return { resizeInfo, workCanvas, probMap, bin, compsCount: comps.length, sizeOk, scoreOk, boxes };
+    }
+
+    async function runStage1Detection() {
+      const t0 = performance.now();
+      const origW = state.srcCanvas.width;
+      const origH = state.srcCanvas.height;
+      const p = state.detParams;
+
+      const aspect = origH / Math.max(1, origW);
+      const useTiling = aspect > 2.4 && origH > p.limit_side_len;
+
+      let totalCC = 0, totalSizeOk = 0, totalScoreOk = 0;
+      let rawBoxes = [];
+      let previewInfo = null;
+      let tileCount = 1;
+
+      if (useTiling) {
+        const tileH = Math.min(p.limit_side_len, Math.max(480, Math.round(origW * 1.45)));
+        const overlap = Math.min(180, Math.round(tileH * 0.18));
+        const stride = Math.max(120, tileH - overlap);
+        const tiles = [];
+        for (let y = 0; y < origH; y += stride) {
+          const h = Math.min(tileH, origH - y);
+          tiles.push({ y, h });
+          if (y + h >= origH) break;
+        }
+        tileCount = tiles.length;
+        state.longImageTiles = tileCount;
+        state.tileBounds = tiles;
+        addLog(`[Det] 检测到超长图 (${origW}×${origH}, 比例 1:${aspect.toFixed(1)})，纯前端启用滑窗切片 ${tileCount} 段`, 'text-indigo-700');
+
+        const statDetEl = document.getElementById('statDetCount');
+        for (let ti = 0; ti < tiles.length; ti++) {
+          if (statDetEl) statDetEl.textContent = `切片 ${ti + 1}/${tileCount}`;
+          const { y, h } = tiles[ti];
+          const tc = document.createElement('canvas');
+          tc.width = origW; tc.height = h;
+          tc.getContext('2d').drawImage(state.srcCanvas, 0, y, origW, h, 0, 0, origW, h);
+          const res = await detectSingleTile(tc, y, p, null);
+          totalCC += res.compsCount;
+          totalSizeOk += res.sizeOk;
+          totalScoreOk += res.scoreOk;
+          rawBoxes.push(...res.boxes);
+          if (ti === 0) previewInfo = res;
+          await new Promise(r => setTimeout(r, 0));
+        }
+
+        const finalBoxes = nmsBoxes(rawBoxes, p.nms_iou).map((b, i) => ({ ...b, id: i + 1 }));
+        const dt = performance.now() - t0;
+        state.detResult = {
+          origW, origH,
+          padW: previewInfo.resizeInfo.padW,
+          padH: previewInfo.resizeInfo.padH,
+          resizeW: previewInfo.resizeInfo.resizeW,
+          resizeH: previewInfo.resizeInfo.resizeH,
+          scaleX: previewInfo.resizeInfo.scaleX,
+          scaleY: previewInfo.resizeInfo.scaleY,
+          workCanvas: previewInfo.workCanvas,
+          probMap: previewInfo.probMap,
+          binaryMap: previewInfo.bin,
+          boxes: finalBoxes,
+          funnel: { cc: totalCC, sizeOk: totalSizeOk, scoreOk: totalScoreOk, final: finalBoxes.length },
+          timeMs: dt
+        };
+        addLog(`[Det] 长图滑窗合并完成：${tileCount} 片 → 连通域 ${totalCC} → NMS 最终框 ${finalBoxes.length} (${dt.toFixed(1)} ms)`, 'text-blue-700');
+        return;
+      }
+
+      state.longImageTiles = 1;
+      state.tileBounds = [];
+      const single = await detectSingleTile(state.srcCanvas, 0, p, state.gtRegions);
+      const { resizeW, resizeH, padW, padH, scaleX, scaleY } = single.resizeInfo;
+      const workCanvas = single.workCanvas;
+      const probMap = single.probMap;
+      let bin = single.bin;
+      totalCC = single.compsCount;
+      totalSizeOk = single.sizeOk;
+      totalScoreOk = single.scoreOk;
+
+      rawBoxes = single.boxes.map(b => {
+        if (state.mode === 'demo' && state.gtRegions.length > 0) {
+          const cx = b.rawQuad.reduce((sum, pt) => sum + pt[0], 0) / 4;
+          const cy = b.rawQuad.reduce((sum, pt) => sum + pt[1], 0) / 4;
+          let bestD = Infinity, matchedGT = null;
+          for (const g of state.gtRegions) {
+            const gx = g.quad.reduce((sum, pt) => sum + pt[0], 0) / 4;
+            const gy = g.quad.reduce((sum, pt) => sum + pt[1], 0) / 4;
+            const d = Math.hypot(cx - gx, cy - gy);
+            if (d < bestD) { bestD = d; matchedGT = g; }
+          }
+          if (bestD <= 60 && matchedGT) {
+            return { ...b, gtText: matchedGT.text, gtConf: matchedGT.confBase };
+          }
+        }
+        return b;
+      });
+
+      const finalBoxes = nmsBoxes(rawBoxes, p.nms_iou).map((b, i) => ({ ...b, id: i + 1 }));
+      const dt = performance.now() - t0;
+
+      state.detResult = {
+        origW, origH, padW, padH, resizeW, resizeH, scaleX, scaleY,
+        workCanvas, probMap, binaryMap: bin,
+        boxes: finalBoxes,
+        funnel: { cc: totalCC, sizeOk: totalSizeOk, scoreOk: totalScoreOk, final: finalBoxes.length },
+        timeMs: dt
+      };
+
+      addLog(`[Det] ${origW}×${origH} → pad ${padW}×${padH} | 连通域 ${totalCC} → 最终框 ${finalBoxes.length} (${dt.toFixed(1)} ms)`, 'text-blue-700');
+    }
+
+    async function runStage2Recognition() {
+      const t0 = performance.now();
+      const boxes = state.detResult.boxes;
+      const p = state.recParams;
+      const items = [];
+
+      const statRecEl = document.getElementById('statRecCount');
+      for (let i = 0; i < boxes.length; i++) {
+        if (boxes.length > 16 && i % 4 === 0) {
+          if (statRecEl) statRecEl.textContent = `识别 ${i + 1}/${boxes.length}`;
+          await new Promise(r => setTimeout(r, 0));
+        }
+        const b = boxes[i];
+        const warp = warpPerspectiveBilinear(state.srcCanvas, b.unclipQuad, 48, 640, p.vert_ratio);
+        let decoded;
+
+        if (state.mode === 'onnx' && state.onnx.ready && state.onnx.recSession) {
+          const chw = buildRecTensorCHW(warp.canvas);
+          const inputTensor = new window.ort.Tensor('float32', chw, [1, 3, 48, warp.recW]);
+          const feeds = { [state.onnx.recSession.inputNames[0]]: inputTensor };
+          const res = await state.onnx.recSession.run(feeds);
+          const out = res[state.onnx.recSession.outputNames[0]];
+          const [, T, C] = out.dims;
+          decoded = ctcDecodeReal(out.data, T, C, state.onnx.dict, p.decoder);
+        } else {
+          const text = b.gtText || `[演示模式框 #${b.id} · 请挂载 ONNX 识别]`;
+          decoded = simulateCtcDecode(text, warp.T, b.gtText ? b.gtConf : 0.62, p.decoder, i + 1);
+        }
+
+        items.push({
+          ...b,
+          detScore: b.score,
+          cropCanvas: warp.canvas,
+          recW: warp.recW,
+          T: warp.T,
+          rotated: warp.rotated,
+          text: decoded.text,
+          score: decoded.score,
+          geoScore: decoded.geoScore,
+          chars: decoded.chars,
+          dropped: decoded.score < p.drop_score
+        });
+      }
+
+      const dt = performance.now() - t0;
+      state.recResult = { items, timeMs: dt };
+      const kept = items.filter(x => !x.dropped).length;
+      addLog(`[Rec] 透视矫正 ${items.length} 框 | 通过 drop_score=${p.drop_score.toFixed(2)}: ${kept}/${items.length} (${dt.toFixed(1)} ms)`, 'text-emerald-700');
+    }
+
+    function runStage3PostProcess() {
+      const t0 = performance.now();
+      const pp = state.postParams;
+      const kept = state.recResult.items.filter(it => !it.dropped);
+
+      // Compute median skew angle
+      const skewDeg = pp.deskew ? estimateMedianSkew(kept) : 0;
+      const skewRad = (-skewDeg * Math.PI) / 180;
+      const cx = state.detResult.origW / 2;
+      const cy = state.detResult.origH / 2;
+
+      // Deskew bounding boxes virtually for accurate line & column grouping
+      const deskewed = kept.map(it => {
+        const pts = it.unclipQuad.map(([x, y]) => pp.deskew ? rotatePoint(x, y, cx, cy, skewRad) : [x, y]);
+        const bb = bboxOfQuad(pts);
+        const normText = pp.norm_fullwidth ? toHalfWidth(it.text) : it.text;
+        return {
+          ...it,
+          normText,
+          rx0: bb.x0, ry0: bb.y0, rx1: bb.x1, ry1: bb.y1,
+          rectW: bb.w, rectH: bb.h,
+          rcx: (bb.x0 + bb.x1) * 0.5,
+          rcy: (bb.y0 + bb.y1) * 0.5
+        };
+      });
+
+      // Column detection via XY-Cut (skip global column split on ultra-tall detail pages so blocks read top-to-bottom)
+      const isUltraTall = state.detResult.origH / Math.max(1, state.detResult.origW) > 2.4;
+      const colResult = (pp.xycut && !isUltraTall)
+        ? detectColumnsXYCut(deskewed, state.detResult.origW, pp.col_gap)
+        : { groups: [deskewed], dividers: [] };
+
+      const orderedItems = [];
+      const paragraphs = [];
+      const structuredLines = [];
+      const itemOrigIdxMap = new Map(state.recResult.items.map((x, idx) => [x.id, idx]));
+      let orderIdx = 1;
+
+      colResult.groups.forEach((group, gIdx) => {
+        const lines = clusterIntoLines(group, pp.line_overlap);
+        let currentPara = [];
+        let prevLine = null;
+
+        const flushPara = () => {
+          if (!currentPara.length) return;
+          let joined = '';
+          for (let i = 0; i < currentPara.length; i++) {
+            const lineText = currentPara[i];
+            if (i === 0) {
+              joined = lineText;
+            } else if (pp.merge_hyphen && /[A-Za-z]-$/.test(joined) && /^[A-Za-z]/.test(lineText)) {
+              joined = joined.slice(0, -1) + lineText;
+            } else {
+              joined = smartJoin(joined, lineText);
+            }
+          }
+          paragraphs.push({ groupIndex: gIdx, text: joined });
+          currentPara = [];
+        };
+
+        for (const ln of lines) {
+          let lineStr = '';
+          const lineEntries = [];
+          for (const it of ln.items) {
+            it.order = orderIdx++;
+            orderedItems.push(it);
+            lineStr = smartJoin(lineStr, it.normText);
+            lineEntries.push({
+              id: it.id,
+              origIdx: itemOrigIdxMap.get(it.id),
+              order: it.order,
+              text: it.normText,
+              score: it.score,
+              dropped: it.dropped
+            });
+          }
+
+          let isNewPara = false;
+          if (prevLine) {
+            const gap = ln.y0 - prevLine.y1;
+            if (gap > Math.max(prevLine.avgH, ln.avgH) * 0.72) {
+              flushPara();
+              isNewPara = true;
+            }
+          } else if (gIdx > 0) {
+            isNewPara = true;
+          }
+
+          structuredLines.push({
+            groupIndex: gIdx,
+            isNewPara,
+            isNewCol: prevLine === null && gIdx > 0 && colResult.dividers.length > 0,
+            colLabel: colResult.dividers.length > 0
+              ? (gIdx === 0 && colResult.groups.length > colResult.dividers.length + 1 ? '标题区' : `第 ${colResult.groups.length > colResult.dividers.length + 1 ? gIdx : gIdx + 1} 栏`)
+              : '',
+            entries: lineEntries
+          });
+
+          currentPara.push(lineStr);
+          prevLine = ln;
+        }
+        flushPara();
+      });
+
+      const plainText = paragraphs.map(p => p.text).join('\n\n');
+      const mdLines = [];
+      let lastCol = -1;
+      for (const p of paragraphs) {
+        if (colResult.dividers.length > 0 && p.groupIndex !== lastCol) {
+          if (p.groupIndex === 0 && colResult.groups.length > colResult.dividers.length + 1) {
+            mdLines.push('## 标题区');
+          } else {
+            const colNo = colResult.groups.length > colResult.dividers.length + 1 ? p.groupIndex : p.groupIndex + 1;
+            mdLines.push(`\n### 第 ${colNo} 栏`);
+          }
+          lastCol = p.groupIndex;
+        }
+        mdLines.push(p.text);
+      }
+      const markdown = mdLines.join('\n\n').trim();
+      const { entities, redacted } = extractEntities(plainText);
+
+      const jsonObj = {
+        model: `PP-OCRv6_${state.tier}`,
+        image_size: [state.detResult.origW, state.detResult.origH],
+        skew_deg: Number(skewDeg.toFixed(2)),
+        columns_detected: colResult.dividers.length + 1,
+        entities,
+        lines: orderedItems.map(it => ({
+          order: it.order,
+          text: it.normText,
+          rec_score: Number(it.score.toFixed(4)),
+          det_score: Number((it.detScore ?? it.score).toFixed(4)),
+          rotated: it.rotated,
+          poly: it.unclipQuad.map(([x, y]) => [Math.round(x), Math.round(y)])
+        }))
+      };
+
+      const dt = performance.now() - t0;
+      state.postResult = {
+        skewDeg,
+        columns: colResult.groups,
+        colDividers: colResult.dividers,
+        orderedItems,
+        paragraphs,
+        structuredLines,
+        entities,
+        plainText,
+        markdown,
+        redactedText: redacted,
+        jsonText: JSON.stringify(jsonObj, null, 2),
+        timeMs: dt
+      };
+
+      addLog(`[Post] 倾斜=${skewDeg.toFixed(1)}° | 分栏=${colResult.dividers.length + 1} | 段落=${paragraphs.length} | 实体=${entities.length} (${dt.toFixed(1)} ms)`, 'text-violet-700');
+    }
+
+    // Smart client-side image complexity analyzer for Auto tier selection
+    function analyzeImageComplexity(canvas) {
+      const w = canvas.width, h = canvas.height;
+      const aspect = Math.max(h / Math.max(1, w), w / Math.max(1, h));
+      const area = w * h;
+
+      // Downsample to max 240px wide for instant edge-density estimation
+      const sw = Math.min(240, w);
+      const sh = Math.min(480, Math.max(48, Math.round(h * (sw / Math.max(1, w)))));
+      const tmp = document.createElement('canvas');
+      tmp.width = sw; tmp.height = sh;
+      const ctx = tmp.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(canvas, 0, 0, w, h, 0, 0, sw, sh);
+      const d = ctx.getImageData(0, 0, sw, sh).data;
+
+      let strongEdges = 0, total = sw * sh;
+      for (let y = 1; y < sh - 1; y++) {
+        for (let x = 1; x < sw - 1; x++) {
+          const i = (y * sw + x) * 4;
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const lumR = 0.299 * d[i + 4] + 0.587 * d[i + 5] + 0.114 * d[i + 6];
+          const lumD = 0.299 * d[i + sw * 4] + 0.587 * d[i + sw * 4 + 1] + 0.114 * d[i + sw * 4 + 2];
+          if (Math.abs(lum - lumR) + Math.abs(lum - lumD) > 42) strongEdges++;
+        }
+      }
+      const edgeDensity = strongEdges / Math.max(1, total);
+
+      let tier = 'small', reason = '常规文档/中等密度';
+      if (aspect > 2.4 || area > 950000 || edgeDensity > 0.165) {
+        tier = 'medium';
+        reason = aspect > 2.4 ? `超长图 1:${aspect.toFixed(1)}` : (edgeDensity > 0.165 ? `高复杂度纹理 (${(edgeDensity*100).toFixed(1)}%)` : `高分辨率 ${(area/1e6).toFixed(1)}MP`);
+      } else if (edgeDensity < 0.085 && area <= 420000) {
+        tier = 'tiny';
+        reason = `简洁低噪图 (${(edgeDensity*100).toFixed(1)}%)`;
+      } else {
+        tier = 'small';
+        reason = `平衡场景 (${(edgeDensity*100).toFixed(1)}%)`;
+      }
+      return { tier, reason, edgeDensity, aspect, area };
+    }
+
+    function syncDetSlidersUI() {
+      const p = state.detParams;
+      document.getElementById('paramDetThresh').value = p.thresh;
+      document.getElementById('valDetThresh').textContent = p.thresh.toFixed(2);
+      document.getElementById('paramBoxThresh').value = p.box_thresh;
+      document.getElementById('valBoxThresh').textContent = p.box_thresh.toFixed(2);
+      document.getElementById('paramUnclip').value = p.unclip_ratio;
+      document.getElementById('valUnclip').textContent = p.unclip_ratio.toFixed(2);
+      document.getElementById('paramMinSize').value = p.min_size;
+      document.getElementById('valMinSize').textContent = Math.round(p.min_size);
+      document.getElementById('paramUseDilation').checked = p.use_dilation;
+    }
+
+    // Objective score J(theta) for recursive self-iterative optimization
+    function evaluatePipelineQuality() {
+      const items = state.recResult.items;
+      const n = items.length;
+      if (n === 0) return { J: -1.0, avgRec: 0, validRatio: 0, fragRatio: 0, diag: 'under_recall' };
+      const kept = items.filter(it => !it.dropped);
+      const avgRec = items.reduce((s, x) => s + x.score, 0) / n;
+      const validRatio = kept.length / n;
+      const tinyCount = items.filter(it => Math.min(it.w, it.h) < 12 || it.area < 260).length;
+      const fragRatio = tinyCount / n;
+      const J = 0.55 * avgRec + 0.35 * validRatio - 0.18 * fragRatio;
+
+      let diag = 'good';
+      if (n < 3) diag = 'under_recall';
+      else if (fragRatio > 0.32) diag = 'fragmented';
+      else if (avgRec < 0.78 || validRatio < 0.75) diag = 'low_conf_clip';
+      return { J, avgRec, validRatio, fragRatio, diag };
+    }
+
+    async function recursiveSelfOptimize(depth, maxDepth, bestRecord) {
+      await runStage1Detection();
+      await runStage2Recognition();
+      const q = evaluatePipelineQuality();
+      const snapParams = { ...state.detParams };
+      state.iterHistory.push({ depth, J: q.J, boxes: state.recResult.items.length, avgRec: q.avgRec, diag: q.diag });
+      addLog(`[Iter ${depth}] J=${q.J.toFixed(3)} | 框=${state.recResult.items.length} | 均值=${(q.avgRec*100).toFixed(1)}% | 诊断=${q.diag}`, 'text-indigo-700');
+
+      const improved = !bestRecord || q.J > bestRecord.J + 0.008;
+      const currentBest = improved ? { J: q.J, params: snapParams, detResult: state.detResult, recResult: state.recResult } : bestRecord;
+
+      // Stopping conditions: converged, good quality, or max recursion depth reached
+      if (depth >= maxDepth || q.diag === 'good' || (bestRecord && q.J - bestRecord.J < 0.012 && depth >= 1)) {
+        return currentBest;
+      }
+
+      // Apply targeted feedback mutation for next recursive iteration
+      if (q.diag === 'under_recall') {
+        state.detParams.thresh = Math.max(0.14, Number((state.detParams.thresh - 0.06).toFixed(2)));
+        state.detParams.box_thresh = Math.max(0.28, Number((state.detParams.box_thresh - 0.08).toFixed(2)));
+        state.detParams.use_dilation = true;
+      } else if (q.diag === 'fragmented') {
+        state.detParams.min_size = Math.min(20, state.detParams.min_size + 2);
+        state.detParams.box_thresh = Math.min(0.82, Number((state.detParams.box_thresh + 0.06).toFixed(2)));
+      } else if (q.diag === 'low_conf_clip') {
+        state.detParams.unclip_ratio = Math.min(2.05, Number((state.detParams.unclip_ratio + 0.15).toFixed(2)));
+        state.detParams.use_dilation = true;
+      }
+
+      return recursiveSelfOptimize(depth + 1, maxDepth, currentBest);
+    }
+
+    async function runFullPipeline(allowRecursive = true) {
+      // Auto-select model tier based on image complexity
+      if (state.tierMode === 'auto' && state.srcCanvas.width > 0) {
+        const info = analyzeImageComplexity(state.srcCanvas);
+        state.tier = info.tier;
+        state.autoTierReason = info.reason;
+        addLog(`[Auto档位] 推荐 PP-OCRv6_${info.tier.toUpperCase()} (${info.reason})`, 'text-indigo-700');
+      }
+
+      state.iterHistory = [];
+      if (allowRecursive && state.recursiveEnabled && state.mode === 'demo' && state.gtRegions.length === 0) {
+        // Real recursive self-iterative optimization on arbitrary uploaded images!
+        const best = await recursiveSelfOptimize(0, 2, null);
+        state.detParams = { ...best.params };
+        state.detResult = best.detResult;
+        state.recResult = best.recResult;
+        syncDetSlidersUI();
+      } else if (allowRecursive && state.recursiveEnabled) {
+        // Lightweight single-check recursion telemetry on structured samples
+        await runStage1Detection();
+        await runStage2Recognition();
+        const q = evaluatePipelineQuality();
+        state.iterHistory.push({ depth: 0, J: q.J, boxes: state.recResult.items.length, avgRec: q.avgRec, diag: q.diag });
+      } else {
+        await runStage1Detection();
+        await runStage2Recognition();
+      }
+
+      runStage3PostProcess();
+      if (state.recResult.items.length > 0 && (state.selectedBoxIdx < 0 || state.selectedBoxIdx >= state.recResult.items.length)) {
+        state.selectedBoxIdx = 0;
+      }
+      renderAll();
+    }
+
+    // =========================================================================
+    // 7. RENDERING (Canvas, Stage Panels, Inspector, Outputs)
+    // =========================================================================
+    function ensurePulseLoop() {
+      if (state.pulseRaf) cancelAnimationFrame(state.pulseRaf);
+      const tick = () => {
+        if (performance.now() < state.pulseUntil) {
+          renderMainCanvas();
+          state.pulseRaf = requestAnimationFrame(tick);
+        } else {
+          state.pulseRaf = null;
+          state.pulseBoxIdx = -1;
+          renderMainCanvas();
+        }
+      };
+      state.pulseRaf = requestAnimationFrame(tick);
+    }
+
+    function jumpToBox(idx, opts = {}) {
+      const it = state.recResult.items[idx];
+      if (!it) return;
+      state.selectedBoxIdx = idx;
+      state.pulseBoxIdx = idx;
+      state.pulseUntil = performance.now() + 1400;
+
+      const autoZoom = opts.autoZoom !== undefined
+        ? opts.autoZoom
+        : (document.getElementById('chkAutoZoomJump') ? document.getElementById('chkAutoZoomJump').checked : true);
+
+      const vp = document.getElementById('canvasViewport');
+      const bb = bboxOfQuad(it.unclipQuad);
+      const cx = (bb.x0 + bb.x1) * 0.5;
+      const cy = (bb.y0 + bb.y1) * 0.5;
+
+      // Smart zoom so clicked region is comfortable to inspect without over-zooming
+      if (autoZoom && state.detResult.origW > 0) {
+        const targetZoom = Math.min(2.0, Math.max(1.0, Math.min(
+          (vp.clientWidth * 0.65) / Math.max(80, bb.w),
+          (vp.clientHeight * 0.45) / Math.max(40, bb.h)
+        )));
+        state.zoom = Math.max(state.zoom, Math.min(1.65, Number(targetZoom.toFixed(2))));
+      }
+
+      renderAll();
+
+      // Smoothly scroll left viewport so target box is centered
+      if (vp) {
+        const pad = 16; // matches p-4
+        const targetX = pad + cx * state.zoom - vp.clientWidth * 0.5;
+        const targetY = pad + cy * state.zoom - vp.clientHeight * 0.5;
+        vp.scrollTo({
+          left: Math.max(0, targetX),
+          top: Math.max(0, targetY),
+          behavior: 'smooth'
+        });
+      }
+
+      // Sync highlight & scroll right-side quick list item into view
+      const row = state.quickViewMode === 'full'
+        ? document.querySelector(`#quickResultsFull [data-full-idx="${idx}"]`)
+        : document.querySelector(`#quickResultsList [data-quick-idx="${idx}"]`);
+      if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+      ensurePulseLoop();
+    }
+
+    function renderMainCanvas() {
+      const canvas = document.getElementById('mainCanvas');
+      const ctx = canvas.getContext('2d');
+      const { origW, origH, padW, padH, scaleX, scaleY, probMap, binaryMap } = state.detResult;
+      if (!origW || !origH) return;
+
+      canvas.width = origW;
+      canvas.height = origH;
+
+      // Base Layer
+      if (state.activeLayer === 'raw') {
+        ctx.drawImage(state.srcCanvas, 0, 0);
+      } else {
+        const tmp = document.createElement('canvas');
+        tmp.width = padW; tmp.height = padH;
+        const tctx = tmp.getContext('2d');
+        const img = tctx.createImageData(padW, padH);
+        const d = img.data;
+        if (state.activeLayer === 'prob') {
+          for (let i = 0; i < probMap.length; i++) {
+            const v = Math.max(0, Math.min(1, probMap[i]));
+            // Turbo-like clean heatmap
+            d[i * 4]     = Math.round(Math.min(255, Math.max(0, (v - 0.35) * 420)));
+            d[i * 4 + 1] = Math.round(v < 0.5 ? v * 460 : (1 - v) * 460);
+            d[i * 4 + 2] = Math.round(Math.max(30, (1 - v * 1.4) * 235));
+            d[i * 4 + 3] = 255;
+          }
+        } else {
+          for (let i = 0; i < binaryMap.length; i++) {
+            const v = binaryMap[i] ? 255 : 18;
+            d[i * 4] = v; d[i * 4 + 1] = v; d[i * 4 + 2] = binaryMap[i] ? 255 : 28; d[i * 4 + 3] = 255;
+          }
+        }
+        tctx.putImageData(img, 0, 0);
+        ctx.drawImage(tmp, 0, 0, state.detResult.resizeW, state.detResult.resizeH, 0, 0, origW, origH);
+      }
+
+      const showPoly = document.getElementById('chkShowPoly').checked;
+      const showUnclip = document.getElementById('chkShowUnclip').checked;
+      const showOrder = document.getElementById('chkShowOrder').checked;
+      const showCols = document.getElementById('chkShowCols').checked;
+
+      // Long-image sliding-window tile seam indicators
+      if (state.tileBounds && state.tileBounds.length > 1 && state.activeLayer === 'raw') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(99, 102, 241, 0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([10, 6]);
+        state.tileBounds.forEach((tb, idx) => {
+          if (idx === 0) return;
+          ctx.beginPath(); ctx.moveTo(0, tb.y); ctx.lineTo(origW, tb.y); ctx.stroke();
+          ctx.fillStyle = 'rgba(79, 70, 229, 0.8)';
+          ctx.fillRect(4, tb.y + 3, 62, 16);
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`切片 #${idx + 1}`, 10, tb.y + 11);
+        });
+        ctx.restore();
+      }
+
+      // Column dividers
+      if (showCols && state.postResult.colDividers.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
+        for (const dx of state.postResult.colDividers) {
+          ctx.beginPath(); ctx.moveTo(dx, 0); ctx.lineTo(dx, origH); ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Build order lookup
+      const orderMap = new Map();
+      for (const it of state.postResult.orderedItems) orderMap.set(it.id, it.order);
+
+      // Draw boxes
+      const items = state.recResult.items;
+      items.forEach((it, idx) => {
+        const isSel = idx === state.selectedBoxIdx;
+
+        // Raw minAreaRect polygon
+        if (showPoly) {
+          ctx.save();
+          ctx.beginPath();
+          it.rawQuad.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
+          ctx.closePath();
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.9)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Unclip polygon
+        if (showUnclip || isSel) {
+          ctx.save();
+          ctx.beginPath();
+          it.unclipQuad.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
+          ctx.closePath();
+          const color = isSel ? '#2563eb' : (it.dropped ? '#94a3b8' : '#059669');
+          ctx.fillStyle = isSel ? 'rgba(37,99,235,0.20)' : (it.dropped ? 'rgba(148,163,184,0.16)' : 'rgba(16,185,129,0.10)');
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSel ? 3 : 1.75;
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Reading order badge
+        if (showOrder && orderMap.has(it.id)) {
+          const order = orderMap.get(it.id);
+          const [bx, by] = it.unclipQuad[0];
+          ctx.save();
+          ctx.fillStyle = isSel ? '#2563eb' : '#7c3aed';
+          ctx.beginPath();
+          ctx.roundRect(bx - 2, by - 16, order >= 10 ? 22 : 16, 15, 4);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(order), bx + (order >= 10 ? 9 : 6), by - 8.5);
+          ctx.restore();
+        }
+      });
+
+      // Animated highlight pulse ring when jumping from right-side list
+      if (state.pulseBoxIdx >= 0 && performance.now() < state.pulseUntil) {
+        const pit = items[state.pulseBoxIdx];
+        if (pit) {
+          const remain = (state.pulseUntil - performance.now()) / 1400;
+          const wave = 1 - remain;
+          const expand = 4 + (wave * 2 % 1) * 14;
+          const alpha = Math.max(0, 1 - (wave * 2 % 1));
+          const pbb = bboxOfQuad(pit.unclipQuad);
+          ctx.save();
+          ctx.strokeStyle = `rgba(37, 99, 235, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.roundRect(pbb.x0 - expand, pbb.y0 - expand, pbb.w + expand * 2, pbb.h + expand * 2, 8);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Exact layout sizing (instead of CSS transform) so scrollTo & hit-testing are exact
+      canvas.style.width = `${Math.round(origW * state.zoom)}px`;
+      canvas.style.height = `${Math.round(origH * state.zoom)}px`;
+      canvas.style.margin = '0 auto';
+      document.getElementById('zoomLabel').textContent = `${Math.round(state.zoom * 100)}%`;
+      document.getElementById('canvasMetaText').textContent = `${origW}×${origH} → pad ${padW}×${padH}`;
+      document.getElementById('skewReadout').textContent = `全局倾斜估算: ${state.postResult.skewDeg.toFixed(1)}°`;
+    }
+
+    function renderSelectedBox() {
+      const idx = state.selectedBoxIdx;
+      const it = state.recResult.items[idx];
+      const badge = document.getElementById('selBoxBadge');
+      const tensor = document.getElementById('selBoxTensor');
+      const cropCanvas = document.getElementById('selectedCropCanvas');
+      const recText = document.getElementById('selRecText');
+      const scores = document.getElementById('selScores');
+      const charStrip = document.getElementById('selCharStrip');
+      const geomMeta = document.getElementById('selGeomMeta');
+      const caption = document.getElementById('selCropCaption');
+
+      if (!it) {
+        badge.textContent = '点击画布任意框查看';
+        tensor.textContent = '';
+        recText.textContent = '—';
+        scores.textContent = '';
+        charStrip.innerHTML = '';
+        geomMeta.innerHTML = '';
+        return;
+      }
+
+      badge.textContent = `框 #${it.id}${it.rotated ? ' · 竖排已旋转90°' : ''}${it.dropped ? ' · 已过滤' : ''}`;
+      badge.className = `px-1.5 py-0.5 rounded text-[10px] font-mono-code ${it.dropped ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`;
+      tensor.textContent = `输入 [1,3,48,${it.recW}] → CTC T=${it.T}`;
+      caption.textContent = `透视矫正输入条 [1, 3, 48, ${it.recW}]`;
+
+      cropCanvas.width = it.cropCanvas.width;
+      cropCanvas.height = it.cropCanvas.height;
+      cropCanvas.getContext('2d').drawImage(it.cropCanvas, 0, 0);
+
+      recText.textContent = it.text || '(空)';
+      scores.textContent = `均值 ${(it.score * 100).toFixed(1)}% · 几何 ${(it.geoScore * 100).toFixed(1)}%`;
+
+      charStrip.innerHTML = it.chars.slice(0, 32).map(c => {
+        const bg = c.prob >= 0.85 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                 : c.prob >= 0.55 ? 'bg-amber-50 border-amber-200 text-amber-900'
+                 : 'bg-rose-50 border-rose-200 text-rose-900';
+        const disp = c.ch === ' ' ? '␣' : c.ch;
+        return `<span class="inline-flex flex-col items-center px-1 py-0.5 rounded border text-[10px] font-mono-code ${bg}" title="时间步 t=${c.t} | 概率=${(c.prob*100).toFixed(1)}%"><span>${escapeHtml(disp)}</span><span class="text-[8px] opacity-70">${Math.round(c.prob*100)}</span></span>`;
+      }).join('') + (it.chars.length > 32 ? `<span class="text-[10px] text-slate-400 self-center">+${it.chars.length - 32}</span>` : '');
+
+      const deg = (it.angle * 180 / Math.PI).toFixed(1);
+      geomMeta.innerHTML = `<span>宽高: ${Math.round(it.w)}×${Math.round(it.h)}</span><span>倾角: ${deg}°</span><span>DB分数: ${(it.detScore ?? it.score).toFixed(2)}</span><span>面积: ${Math.round(it.area)} px²</span>`;
+    }
+
+    function renderStatsAndPanels() {
+      const dr = state.detResult;
+      const rr = state.recResult;
+      const pr = state.postResult;
+      const kept = rr.items.filter(x => !x.dropped).length;
+
+      // Top Stepper Badges
+      document.getElementById('statDetCount').textContent = `${dr.boxes.length} 框`;
+      document.getElementById('statDetTime').textContent = `${dr.timeMs.toFixed(1)} ms`;
+      document.getElementById('statRecCount').textContent = `${kept}/${rr.items.length}`;
+      document.getElementById('statRecTime').textContent = `${rr.timeMs.toFixed(1)} ms`;
+      document.getElementById('statPostCount').textContent = `${pr.paragraphs.length} 段`;
+      document.getElementById('statPostTime').textContent = `${pr.timeMs.toFixed(1)} ms`;
+      document.getElementById('totalTimeBadge').textContent = `总耗时: ${(dr.timeMs + rr.timeMs + pr.timeMs).toFixed(1)} ms`;
+
+      // Stage 1 Info
+      document.getElementById('detTensorShape').textContent = `[1,3,${dr.padH},${dr.padW}]`;
+      document.getElementById('detPadInfo').textContent = `${dr.resizeW}×${dr.resizeH} → ${dr.padW}×${dr.padH}`;
+      const f = dr.funnel;
+      document.getElementById('detFunnel').innerHTML = `
+        <div class="rounded bg-slate-100 p-1.5"><div class="font-bold text-slate-800">${f.cc}</div><div class="text-slate-500">连通域</div></div>
+        <div class="rounded bg-slate-100 p-1.5"><div class="font-bold text-slate-800">${f.sizeOk}</div><div class="text-slate-500">尺寸通过</div></div>
+        <div class="rounded bg-slate-100 p-1.5"><div class="font-bold text-slate-800">${f.scoreOk}</div><div class="text-slate-500">置信通过</div></div>
+        <div class="rounded bg-blue-100 p-1.5"><div class="font-bold text-blue-800">${f.final}</div><div class="text-blue-700">NMS最终</div></div>
+      `;
+
+      // Stage 2 Crop List
+      const listEl = document.getElementById('recCropList');
+      const showDropped = state.recParams.show_dropped;
+      const visible = rr.items.filter(x => showDropped || !x.dropped);
+      document.getElementById('recListCount').textContent = `${visible.length}`;
+      listEl.innerHTML = visible.map(it => {
+        const idx = rr.items.indexOf(it);
+        const isSel = idx === state.selectedBoxIdx;
+        return `
+          <div data-rec-idx="${idx}" class="rec-card cursor-pointer rounded-lg border p-2 transition ${isSel ? 'border-emerald-500 bg-emerald-50/40 ring-1 ring-emerald-400' : 'border-slate-200 hover:border-slate-300 bg-white'} ${it.dropped ? 'opacity-60' : ''}">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-[10px] font-mono-code font-semibold ${it.dropped ? 'text-amber-700' : 'text-emerald-700'}">#${it.id} · ${(it.score*100).toFixed(1)}%${it.rotated ? ' · ↻90°' : ''}${it.dropped ? ' · 过滤' : ''}</span>
+              <span class="text-[9px] font-mono-code text-slate-400">T=${it.T}</span>
+            </div>
+            <canvas data-crop-idx="${idx}" class="w-full max-h-9 object-contain bg-slate-50 border border-slate-200 rounded mb-1"></canvas>
+            <div class="text-[11px] font-medium text-slate-900 truncate">${escapeHtml(it.text)}</div>
+          </div>`;
+      }).join('') || '<div class="text-[11px] text-slate-400 text-center py-4">无匹配文本框</div>';
+
+      // Paint mini crop canvases
+      listEl.querySelectorAll('canvas[data-crop-idx]').forEach(cv => {
+        const item = rr.items[Number(cv.dataset.cropIdx)];
+        if (!item) return;
+        cv.width = item.cropCanvas.width;
+        cv.height = item.cropCanvas.height;
+        cv.getContext('2d').drawImage(item.cropCanvas, 0, 0);
+      });
+
+      listEl.querySelectorAll('.rec-card').forEach(card => {
+        card.addEventListener('click', () => {
+          jumpToBox(Number(card.dataset.recIdx));
+        });
+      });
+
+      // Always-visible Quick Recognized Content List (ordered by reading order, with search)
+      const qList = document.getElementById('quickResultsList');
+      const qCount = document.getElementById('quickResultCount');
+      if (qList && qCount) {
+        const orderLookup = new Map();
+        for (const oi of pr.orderedItems) orderLookup.set(oi.id, oi.order);
+        const query = (state.quickSearch || '').trim().toLowerCase();
+
+        // Sort by Stage 3 reading order first, then dropped items at bottom
+        const orderedAll = rr.items
+          .map((it, origIdx) => ({ it, origIdx, order: orderLookup.get(it.id) ?? 9999 }))
+          .sort((a, b) => a.order - b.order || a.origIdx - b.origIdx);
+
+        const filtered = query
+          ? orderedAll.filter(({ it }) => (it.text || '').toLowerCase().includes(query))
+          : orderedAll;
+
+        qCount.textContent = query ? `${filtered.length}/${orderedAll.length} 行` : `${orderedAll.length} 行`;
+
+        qList.innerHTML = filtered.map(({ it, origIdx, order }) => {
+          const isSel = origIdx === state.selectedBoxIdx;
+          const badgeNum = order < 9999 ? order : `·`;
+          const badgeCls = order < 9999 ? (isSel ? 'bg-blue-600 text-white' : 'bg-violet-100 text-violet-800') : 'bg-slate-200 text-slate-600';
+          const scoreCls = it.dropped ? 'text-amber-700 bg-amber-50 border-amber-200' : 'text-emerald-700 bg-emerald-50 border-emerald-200';
+          return `
+            <button type="button" data-quick-idx="${origIdx}" class="quick-result-row w-full text-left rounded-lg border px-2.5 py-2 transition flex items-start gap-2 ${isSel ? 'border-blue-500 bg-blue-50/70 ring-1 ring-blue-400 shadow-xs' : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50'} ${it.dropped ? 'opacity-65' : ''}">
+              <span class="mt-0.5 w-5 h-5 rounded-md text-[10px] font-mono-code font-bold flex items-center justify-center shrink-0 ${badgeCls}">${badgeNum}</span>
+              <div class="min-w-0 flex-1">
+                <div class="text-xs font-medium text-slate-900 leading-snug break-words">${escapeHtml(it.text || '(空)')}</div>
+                <div class="mt-1 flex items-center gap-1.5 flex-wrap text-[10px] font-mono-code">
+                  <span class="px-1 py-0.2 rounded border ${scoreCls}">${(it.score * 100).toFixed(1)}%</span>
+                  ${it.rotated ? '<span class="px-1 rounded bg-slate-100 text-slate-600">↻90°</span>' : ''}
+                  ${it.dropped ? '<span class="px-1 rounded bg-amber-100 text-amber-800">低于阈值</span>' : ''}
+                  <span class="text-slate-400 ml-auto">点击定位 →</span>
+                </div>
+              </div>
+            </button>`;
+        }).join('') || `<div class="text-[11px] text-slate-400 text-center py-6">${query ? '未找到匹配内容' : '请上传图片或选择样本'}</div>`;
+
+        qList.querySelectorAll('.quick-result-row').forEach(btn => {
+          btn.addEventListener('click', () => {
+            jumpToBox(Number(btn.dataset.quickIdx));
+          });
+        });
+
+        // Full-text continuous mode (every recognized span stays clickable to jump left!)
+        const qFull = document.getElementById('quickResultsFull');
+        const qNotice = document.getElementById('quickNoticeBar');
+        const isList = state.quickViewMode === 'list';
+        qList.classList.toggle('hidden', !isList);
+        if (qFull) {
+          qFull.classList.toggle('hidden', isList);
+          if (filtered.length === 0) {
+            qFull.innerHTML = `<div class="text-[11px] text-slate-400 text-center py-6">${query ? '未找到匹配内容' : '请上传图片或选择样本'}</div>`;
+          } else {
+            // Render smart line-by-line & paragraph-grouped document view (every span clicks to jump left!)
+            const sLines = pr.structuredLines || [];
+            const useStructured = sLines.length > 0 && !query;
+            if (useStructured) {
+              qFull.innerHTML = sLines.map(ln => {
+                const colHdr = ln.isNewCol && ln.colLabel
+                  ? `<div class="text-[10px] font-bold text-violet-700 bg-violet-50 border border-violet-200 rounded px-1.5 py-0.5 mt-2 mb-1 inline-block">${ln.colLabel}</div>`
+                  : '';
+                const lineHtml = ln.entries.map(en => {
+                  const isSel = en.origIdx === state.selectedBoxIdx;
+                  const cls = isSel
+                    ? 'bg-blue-600 text-white rounded px-1 py-0.5 shadow-xs'
+                    : 'hover:bg-blue-100/80 hover:text-blue-900 rounded-sm px-0.5 transition';
+                  return `<span role="button" tabindex="0" data-full-idx="${en.origIdx}" class="quick-full-span cursor-pointer inline ${cls}" title="点击定位左侧 #${en.order} (${(en.score*100).toFixed(1)}%)">${escapeHtml(en.text || '')}</span>`;
+                }).join('<span class="inline-block w-2"></span>');
+                const gapCls = ln.isNewPara ? 'mt-2.5 pt-2 border-t border-slate-200/70' : 'mt-0.5';
+                return `${colHdr}<div class="leading-relaxed text-xs text-slate-900 break-words ${gapCls}">${lineHtml}</div>`;
+              }).join('');
+            } else {
+              // Filtered search results or dropped-only fallback: one smart line per box
+              qFull.innerHTML = filtered.map(({ it, origIdx, order }) => {
+                const isSel = origIdx === state.selectedBoxIdx;
+                const cls = isSel
+                  ? 'bg-blue-600 text-white rounded px-1 py-0.5 shadow-xs'
+                  : (it.dropped
+                      ? 'bg-amber-50 text-amber-800 border-b border-dashed border-amber-300 hover:bg-amber-100 rounded-sm px-0.5'
+                      : 'hover:bg-blue-100/80 hover:text-blue-900 rounded-sm px-0.5');
+                return `<div class="mt-1 leading-relaxed text-xs text-slate-900 break-words"><span role="button" tabindex="0" data-full-idx="${origIdx}" class="quick-full-span cursor-pointer inline transition ${cls}" title="点击定位到左侧 #${order < 9999 ? order : it.id} (${(it.score*100).toFixed(1)}%)">${escapeHtml(it.text || '')}</span></div>`;
+              }).join('');
+            }
+
+            qFull.querySelectorAll('.quick-full-span').forEach(el => {
+              el.addEventListener('click', () => jumpToBox(Number(el.dataset.fullIdx)));
+            });
+          }
+        }
+
+        // Contextual notice bar for uploaded images in Demo mode or Long-image tiling
+        if (qNotice) {
+          const msgs = [];
+          if (state.longImageTiles > 1) {
+            msgs.push(`已自动将长图切分为 <b>${state.longImageTiles} 段滑窗</b> 检测并合并去重。`);
+          }
+          if (state.gtRegions.length === 0 && !(state.mode === 'onnx' && state.onnx.ready)) {
+            msgs.push(`当前为<b>演示模式</b>（仅做像素检测框，不含真实 OCR 权重）；请切换顶部「<b>本地 ONNX</b>」并挂载 <code>det.onnx</code>、<code>rec.onnx</code>、<code>ppocrv6_dict.txt</code> 以识别真实文字。`);
+          }
+          if (msgs.length) {
+            qNotice.innerHTML = msgs.join(' ');
+            qNotice.classList.remove('hidden');
+          } else {
+            qNotice.classList.add('hidden');
+          }
+        }
+      }
+
+      // Stage 3 Outputs
+      document.getElementById('postColBadge').textContent = `${pr.colDividers.length + 1} 栏`;
+      document.getElementById('entityCountBadge').textContent = `${pr.entities.length} 项`;
+      document.getElementById('entityChips').innerHTML = pr.entities.length
+        ? pr.entities.map((e, ei) => `<button type="button" data-entity-val="${escapeHtml(e.value)}" class="entity-jump-chip px-1.5 py-0.5 rounded bg-white border border-violet-200 hover:border-violet-500 hover:bg-violet-50 text-violet-900 font-mono-code transition cursor-pointer"><b class="text-violet-600">${e.type}</b>: ${escapeHtml(e.value)}</button>`).join('')
+        : '<span class="text-slate-400">未检测到结构化实体</span>';
+      document.querySelectorAll('.entity-jump-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const val = chip.dataset.entityVal;
+          const idx = rr.items.findIndex(it => (it.text || '').includes(val) || toHalfWidth(it.text || '').includes(val));
+          if (idx >= 0) jumpToBox(idx);
+        });
+      });
+
+      const outPre = document.getElementById('postOutputPre');
+      outPre.textContent = state.activeOutTab === 'text' ? (pr.plainText || '(无文本)')
+        : state.activeOutTab === 'md' ? (pr.markdown || '(无内容)')
+        : state.activeOutTab === 'redact' ? (pr.redactedText || '(无内容)')
+        : pr.jsonText;
+
+      // Auto Tier & Recursive Iteration Badges
+      const tierNames = { tiny: 'Tiny 1.5M', small: 'Small 7.7M', medium: 'Medium 34.5M' };
+      const autoEl = document.getElementById('autoTierBadge');
+      if (autoEl) {
+        const prefix = state.tierMode === 'auto' ? `智能档位: ${tierNames[state.tier]} (${state.autoTierReason || '自适应'})` : `手动档位: ${tierNames[state.tier]}`;
+        const lastIter = state.iterHistory[state.iterHistory.length - 1];
+        const iterTxt = lastIter ? `J=${lastIter.J.toFixed(3)} · ${state.iterHistory.length}轮` : '';
+        autoEl.innerHTML = `<span class="truncate">${escapeHtml(prefix)}</span><span class="text-emerald-700 font-semibold shrink-0">${iterTxt}</span>`;
+      }
+
+      // Logs
+      document.getElementById('pipelineLog').innerHTML = state.logs
+        .map(l => `<div class="${l.color}"><span class="text-slate-400 mr-1">[${l.t}]</span>${escapeHtml(l.msg)}</div>`).join('');
+    }
+
+    function renderAll() {
+      renderMainCanvas();
+      renderSelectedBox();
+      renderStatsAndPanels();
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => t.classList.add('hidden'), 2400);
+    }
+
+    // =========================================================================
+    // 8. ONNX RUNTIME WEB LOADER (Optional Local Model Execution)
+    // =========================================================================
+    function loadOrtScript() {
+      if (window.ort) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = ORT_CDN;
+        s.onload = () => {
+          window.ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+          resolve();
+        };
+        s.onerror = () => reject(new Error('无法加载 onnxruntime-web CDN'));
+        document.head.appendChild(s);
+      });
+    }
+
+    function checkOnnxReadyToInit() {
+      const ok = !!(state.onnx.detFile && state.onnx.recFile && state.onnx.dictFile);
+      document.getElementById('initOnnxBtn').disabled = !ok;
+    }
+
+    async function initOnnxSessions() {
+      const status = document.getElementById('onnxStatusText');
+      try {
+        status.textContent = '正在加载 onnxruntime-web 与模型会话…';
+        await loadOrtScript();
+
+        const dictText = await state.onnx.dictFile.text();
+        state.onnx.dict = dictText.replace(/\r/g, '').split('\n');
+        // Trim trailing empty line only
+        if (state.onnx.dict[state.onnx.dict.length - 1] === '') state.onnx.dict.pop();
+
+        const detBuf = await state.onnx.detFile.arrayBuffer();
+        const recBuf = await state.onnx.recFile.arrayBuffer();
+
+        state.onnx.detSession = await window.ort.InferenceSession.create(detBuf, { executionProviders: ['wasm'] });
+        state.onnx.recSession = await window.ort.InferenceSession.create(recBuf, { executionProviders: ['wasm'] });
+        state.onnx.ready = true;
+
+        status.textContent = `就绪！字典 ${state.onnx.dict.length} 行（+blank +space = ${state.onnx.dict.length + 2} 类）`;
+        addLog(`[ONNX] 会话初始化成功：字典 ${state.onnx.dict.length} 字，将使用真实 WASM 推理`, 'text-indigo-700');
+        showToast('本地 PP-OCRv6 ONNX 会话已就绪');
+        await runFullPipeline();
+      } catch (err) {
+        state.onnx.ready = false;
+        status.textContent = `加载失败：${err.message}`;
+        addLog(`[ONNX] 初始化失败: ${err.message}`, 'text-rose-600');
+        showToast('ONNX 初始化失败，请检查模型文件或网络');
+      }
+    }
+
+    // =========================================================================
+    // 9. EVENT BINDINGS
+    // =========================================================================
+    function switchStage(stageNum) {
+      state.activeStage = stageNum;
+      document.querySelectorAll('.stage-tab').forEach(btn => {
+        const active = Number(btn.dataset.stage) === stageNum;
+        btn.classList.toggle('border-2', active);
+        btn.classList.toggle('border-blue-600', active && stageNum === 1);
+        btn.classList.toggle('border-emerald-600', active && stageNum === 2);
+        btn.classList.toggle('border-violet-600', active && stageNum === 3);
+        btn.classList.toggle('bg-blue-50/60', active && stageNum === 1);
+        btn.classList.toggle('bg-emerald-50/60', active && stageNum === 2);
+        btn.classList.toggle('bg-violet-50/60', active && stageNum === 3);
+        btn.classList.toggle('border-slate-200', !active);
+        btn.classList.toggle('bg-white', !active);
+      });
+      document.getElementById('panelStage1').classList.toggle('hidden', stageNum !== 1);
+      document.getElementById('panelStage2').classList.toggle('hidden', stageNum !== 2);
+      document.getElementById('panelStage3').classList.toggle('hidden', stageNum !== 3);
+    }
+
+    async function loadBuiltInSample(sampleId) {
+      state.sampleId = sampleId;
+      document.querySelectorAll('.sample-btn').forEach(b => {
+        const act = b.dataset.sample === sampleId;
+        b.className = `sample-btn px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${act ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+      });
+      const { canvas, gt } = generateSample(sampleId);
+      state.srcCanvas = canvas;
+      state.gtRegions = gt;
+      state.selectedBoxIdx = 0;
+      await runFullPipeline();
+    }
+
+    function loadUploadedImage(file) {
+      if (!file || !file.type.startsWith('image/')) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = async () => {
+          const c = document.createElement('canvas');
+          const aspect = img.height / Math.max(1, img.width);
+          let scale = 1;
+          if (aspect > 2.4) {
+            // Preserve readable width for long e-commerce/article images!
+            scale = img.width > 960 ? 960 / img.width : 1;
+            const maxLongH = 16000;
+            if (img.height * scale > maxLongH) scale = maxLongH / img.height;
+          } else {
+            scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+          }
+          c.width = Math.max(32, Math.round(img.width * scale));
+          c.height = Math.max(32, Math.round(img.height * scale));
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          state.srcCanvas = c;
+          state.gtRegions = [];
+          state.selectedBoxIdx = 0;
+          document.querySelectorAll('.sample-btn').forEach(b => {
+            b.className = 'sample-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
+          });
+          state.zoom = 1.0;
+          await runFullPipeline();
+          const vp = document.getElementById('canvasViewport');
+          if (vp) vp.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+          showToast(state.mode === 'onnx' && state.onnx.ready ? '已使用本地 ONNX 推理，点击右侧内容可跳转定位' : '已载入图片（演示模式像素检测），点击右侧内容可跳转定位');
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function bindEvents() {
+      // Tier selector (Auto smart selection + manual override)
+      document.querySelectorAll('.tier-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const picked = btn.dataset.tier;
+          if (picked === 'auto') {
+            state.tierMode = 'auto';
+            const info = analyzeImageComplexity(state.srcCanvas);
+            state.tier = info.tier;
+            state.autoTierReason = info.reason;
+          } else {
+            state.tierMode = 'manual';
+            state.tier = picked;
+          }
+          document.querySelectorAll('.tier-btn').forEach(b => {
+            const act = (state.tierMode === 'auto' && b.dataset.tier === 'auto') || (state.tierMode === 'manual' && b.dataset.tier === state.tier);
+            b.className = `tier-btn px-2 py-1 rounded-md transition flex items-center gap-1 ${act ? 'bg-white font-semibold text-indigo-700 shadow-sm' : 'font-medium text-slate-600 hover:text-slate-900'}`;
+          });
+          runStage3PostProcess();
+          renderStatsAndPanels();
+        });
+      });
+
+      // Recursive self-iterative optimization toggle
+      document.getElementById('paramAutoRecursive').addEventListener('change', e => {
+        state.recursiveEnabled = e.target.checked;
+        runFullPipeline(state.recursiveEnabled);
+      });
+
+      // Mode buttons
+      const setMode = (mode) => {
+        state.mode = mode;
+        document.getElementById('modeDemoBtn').className = `px-2.5 py-1 rounded-md font-medium transition flex items-center gap-1 ${mode === 'demo' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`;
+        document.getElementById('modeOnnxBtn').className = `px-2.5 py-1 rounded-md font-medium transition flex items-center gap-1 ${mode === 'onnx' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`;
+        document.getElementById('onnxPanel').classList.toggle('hidden', mode !== 'onnx');
+      };
+      document.getElementById('modeDemoBtn').addEventListener('click', () => setMode('demo'));
+      document.getElementById('modeOnnxBtn').addEventListener('click', () => setMode('onnx'));
+
+      // ONNX inputs
+      document.getElementById('detFileInput').addEventListener('change', e => {
+        state.onnx.detFile = e.target.files[0] || null;
+        document.getElementById('detFileName').textContent = state.onnx.detFile ? state.onnx.detFile.name : 'det.onnx';
+        checkOnnxReadyToInit();
+      });
+      document.getElementById('recFileInput').addEventListener('change', e => {
+        state.onnx.recFile = e.target.files[0] || null;
+        document.getElementById('recFileName').textContent = state.onnx.recFile ? state.onnx.recFile.name : 'rec.onnx';
+        checkOnnxReadyToInit();
+      });
+      document.getElementById('dictFileInput').addEventListener('change', e => {
+        state.onnx.dictFile = e.target.files[0] || null;
+        document.getElementById('dictFileName').textContent = state.onnx.dictFile ? state.onnx.dictFile.name : 'ppocrv6_dict.txt';
+        checkOnnxReadyToInit();
+      });
+      document.getElementById('initOnnxBtn').addEventListener('click', initOnnxSessions);
+
+      // Contract modal
+      const modal = document.getElementById('contractModal');
+      document.getElementById('openContractBtn').addEventListener('click', () => modal.classList.remove('hidden'));
+      document.getElementById('closeContractBtn').addEventListener('click', () => modal.classList.add('hidden'));
+      modal.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden'); });
+
+      // Run all
+      document.getElementById('runAllBtn').addEventListener('click', runFullPipeline);
+
+      // Stage tabs
+      document.querySelectorAll('.stage-tab').forEach(btn => {
+        btn.addEventListener('click', () => switchStage(Number(btn.dataset.stage)));
+      });
+
+      // Samples & upload
+      document.querySelectorAll('.sample-btn').forEach(btn => {
+        btn.addEventListener('click', () => loadBuiltInSample(btn.dataset.sample));
+      });
+      document.getElementById('imageUploadInput').addEventListener('change', e => {
+        if (e.target.files[0]) loadUploadedImage(e.target.files[0]);
+      });
+
+      // Drag and drop on viewport
+      const vp = document.getElementById('canvasViewport');
+      const overlay = document.getElementById('dropOverlay');
+      vp.addEventListener('dragover', e => { e.preventDefault(); overlay.classList.remove('hidden'); });
+      vp.addEventListener('dragleave', () => overlay.classList.add('hidden'));
+      vp.addEventListener('drop', e => {
+        e.preventDefault();
+        overlay.classList.add('hidden');
+        if (e.dataTransfer.files[0]) loadUploadedImage(e.dataTransfer.files[0]);
+      });
+
+      // Layer toggles & checkboxes
+      document.querySelectorAll('.layer-toggle').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeLayer = btn.dataset.layer;
+          document.querySelectorAll('.layer-toggle').forEach(b => {
+            const act = b.dataset.layer === state.activeLayer;
+            b.className = `layer-toggle px-2 py-0.5 rounded-md font-medium border ${act ? 'border-slate-300 bg-white text-slate-900 shadow-sm' : 'border-transparent text-slate-600 hover:bg-slate-200/70'}`;
+          });
+          renderMainCanvas();
+        });
+      });
+      ['chkShowPoly', 'chkShowUnclip', 'chkShowOrder', 'chkShowCols'].forEach(id => {
+        document.getElementById(id).addEventListener('change', renderMainCanvas);
+      });
+
+      // Zoom
+      document.getElementById('zoomInBtn').addEventListener('click', () => { state.zoom = Math.min(2.2, state.zoom + 0.15); renderMainCanvas(); });
+      document.getElementById('zoomOutBtn').addEventListener('click', () => { state.zoom = Math.max(0.4, state.zoom - 0.15); renderMainCanvas(); });
+      document.getElementById('zoomResetBtn').addEventListener('click', () => { state.zoom = 1.0; renderMainCanvas(); });
+
+      // Quick Results view mode toggle (条目 / 全文)
+      const setQuickMode = (m) => {
+        state.quickViewMode = m;
+        document.getElementById('quickModeListBtn').className = m === 'list'
+          ? 'px-1.5 py-0.5 rounded font-semibold bg-blue-600 text-white transition'
+          : 'px-1.5 py-0.5 rounded font-medium text-slate-600 hover:text-slate-900 transition';
+        document.getElementById('quickModeFullBtn').className = m === 'full'
+          ? 'px-1.5 py-0.5 rounded font-semibold bg-blue-600 text-white transition'
+          : 'px-1.5 py-0.5 rounded font-medium text-slate-600 hover:text-slate-900 transition';
+        renderStatsAndPanels();
+      };
+      document.getElementById('quickModeListBtn').addEventListener('click', () => setQuickMode('list'));
+      document.getElementById('quickModeFullBtn').addEventListener('click', () => setQuickMode('full'));
+
+      // Quick Results search & copy
+      document.getElementById('quickSearchInput').addEventListener('input', e => {
+        state.quickSearch = e.target.value;
+        renderStatsAndPanels();
+      });
+      document.getElementById('quickCopyAllBtn').addEventListener('click', async () => {
+        const text = (state.postResult.structuredLines && state.postResult.structuredLines.length) ? state.postResult.structuredLines.map(ln => (ln.isNewPara ? '\n' : '') + ln.entries.map(e => e.text).join(' ')).join('\n').trim() : (state.postResult.plainText || state.recResult.items.filter(x => !x.dropped).map(x => x.text).join('\n'));
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('已复制全部识别内容');
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast('已复制全部识别内容');
+        }
+      });
+
+      // Click canvas to select a text box
+      document.getElementById('mainCanvas').addEventListener('click', e => {
+        const c = e.currentTarget;
+        const rect = c.getBoundingClientRect();
+        const x = ((e.clientX - rect.left) / rect.width) * c.width;
+        const y = ((e.clientY - rect.top) / rect.height) * c.height;
+        const hit = state.recResult.items.findIndex(it => pointInQuad(x, y, it.unclipQuad) || pointInQuad(x, y, it.rawQuad));
+        if (hit >= 0) {
+          state.selectedBoxIdx = hit;
+          state.pulseBoxIdx = hit;
+          state.pulseUntil = performance.now() + 900;
+          renderAll();
+          const row = document.querySelector(`#quickResultsList [data-quick-idx="${hit}"]`);
+          if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          ensurePulseLoop();
+        }
+      });
+
+      // Stage 1 parameter bindings
+      const bindDetRange = (id, labelId, key, fmt = v => v) => {
+        const el = document.getElementById(id);
+        el.addEventListener('input', () => {
+          const val = Number(el.value);
+          state.detParams[key] = val;
+          document.getElementById(labelId).textContent = fmt(val);
+        });
+        el.addEventListener('change', () => runFullPipeline(false));
+      };
+      bindDetRange('paramLimitSide', 'valLimitSide', 'limit_side_len', v => Math.round(v));
+      bindDetRange('paramDetThresh', 'valDetThresh', 'thresh', v => v.toFixed(2));
+      bindDetRange('paramBoxThresh', 'valBoxThresh', 'box_thresh', v => v.toFixed(2));
+      bindDetRange('paramUnclip', 'valUnclip', 'unclip_ratio', v => v.toFixed(2));
+      bindDetRange('paramMinSize', 'valMinSize', 'min_size', v => Math.round(v));
+      bindDetRange('paramNmsIou', 'valNmsIou', 'nms_iou', v => v.toFixed(2));
+      document.getElementById('paramUseDilation').addEventListener('change', e => {
+        state.detParams.use_dilation = e.target.checked;
+        runFullPipeline();
+      });
+      document.getElementById('resetDetParamsBtn').addEventListener('click', () => {
+        state.detParams = { limit_side_len: 960, thresh: 0.30, box_thresh: 0.60, unclip_ratio: 1.50, min_size: 6, nms_iou: 0.45, use_dilation: true, max_candidates: 1000 };
+        document.getElementById('paramLimitSide').value = 960; document.getElementById('valLimitSide').textContent = '960';
+        document.getElementById('paramDetThresh').value = 0.30; document.getElementById('valDetThresh').textContent = '0.30';
+        document.getElementById('paramBoxThresh').value = 0.60; document.getElementById('valBoxThresh').textContent = '0.60';
+        document.getElementById('paramUnclip').value = 1.50; document.getElementById('valUnclip').textContent = '1.50';
+        document.getElementById('paramMinSize').value = 6; document.getElementById('valMinSize').textContent = '6';
+        document.getElementById('paramNmsIou').value = 0.45; document.getElementById('valNmsIou').textContent = '0.45';
+        document.getElementById('paramUseDilation').checked = true;
+        runFullPipeline();
+      });
+
+      // Stage 2 parameter bindings
+      document.getElementById('paramDropScore').addEventListener('input', e => {
+        state.recParams.drop_score = Number(e.target.value);
+        document.getElementById('valDropScore').textContent = state.recParams.drop_score.toFixed(2);
+      });
+      document.getElementById('paramDropScore').addEventListener('change', async () => {
+        await runStage2Recognition();
+        runStage3PostProcess();
+        renderAll();
+      });
+      document.getElementById('paramVertRatio').addEventListener('input', e => {
+        state.recParams.vert_ratio = Number(e.target.value);
+        document.getElementById('valVertRatio').textContent = state.recParams.vert_ratio.toFixed(2);
+      });
+      document.getElementById('paramVertRatio').addEventListener('change', async () => {
+        await runStage2Recognition();
+        runStage3PostProcess();
+        renderAll();
+      });
+      document.getElementById('paramCtcDecoder').addEventListener('change', async e => {
+        state.recParams.decoder = e.target.value;
+        await runStage2Recognition();
+        runStage3PostProcess();
+        renderAll();
+      });
+      document.getElementById('chkShowDropped').addEventListener('change', e => {
+        state.recParams.show_dropped = e.target.checked;
+        renderStatsAndPanels();
+      });
+
+      // Stage 3 parameter bindings
+      ['optDeskew', 'optXyCut', 'optMergeHyphen', 'optNormFullwidth'].forEach(id => {
+        const keyMap = { optDeskew: 'deskew', optXyCut: 'xycut', optMergeHyphen: 'merge_hyphen', optNormFullwidth: 'norm_fullwidth' };
+        document.getElementById(id).addEventListener('change', e => {
+          state.postParams[keyMap[id]] = e.target.checked;
+          runStage3PostProcess();
+          renderAll();
+        });
+      });
+      document.getElementById('paramLineOverlap').addEventListener('input', e => {
+        state.postParams.line_overlap = Number(e.target.value);
+        document.getElementById('valLineOverlap').textContent = state.postParams.line_overlap.toFixed(2);
+        runStage3PostProcess();
+        renderAll();
+      });
+      document.getElementById('paramColGap').addEventListener('input', e => {
+        state.postParams.col_gap = Number(e.target.value);
+        document.getElementById('valColGap').textContent = state.postParams.col_gap.toFixed(1);
+        runStage3PostProcess();
+        renderAll();
+      });
+
+      // Output format tabs
+      document.querySelectorAll('.out-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeOutTab = btn.dataset.out;
+          document.querySelectorAll('.out-tab').forEach(b => {
+            const act = b.dataset.out === state.activeOutTab;
+            b.className = `out-tab px-2 py-0.5 rounded-md font-medium ${act ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`;
+          });
+          renderStatsAndPanels();
+        });
+      });
+
+      // Copy & Download
+      document.getElementById('copyOutputBtn').addEventListener('click', async () => {
+        const text = document.getElementById('postOutputPre').textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('已复制到剪贴板');
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast('已复制到剪贴板');
+        }
+      });
+
+      document.getElementById('downloadOutputBtn').addEventListener('click', () => {
+        const text = document.getElementById('postOutputPre').textContent;
+        const extMap = { text: 'txt', md: 'md', redact: 'txt', json: 'json' };
+        const ext = extMap[state.activeOutTab] || 'txt';
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `ppocrv6_${state.sampleId}_${state.activeOutTab}.${ext}`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast(`已导出 .${ext} 文件`);
+      });
+    }
+
+    // Boot
+    window.addEventListener('load', () => {
+      if (window.lucide) window.lucide.createIcons();
+      bindEvents();
+      loadBuiltInSample('receipt');
+    });
+  })();
+  </script>
+</body>
+</html>

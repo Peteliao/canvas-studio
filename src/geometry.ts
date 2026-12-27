@@ -116,3 +116,4 @@ export function lineCenterEnds(el: CanvasElement): [Point, Point] | null {
     const h = lineHeightFor(el);
     return [elementFrameToWorld(el, 0, h / 2), elementFrameToWorld(el, el.w, h / 2)];
 }
+

@@ -99,3 +99,19 @@ describe('镜像轴悬停捕捉', () => {
         expect(interaction).toMatch(/state\.mirrorPending\)\s*\{[\s\S]{0,160}previewMirrorSnap\(e\)/);
     });
 });
+
+describe('两次点击定轴镜像', () => {
+    it('首次点击松手仅确认起点，第二次点击确定终点并直接用虚线预览镜像轮廓', () => {
+        const mirror = readSrc('../src/mirror.ts');
+        const interaction = readSrc('../src/interaction.ts');
+        expect(mirror).toMatch(/phase: 'start'/);
+        expect(mirror).toMatch(/export function captureMirrorEnd\(e: PointerEvent\)/);
+        expect(interaction).toMatch(/it\.phase === 'start' && e\?\.type === 'pointerup'/);
+        expect(interaction).toMatch(/captureMirrorEnd\(e\)/);
+        expect(mirror).toMatch(/mirror-ghost-layer/);
+        expect(mirror).toMatch(/mirror-guide-seg/);
+        expect(mirror).toMatch(/仅用于虚线预览，不写入模型/);
+        // 预览阶段原件不移动，终点仍应能捕捉被镜像物件自身的特征点
+        expect(mirror).not.toMatch(/const ignored = new Set\(it\.items\.map/);
+    });
+});

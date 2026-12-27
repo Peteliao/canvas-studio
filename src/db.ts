@@ -2,6 +2,7 @@
 import { DB_NAME, DB_STORE, DB_BLOBS, DB_ALIASES, DB_PROJECTS, DB_VERSIONS, DB_FONTS, SETTINGS_KEY, HEX_RE } from './constants';
 import type { Settings } from './types';
 import { state, imageCache } from './state';
+import { toast } from './utils';
 import { decodeDataURL, hashBytes } from './asset-core';
 
 let db: IDBDatabase | null = null;
@@ -24,34 +25,14 @@ export function openDB(): Promise<boolean> {
         };
         req.onsuccess = () => { db = req.result; dbAvailable = true; resolve(true); };
         req.onerror = () => { dbAvailable = false; resolve(false); };
-        req.onblocked = () => { dbAvailable = false; resolve(false); };
+        req.onblocked = () => {
+            dbAvailable = false;
+            toast('本地数据库升级被其它标签页阻塞，请关闭其它标签页后刷新，以免无法保存项目', 'error');
+            resolve(false);
+        };
     });
 }
 
-/** 旧版 resources store：仅用于读取历史 dataURL 并迁移，不再写入新资源 */
-export function idbPut(id: string, value: string): Promise<boolean> {
-    return new Promise(resolve => {
-        if (!db) { resolve(false); return; }
-        try {
-            const tx = db.transaction(DB_STORE, 'readwrite');
-            tx.objectStore(DB_STORE).put(value, id);
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => resolve(false);
-            tx.onabort = () => resolve(false);
-        } catch { resolve(false); }
-    });
-}
-export function idbGet(id: string): Promise<string | null> {
-    return new Promise(resolve => {
-        if (!db) { resolve(null); return; }
-        try {
-            const tx = db.transaction(DB_STORE, 'readonly');
-            const r = tx.objectStore(DB_STORE).get(id);
-            r.onsuccess = () => resolve((r.result as string) || null);
-            r.onerror = () => resolve(null);
-        } catch { resolve(null); }
-    });
-}
 export function idbAll(): Promise<Record<string, string>> {
     return new Promise(resolve => {
         if (!db) { resolve({}); return; }
@@ -220,11 +201,13 @@ export function saveSettings(settings: Settings = state.settings): boolean {
 }
 export function loadSettings(): Settings {
     const s: Settings = {
-        theme: 'light', contrast: 'normal', snap: true, grid: false, rulers: true,
+        theme: 'light', contrast: 'normal', hudMode: 'simple', snap: true, grid: false, rulers: true,
         guides: true, guideLines: true, gridSize: 20, alignBase: 'selection', inspectorVisible: true, inspectorFolded: false,
         measureSize: true, measureCanvas: true, measureGap: true, measureAlign: true, measureGuide: true,
         activeTab: 'design', recentColors: [], palette: [], projectId: null, projectName: '未命名设计',
-        bucketFillColor: '#4f6bff', bucketStrokeColor: '#1c2230'
+        bucketFillColor: '#4f6bff', bucketStrokeColor: '#1c2230',
+        hotkeyProfile: 'illustrator', hotkeyOverrides: {},
+        dimUnit: 'px', dimPxPerUnit: 1, dimScaleRatio: 1, dimContinuous: false
     };
     try {
         const raw = localStorage.getItem(SETTINGS_KEY);
@@ -241,5 +224,17 @@ export function loadSettings(): Settings {
     } catch { /* 使用默认设置 */ }
     if (s.bucketFillColor !== 'none' && !HEX_RE.test(s.bucketFillColor)) s.bucketFillColor = '#4f6bff';
     if (s.bucketStrokeColor !== 'none' && !HEX_RE.test(s.bucketStrokeColor)) s.bucketStrokeColor = '#1c2230';
+    if (s.contrast !== 'high') s.contrast = 'normal';
+    if (s.hudMode !== 'precise') s.hudMode = 'simple';
+    if (s.hotkeyProfile !== 'photoshop' && s.hotkeyProfile !== 'illustrator') s.hotkeyProfile = 'illustrator';
+    if (!s.hotkeyOverrides || typeof s.hotkeyOverrides !== 'object' || Array.isArray(s.hotkeyOverrides)) s.hotkeyOverrides = {};
+    else {
+        const clean: Record<string, string> = {};
+        Object.keys(s.hotkeyOverrides).forEach(k => {
+            const v = s.hotkeyOverrides[k];
+            if (typeof v === 'string' && v.length <= 120) clean[k] = v;
+        });
+        s.hotkeyOverrides = clean;
+    }
     return s;
 }

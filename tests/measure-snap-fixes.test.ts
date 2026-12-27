@@ -214,8 +214,8 @@ describe('measureApplySize 多选比例锁与标尺 / 网格步长', () => {
 
     it('tagVal 与 measureNum 传入精确值供 Esc 无损回退', () => {
         const src = read('../src/measure.ts');
-        expect(src).toContain('return measureNum(d, Math.round(value), apply, label, title, value);');
-        expect(src).toContain('const open = () => openMeasureEditor(s, exact, apply, label);');
+        expect(src).toContain('return measureNum(d, valuePx, apply, label, title, valuePx, unit);');
+        expect(src).toContain('const open = () => openMeasureEditor(s, exact, apply, label, unit);');
         expect(src).toContain('if (Math.min(wA.y, wB.y) < 12 || Math.max(wA.y, wB.y) > vh - 12)');
     });
 

@@ -1,4 +1,6 @@
-/* 渐变色标编辑器：渐变条上单击添加、拖动调整、增删色标；填充 / 曲线填充 / 描边共用 */
+/* 渐变色标编辑器：渐变条上单击添加、拖动调整、增删色标。
+ * 统一为两份共享状态（Fill 填充 / Stroke 描边），曲线填充与曲线描边复用同一份状态，
+ * 消除 4 个独立编辑器实例的状态冲突；四个 DOM 宿主与回调签名保持兼容 */
 import { HEX_RE } from './constants';
 import { mixHex } from './style';
 import type { GradientStop } from './types';
@@ -7,14 +9,18 @@ import { $, clamp, cloneStops, normalizeStops, round2 } from './utils';
 const MAX_STOPS = 8;
 type StopsHandler = (stops: GradientStop[]) => void;
 
-interface Editor {
+interface View {
     bar: HTMLElement;
     markers: HTMLElement;
     color: HTMLInputElement;
     pos: HTMLInputElement;
+    onChange: StopsHandler;
+}
+/** 一份逻辑渐变状态可挂载多个视图（如 elGradEditor 与 curveGradEditor 共享 Fill 状态） */
+interface Editor {
+    views: View[];
     stops: GradientStop[];
     active: number;
-    onChange: StopsHandler;
 }
 
 const defaultStops = (): GradientStop[] => [{ color: '#ffffff', pos: 0 }, { color: '#1f2937', pos: 100 }];
@@ -34,26 +40,28 @@ function sampleColor(stops: GradientStop[], pos: number): string {
 }
 
 function render(ed: Editor): void {
-    ed.bar.style.background = 'linear-gradient(90deg, ' + ed.stops.map(s => `${s.color} ${round2(s.pos)}%`).join(', ') + ')';
-    ed.markers.textContent = '';
-    ed.stops.forEach((s, i) => {
-        const m = document.createElement('div');
-        m.className = 'grad-stop' + (i === ed.active ? ' active' : '');
-        m.dataset.i = String(i);
-        m.style.left = round2(s.pos) + '%';
-        m.style.background = s.color;
-        m.title = `${s.color.toUpperCase()} · ${round2(s.pos)}%（拖动调整位置）`;
-        ed.markers.appendChild(m);
+    ed.views.forEach(v => {
+        v.bar.style.background = 'linear-gradient(90deg, ' + ed.stops.map(s => `${s.color} ${round2(s.pos)}%`).join(', ') + ')';
+        v.markers.textContent = '';
+        ed.stops.forEach((s, i) => {
+            const m = document.createElement('div');
+            m.className = 'grad-stop' + (i === ed.active ? ' active' : '');
+            m.dataset.i = String(i);
+            m.style.left = round2(s.pos) + '%';
+            m.style.background = s.color;
+            m.title = `${s.color.toUpperCase()} · ${round2(s.pos)}%（拖动调整位置）`;
+            v.markers.appendChild(m);
+        });
+        if (document.activeElement !== v.color) v.color.value = ed.stops[ed.active].color;
+        if (document.activeElement !== v.pos) v.pos.value = String(round2(ed.stops[ed.active].pos));
     });
-    if (document.activeElement !== ed.color) ed.color.value = ed.stops[ed.active].color;
-    if (document.activeElement !== ed.pos) ed.pos.value = String(round2(ed.stops[ed.active].pos));
 }
 
-function emit(ed: Editor): void {
-    ed.onChange(cloneStops(ed.stops));
+function emit(ed: Editor, view: View): void {
+    view.onChange(cloneStops(ed.stops));
 }
 
-function mount(host: HTMLElement, onChange: StopsHandler): Editor {
+function mount(host: HTMLElement, ed: Editor, onChange: StopsHandler): View {
     host.classList.add('grad-editor');
     host.textContent = '';
     const bar = document.createElement('div');
@@ -84,7 +92,8 @@ function mount(host: HTMLElement, onChange: StopsHandler): Editor {
     row.append(color, pos, unit, add, del);
     host.append(bar, row);
 
-    const ed: Editor = { bar, markers, color, pos, stops: defaultStops(), active: 0, onChange };
+    const view: View = { bar, markers, color, pos, onChange };
+    ed.views.push(view);
     const posAt = (clientX: number): number => {
         const r = bar.getBoundingClientRect();
         return r.width > 0 ? clamp(round2((clientX - r.left) / r.width * 100), 0, 100) : 0;
@@ -101,7 +110,7 @@ function mount(host: HTMLElement, onChange: StopsHandler): Editor {
             s.pos = posAt(ev.clientX);
             sortKeep(s);
             render(ed);
-            emit(ed);
+            emit(ed, view);
         };
         const stop = (): void => {
             window.removeEventListener('pointermove', move);
@@ -127,7 +136,7 @@ function mount(host: HTMLElement, onChange: StopsHandler): Editor {
         ed.stops.push(stop);
         sortKeep(stop);
         render(ed);
-        emit(ed);
+        emit(ed, view);
         startDrag(e);
     });
     color.addEventListener('input', () => {
@@ -135,7 +144,7 @@ function mount(host: HTMLElement, onChange: StopsHandler): Editor {
         if (!s || !HEX_RE.test(color.value)) return;
         s.color = color.value;
         render(ed);
-        emit(ed);
+        emit(ed, view);
     });
     pos.addEventListener('input', () => {
         const s = ed.stops[ed.active];
@@ -144,7 +153,7 @@ function mount(host: HTMLElement, onChange: StopsHandler): Editor {
         s.pos = clamp(round2(v), 0, 100);
         sortKeep(s);
         render(ed);
-        emit(ed);
+        emit(ed, view);
     });
     add.addEventListener('click', () => {
         if (ed.stops.length >= MAX_STOPS) return;
@@ -158,67 +167,50 @@ function mount(host: HTMLElement, onChange: StopsHandler): Editor {
         ed.stops.push(stop);
         sortKeep(stop);
         render(ed);
-        emit(ed);
+        emit(ed, view);
     });
     del.addEventListener('click', () => {
         if (ed.stops.length <= 2) return;
         ed.stops.splice(ed.active, 1);
         ed.active = clamp(ed.active, 0, ed.stops.length - 1);
         render(ed);
-        emit(ed);
+        emit(ed, view);
     });
     render(ed);
-    return ed;
+    return view;
 }
 
+/** 唯一两份逻辑状态：Fill（填充，含曲线填充）与 Stroke（描边，含曲线描边） */
 let fillEd: Editor | null = null;
-let curveEd: Editor | null = null;
 let strokeEd: Editor | null = null;
-let curveStrokeEd: Editor | null = null;
 let inited = false;
 
 export interface GradientEditorHandlers { fill: StopsHandler; curve: StopsHandler; stroke: StopsHandler; curveStroke: StopsHandler; }
 export function initGradientEditors(h: GradientEditorHandlers): void {
     if (inited) return;
     inited = true;
-    fillEd = mount($('elGradEditor'), h.fill);
-    curveEd = mount($('curveGradEditor'), h.curve);
-    strokeEd = mount($('strokeGradEditor'), h.stroke);
-    curveStrokeEd = mount($('curveStrokeGradEditor'), h.curveStroke);
+    fillEd = { views: [], stops: defaultStops(), active: 0 };
+    strokeEd = { views: [], stops: defaultStops(), active: 0 };
+    mount($('elGradEditor'), fillEd, h.fill);
+    mount($('curveGradEditor'), fillEd, h.curve);
+    mount($('strokeGradEditor'), strokeEd, h.stroke);
+    mount($('curveStrokeGradEditor'), strokeEd, h.curveStroke);
 }
-export function setFillGradientStops(stops: GradientStop[]): void {
-    if (!fillEd) return;
-    fillEd.stops = normalizeStops(stops) || defaultStops();
-    fillEd.active = clamp(fillEd.active, 0, fillEd.stops.length - 1);
-    render(fillEd);
+function setStops(ed: Editor | null, stops: GradientStop[]): void {
+    if (!ed) return;
+    ed.stops = normalizeStops(stops) || defaultStops();
+    ed.active = clamp(ed.active, 0, ed.stops.length - 1);
+    render(ed);
 }
-export function setCurveGradientStops(stops: GradientStop[]): void {
-    if (!curveEd) return;
-    curveEd.stops = normalizeStops(stops) || defaultStops();
-    curveEd.active = clamp(curveEd.active, 0, curveEd.stops.length - 1);
-    render(curveEd);
+/** 曲线填充与形状填充共享同一份 Fill 编辑器状态 */
+export const setCurveGradientStops = (stops: GradientStop[]): void => setStops(fillEd, stops);
+export const setFillGradientStops = (stops: GradientStop[]): void => setStops(fillEd, stops);
+export const setStrokeGradientStops = (stops: GradientStop[]): void => setStops(strokeEd, stops);
+export const setCurveStrokeGradientStops = (stops: GradientStop[]): void => setStops(strokeEd, stops);
+function getStops(ed: Editor | null): GradientStop[] {
+    return ed ? cloneStops(ed.stops) : [];
 }
-export function setStrokeGradientStops(stops: GradientStop[]): void {
-    if (!strokeEd) return;
-    strokeEd.stops = normalizeStops(stops) || defaultStops();
-    strokeEd.active = clamp(strokeEd.active, 0, strokeEd.stops.length - 1);
-    render(strokeEd);
-}
-export function setCurveStrokeGradientStops(stops: GradientStop[]): void {
-    if (!curveStrokeEd) return;
-    curveStrokeEd.stops = normalizeStops(stops) || defaultStops();
-    curveStrokeEd.active = clamp(curveStrokeEd.active, 0, curveStrokeEd.stops.length - 1);
-    render(curveStrokeEd);
-}
-export function getFillGradientStops(): GradientStop[] {
-    return fillEd ? cloneStops(fillEd.stops) : [];
-}
-export function getCurveGradientStops(): GradientStop[] {
-    return curveEd ? cloneStops(curveEd.stops) : [];
-}
-export function getStrokeGradientStops(): GradientStop[] {
-    return strokeEd ? cloneStops(strokeEd.stops) : [];
-}
-export function getCurveStrokeGradientStops(): GradientStop[] {
-    return curveStrokeEd ? cloneStops(curveStrokeEd.stops) : [];
-}
+export const getFillGradientStops = (): GradientStop[] => getStops(fillEd);
+export const getCurveGradientStops = (): GradientStop[] => getStops(fillEd);
+export const getStrokeGradientStops = (): GradientStop[] => getStops(strokeEd);
+export const getCurveStrokeGradientStops = (): GradientStop[] => getStops(strokeEd);

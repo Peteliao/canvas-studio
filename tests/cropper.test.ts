@@ -37,7 +37,8 @@ function element(id: string, type: CanvasElement['type']): CanvasElement {
 
 function domNode(extra: Record<string, unknown> = {}): Record<string, unknown> {
     return {
-        style: { display: 'none' }, classList: { toggle: vi.fn() },
+        style: { display: 'none' }, classList: { toggle: vi.fn(), remove: vi.fn() },
+        setAttribute: vi.fn(), innerHTML: '',
         clientWidth: 400, clientHeight: 300, offsetWidth: 200, offsetHeight: 200,
         naturalWidth: 200, naturalHeight: 200, complete: true, onload: null, ...extra
     };
@@ -84,7 +85,7 @@ describe('shape image cropping', () => {
         const nodes: Record<string, ReturnType<typeof domNode>> = {
             cropFileInput: domNode({ click: vi.fn() }),
             cropShade: domNode(), cropModal: domNode(), cropImg: domNode(),
-            cropFrame: domNode(), cropStage: domNode()
+            cropFrame: domNode(), cropShape: domNode(), cropStage: domNode()
         };
         vi.stubGlobal('document', {
             getElementById: (id: string) => nodes[id],

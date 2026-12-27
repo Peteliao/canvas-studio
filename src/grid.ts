@@ -1,5 +1,7 @@
 import { state } from './state';
 import { $, $opt } from './utils';
+import { lengthToPx, pxToLength } from './constants';
+import type { LengthUnit } from './types';
 
 const THIN_MULTIPLES = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 
@@ -14,14 +16,19 @@ export function gridDisplayStep(gridSize: number, zoom: number): number {
     return base * mult;
 }
 
-/** 标尺主刻度步长（世界坐标）：1-2-5 系列，使主刻度屏幕间距落在 50–120px，避免缩小时数字重叠 */
-export function rulerTickStep(zoom: number): number {
+/**
+ * 标尺主刻度步长（返回世界 px）：先按当前显示单位取漂亮的 1-2-5 序列（mm 如 10/20/50mm），
+ * 再换算回像素绘制，让屏幕间距保持在 50–120px，刻度数字也不会出现 52.92mm 这类碎值。
+ */
+export function rulerTickStep(zoom: number, unit: LengthUnit = 'px'): number {
     const z = Math.max(0.05, zoom || 1);
-    const pow = Math.pow(10, Math.floor(Math.log10(80 / z)));
+    const targetUnit = Math.max(1e-6, pxToLength(80 / z, unit));
+    const pow = Math.pow(10, Math.floor(Math.log10(targetUnit)));
     const candidates = [1, 2, 5, 10].map(m => m * pow);
-    const fit = candidates.find(c => { const px = c * z; return px >= 50 && px <= 120; });
-    if (fit) return fit;
-    return candidates.reduce((a, b) => Math.abs(a * z - 80) < Math.abs(b * z - 80) ? a : b);
+    const screenOf = (u: number): number => lengthToPx(u, unit) * z;
+    const fit = candidates.find(c => screenOf(c) >= 50 && screenOf(c) <= 120);
+    const chosen = fit || candidates.reduce((a, b) => Math.abs(screenOf(a) - 80) < Math.abs(screenOf(b) - 80) ? a : b);
+    return lengthToPx(chosen, unit);
 }
 
 export function updateGrid(): void {
@@ -38,9 +45,12 @@ export function drawRulers(): void {
     const vp = $('viewport');
     const dpr = window.devicePixelRatio || 1;
     const z = state.zoom || 1;
-    const major = rulerTickStep(z);
+    const unit = state.moveStepUnit || 'px';
+    const major = rulerTickStep(z, unit);
     const minor = major / 5;
-    const fmt = (v: number): string => String(Math.round(v * 100) / 100);
+    const fmt = (v: number): string => unit === 'px' ? String(Math.round(v * 100) / 100) : String(Number(pxToLength(v, unit).toFixed(2)));
+    const corner = $opt('rulerCorner');
+    if (corner) { corner.textContent = unit; corner.title = `标尺单位：${unit}`; }
     const draw = (canvas: HTMLCanvasElement, horizontal: boolean) => {
         const len = horizontal ? vp.clientWidth : vp.clientHeight;
         const thick = 20;

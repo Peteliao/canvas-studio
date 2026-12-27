@@ -2,7 +2,7 @@
 import { POLYGON_POINTS } from './constants';
 import { blobPoints, splashPoints, wavePoints } from './fluid';
 import type { CanvasElement, ElementType } from './types';
-import { clamp, round2 } from './utils';
+import { clamp, finite, round2 } from './utils';
 
 export interface ShapeParamSpec {
     key: string;
@@ -44,17 +44,44 @@ export function shapeParamSpecs(type: ElementType): ShapeParamSpec[] | null {
     return SHAPE_PARAM_SPECS[type] || null;
 }
 
+/** 带硬尖角、支持通用角点处理（圆角 / 倒直角）的形状 */
+export const CORNER_SHAPES: ReadonlySet<ElementType> = new Set<ElementType>([
+    'rect', 'image', 'triangle', 'star', 'arrow', 'hexagon', 'pentagon',
+    'diamond', 'trapezoid', 'parallelogram', 'cross'
+]);
+export function supportsCornerTreatment(type: ElementType): boolean {
+    return CORNER_SHAPES.has(type);
+}
+
+/** 角点模式：0 = 直角（无处理）、1 = 圆角、2 = 倒直角；兼容旧版 rect/image 的 borderRadius */
+export function cornerStateOf(el: CanvasElement): { mode: number; size: number } {
+    const sp = el.shapeParams || {};
+    let mode = typeof sp.cornerMode === 'number' && Number.isFinite(sp.cornerMode) ? Math.round(clamp(sp.cornerMode, 0, 2)) : 0;
+    let size = typeof sp.cornerSize === 'number' && Number.isFinite(sp.cornerSize) ? clamp(sp.cornerSize, 0, 500) : 0;
+    if (mode === 0 && (el.type === 'rect' || el.type === 'image') && el.borderRadius > 0) {
+        mode = 1;
+        size = clamp(el.borderRadius, 0, 500);
+    }
+    return { mode, size };
+}
+
 /** 校验并清洗存档中的形状参数，未知键直接丢弃，数值按规格夹取 */
 export function sanitizeShapeParams(type: ElementType, raw: unknown): Record<string, number> {
     const specs = SHAPE_PARAM_SPECS[type];
     const out: Record<string, number> = {};
-    if (!specs || !raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
     const o = raw as Record<string, unknown>;
-    specs.forEach(s => {
+    if (specs) specs.forEach(s => {
         if (s.key === 'corner') return;
         const v = Number(o[s.key]);
         if (Number.isFinite(v)) out[s.key] = clamp(round2(v), s.min, s.max);
     });
+    if (supportsCornerTreatment(type)) {
+        const cm = Math.round(clamp(finite(o.cornerMode, 0), 0, 2));
+        if (cm > 0) out.cornerMode = cm;
+        const cs = clamp(round2(finite(o.cornerSize, 0)), 0, 500);
+        if (cs > 0) out.cornerSize = cs;
+    }
     return out;
 }
 
@@ -93,8 +120,42 @@ function ngon(sides: number): [number, number][] {
     return normalizeBox(pts);
 }
 
-/** 归一化百分比点位；null 表示使用原生 rect/圆形（完整圆）渲染 */
-export function shapePoints(el: CanvasElement): [number, number][] | null {
+/** 在像素空间对每个尖角施加圆角(fillet)或倒直角(chamfer)，返回归一化百分比点位。
+ *  size 为沿两条邻边各切除的像素长度；圆角以角为控制点做二次贝塞尔平滑过渡（凹角同样适用） */
+function applyCornerTreatment(pts: [number, number][], w: number, h: number, mode: number, size: number): [number, number][] {
+    if (mode === 0 || size <= 0 || pts.length < 3) return pts;
+    const n = pts.length;
+    const px = pts.map(([x, y]) => [x / 100 * w, y / 100 * h] as [number, number]);
+    const out: [number, number][] = [];
+    for (let i = 0; i < n; i++) {
+        const prev = px[(i - 1 + n) % n], cur = px[i], next = px[(i + 1) % n];
+        const lp = Math.hypot(prev[0] - cur[0], prev[1] - cur[1]);
+        const ln = Math.hypot(next[0] - cur[0], next[1] - cur[1]);
+        if (lp < 1e-6 || ln < 1e-6) { out.push(pts[i]); continue; }
+        const ux = (prev[0] - cur[0]) / lp, uy = (prev[1] - cur[1]) / lp;
+        const vx = (next[0] - cur[0]) / ln, vy = (next[1] - cur[1]) / ln;
+        const t = Math.min(size, lp * 0.49, ln * 0.49);
+        if (t < 0.5) { out.push(pts[i]); continue; }
+        const entry: [number, number] = [cur[0] + ux * t, cur[1] + uy * t];
+        const exit: [number, number] = [cur[0] + vx * t, cur[1] + vy * t];
+        if (mode === 2) {
+            out.push([entry[0] / w * 100, entry[1] / h * 100]);
+            out.push([exit[0] / w * 100, exit[1] / h * 100]);
+        } else {
+            const seg = 6;
+            for (let s = 0; s <= seg; s++) {
+                const u = s / seg, v = 1 - u;
+                const bx = v * v * entry[0] + 2 * v * u * cur[0] + u * u * exit[0];
+                const by = v * v * entry[1] + 2 * v * u * cur[1] + u * u * exit[1];
+                out.push([bx / w * 100, by / h * 100]);
+            }
+        }
+    }
+    return out;
+}
+
+/** 基础轮廓点位（未施加通用角点处理） */
+function baseShapePoints(el: CanvasElement): [number, number][] | null {
     const t = el.type;
     const base = POLYGON_POINTS[t];
     if (t === 'circle') {
@@ -194,6 +255,24 @@ export function shapePoints(el: CanvasElement): [number, number][] | null {
         return normalizeY(base.map(([x, y]) => [x, round2(y < 60 ? 60 - (60 - y) * f : y)]));
     }
     return base;
+}
+
+/** 归一化百分比点位；null 表示使用原生 rect/圆形（完整圆）渲染 */
+export function shapePoints(el: CanvasElement): [number, number][] | null {
+    const t = el.type;
+    const { mode, size } = cornerStateOf(el);
+    if (t === 'rect' || t === 'image') {
+        // 矩形/位图圆角继续走原生 borderRadius（精确圆弧、全链路兼容）；倒直角走切角多边形
+        if (mode === 2 && size > 0) {
+            return applyCornerTreatment([[0, 0], [100, 0], [100, 100], [0, 100]], el.w, el.h, 2, size);
+        }
+        return null;
+    }
+    const pts = baseShapePoints(el);
+    if (pts && supportsCornerTreatment(t) && mode > 0 && size > 0) {
+        return applyCornerTreatment(pts, el.w, el.h, mode, size);
+    }
+    return pts;
 }
 
 /** CSS clip-path；null 表示无裁剪（rect）或完整圆 */

@@ -1,0 +1,33 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+	"files": {
+		"includes": ["src/**/*.ts", "tests/**/*.ts", "vite.config.ts"]
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "none",
+			"correctness": {
+				"noUnreachable": "error",
+				"noSelfAssign": "error",
+				"noUnusedImports": "warn"
+			},
+			"suspicious": {
+				"noVar": "error",
+				"noFallthroughSwitchClause": "error",
+				"noDebugger": "error",
+				"noDuplicateCase": "error",
+				"noDuplicateObjectKeys": "error",
+				"noDuplicateParameters": "error"
+			}
+		}
+	},
+	"javascript": {
+		"formatter": {
+			"enabled": false
+		}
+	}
+}

@@ -572,11 +572,12 @@ export function applyLightRigHandle(el: CanvasElement, handle: 'origin' | 'targe
 }
 
 /** 绑定轮廓逆光跟随目标物件移动 / 缩放：实时同步几何与剪切关系，目标消失时自动解绑 */
-export function syncBoundRimLights(changedIds?: readonly string[]): void {
-    const rims = state.model.elements.filter(e => e.light?.kind === 'rim' && e.light.bindId);
+export function syncBoundRimLights(changedIds?: readonly string[], elements: readonly CanvasElement[] = state.model.elements): void {
+    const onActivePage = elements === state.model.elements;
+    const rims = elements.filter(e => e.light?.kind === 'rim' && e.light.bindId);
     if (!rims.length) return;
     const preset = LIGHT_PRESETS.find(p => p.key === 'rim')!;
-    const ids = new Set(changedIds || state.model.elements.map(e => e.id));
+    const ids = new Set(changedIds || elements.map(e => e.id));
     const doneGroups = new Set<string>();
     rims.forEach(rim => {
         // 同一光组的 rim / rimInner 会同时命中 rims，按 groupId 去重避免整组几何重复计算两遍
@@ -585,11 +586,11 @@ export function syncBoundRimLights(changedIds?: readonly string[]): void {
         doneGroups.add(key);
         const bindId = rim.light!.bindId!;
         if (!ids.has(bindId)) return;
-        const target = state.model.elements.find(e => e.id === bindId);
+        const target = elements.find(e => e.id === bindId);
         if (!target) {
             // 被绑定元素已删除：解绑并释放剪切引用，恢复独立月牙弧光（移除附加描边）
             const gid = rim.light!.groupId;
-            const members = gid ? state.model.elements.filter(m => m.light?.groupId === gid) : [rim];
+            const members = gid ? elements.filter(m => m.light?.groupId === gid) : [rim];
             members.forEach(m => {
                 if (!m.light || m.light.bindId !== bindId) return;
                 m.light.bindId = null;
@@ -604,22 +605,22 @@ export function syncBoundRimLights(changedIds?: readonly string[]): void {
                     }
                     resetRimContour(m);
                 }
-                syncElement(m.id);
+                if (onActivePage) syncElement(m.id);
             });
             return;
         }
         const layout = layoutParts(preset, { x: 0, y: 0 }, { x: 1, y: 0 }, getAABB(target));
         layout.forEach((pl, i) => {
             const m = rim.light!.groupId
-                ? state.model.elements.filter(e => e.light?.groupId === rim.light!.groupId)[i]
+                ? elements.filter(e => e.light?.groupId === rim.light!.groupId)[i]
                 : (i === 0 ? rim : undefined);
             if (!m || !m.light) return;
             m.x = pl.x; m.y = pl.y; m.w = pl.w; m.h = pl.h; m.rotation = pl.rotation;
             if (pl.clipBound) m.clipId = bindId;
             if (pl.part.role === 'rim') fitBoundRimOuter(m, target);
             else if (pl.part.role === 'rimInner') fitBoundRimInner(m, target);
-            syncElement(m.id);
+            if (onActivePage) syncElement(m.id);
         });
     });
-    drawLightRig();
+    if (onActivePage) drawLightRig();
 }

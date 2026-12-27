@@ -620,10 +620,12 @@ export function bindSelectionTools(): void {
 }
 
 /* 点击面板/检查器时收起样式选项，但保持样式刷模式 */
-document.addEventListener('pointerdown', e => {
-    const menu = $opt('styleBrushMenu');
-    if (!menu || menu.hidden) return;
-    const t = e.target as HTMLElement;
-    if (t.closest('.style-brush-menu')) return;
-    hideStyleMenu();
-}, true);
+if (typeof document !== 'undefined') {
+    document.addEventListener('pointerdown', e => {
+        const menu = $opt('styleBrushMenu');
+        if (!menu || menu.hidden) return;
+        const t = e.target as HTMLElement;
+        if (t.closest('.style-brush-menu')) return;
+        hideStyleMenu();
+    }, true);
+}

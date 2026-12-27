@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Template 13 — 瑞士宣言 Swiss Bold</title>
+<style>
+  :root {
+    --paper: #1C36D6;
+    --ink: #F5F1E4;
+    --muted: rgba(245,241,228,.74);
+    --line: rgba(245,241,228,.36);
+    --accent: #F5F1E4;
+    --accent-deep: #F5F1E4;
+    --slab: #0B0D1A;
+    --h1-size: 158px;
+    --sans-d: 'Futura Md BT', 'Futura', 'Century Gothic', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  /* 顶部刊头 */
+  .masthead { position: absolute; top: 54px; left: 56px; right: 56px; display: flex; justify-content: space-between; align-items: center; }
+  .brand { font-family: var(--sans-d); font-weight: 700; font-size: 30px; line-height: 1; letter-spacing: .22em; color: var(--ink); }
+  .cat { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 19px; line-height: 1; letter-spacing: .16em; color: var(--muted); }
+  .rule1 { position: absolute; top: 106px; left: 56px; right: 56px; height: 1.5px; background: var(--line); }
+
+  /* 巨幅无衬线标题：关键词反白色块 */
+  h1 { position: absolute; top: 138px; left: 50px; font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: var(--h1-size); line-height: 188px; letter-spacing: -.015em; color: var(--ink); white-space: nowrap; }
+  h1 em { font-style: normal; display: inline-block; line-height: 1.02; background: var(--ink); color: var(--paper); padding: 4px 14px 10px; margin-left: 10px; }
+
+  .meta { position: absolute; top: 546px; left: 56px; right: 56px; display: flex; justify-content: space-between; align-items: baseline; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 20px; letter-spacing: .14em; color: var(--ink); }
+  .meta .r { color: var(--muted); }
+  .rule2 { position: absolute; top: 596px; left: 56px; right: 56px; height: 1.5px; background: var(--line); }
+
+  /* 主图 + 硬投影色块 */
+  .slab { position: absolute; left: 78px; top: 656px; width: 588px; height: 856px; background: var(--slab); }
+  .shot { position: absolute; left: 56px; top: 634px; width: 588px; height: 856px; overflow: hidden; background: #111; }
+  .shot img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; filter: contrast(1.03) saturate(.98); }
+
+  /* 右侧信息列 */
+  .col { position: absolute; left: 690px; top: 634px; width: 334px; height: 856px; }
+  .bigno { display: flex; align-items: flex-start; gap: 6px; color: var(--ink); }
+  .bigno .n { margin-top: 14px; font-family: var(--sans-d); font-weight: 700; font-size: 26px; letter-spacing: .04em; }
+  .bigno .num { font-family: var(--sans-d); font-weight: 700; font-size: 148px; line-height: .82; letter-spacing: -.01em; }
+  .col h2 { margin-top: 24px; font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 40px; line-height: 52px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+  .benefits { margin-top: 26px; }
+  .benefit { display: flex; flex-direction: column; padding: 17px 0 15px; border-top: 1.5px solid var(--line); }
+  .benefit:last-child { border-bottom: 1.5px solid var(--line); }
+  .benefit .num { font-family: var(--sans-d); font-weight: 700; font-size: 17px; line-height: 22px; letter-spacing: .1em; color: var(--muted); }
+  .benefit .hook { margin-top: 5px; font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 27px; line-height: 35px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 2px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 20px; line-height: 28px; color: var(--muted); white-space: nowrap; }
+
+  .qr-row { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: 16px; }
+  .qr-box { width: 104px; height: 104px; position: relative; border: 1.5px solid var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); flex: 0 0 auto; }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 16px; height: 16px; border: 0 solid var(--accent); }
+  .qr-box::before { top: -1.5px; left: -1.5px; border-width: 3px 0 0 3px; }
+  .qr-box::after { bottom: -1.5px; right: -1.5px; border-width: 0 3px 3px 0; }
+  .qr-box .mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--sans-d); font-weight: 700; font-size: 17px; letter-spacing: .16em; color: var(--ink); }
+  .qr-text .e { font-family: var(--sans-d); font-weight: 700; font-size: 13px; letter-spacing: .28em; color: var(--muted); }
+  .qr-text .c { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 24px; line-height: 32px; letter-spacing: .04em; color: var(--ink); white-space: nowrap; }
+
+  /* 主图下方品名区 */
+  .rule3 { position: absolute; top: 1552px; left: 56px; width: 588px; height: 1.5px; background: var(--line); }
+  .product { position: absolute; left: 56px; top: 1576px; width: 588px; }
+  .product .lab { font-family: var(--sans-d); font-weight: 700; font-size: 15px; letter-spacing: .26em; color: var(--muted); }
+  .product .pn { margin-top: 12px; font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 48px; line-height: 58px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+  .product .ps { margin-top: 10px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 21px; letter-spacing: .08em; color: var(--muted); white-space: nowrap; }
+
+  /* 底部反色条 */
+  .ticker { position: absolute; left: 0; right: 0; bottom: 0; height: 84px; background: var(--ink); display: flex; align-items: center; justify-content: center; gap: 16px; }
+  .ticker span.txt { font-family: var(--sans-d); font-weight: 700; font-size: 18px; line-height: 1; letter-spacing: .2em; color: var(--paper); white-space: nowrap; }
+  .ticker span.txt.cn { font-family: 'Noto Sans SC', sans-serif; font-weight: 700; letter-spacing: .14em; }
+  .ticker .dm { width: 7px; height: 7px; background: var(--paper); transform: rotate(45deg); flex: 0 0 auto; }
+</style>
+</head>
+<body data-tpl="13-swiss-bold">
+  <main class="poster">
+    <header class="masthead">
+      <div class="brand" data-slot="brand">KINETIC</div>
+      <div class="cat" data-slot="category">PERFORMANCE / 运动装备</div>
+    </header>
+    <div class="rule1"></div>
+
+    <h1 data-slot="headline"></h1>
+    <div class="meta">
+      <div class="l" data-slot="overline">NEW SEASON / 轻量补水系列</div>
+      <div class="r" data-slot="campaignLabel">WHY YOU'LL LOVE IT / 运动装备</div>
+    </div>
+    <div class="rule2"></div>
+
+    <div class="slab"></div>
+    <figure class="shot"><img data-slot="image" src="../assets/bottle.svg" alt=""></figure>
+
+    <section class="col">
+      <div class="bigno"><span class="n">N°</span><span class="num">01</span></div>
+      <h2 data-slot="campaignHeadline">一只水壶，<br>接住每次出发</h2>
+      <div class="benefits" data-slot="benefits"></div>
+      <div class="qr-row">
+        <div class="qr-box"><span class="mark" data-slot="qrMark">QR</span></div>
+        <div class="qr-text">
+          <div class="e" data-slot="qrLabel">MORE INFO</div>
+          <div class="c" data-slot="qrCaption">扫码了解更多</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="rule3"></div>
+    <section class="product">
+      <div class="lab">LOOK 01 — FEATURED PRODUCT</div>
+      <div class="pn" data-slot="productName">轻量运动水壶</div>
+      <div class="ps" data-slot="productSub">单手开盖 · 保温保冷</div>
+    </section>
+
+    <footer class="ticker">
+      <span class="txt" data-slot="brand"></span><span class="dm"></span>
+      <span class="txt cn" data-slot="category"></span><span class="dm"></span>
+      <span class="txt cn" data-slot="overline"></span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var d = new URLSearchParams(location.search).get('demo');
+      if (d) document.write('<script src="../configs/' + d + '.js"><\/script>');
+    })();
+  </script>
+  <script>
+    /* ===== 换产品只改这一段 ===== */
+    window.POSTER_CONFIG = window.POSTER_CONFIG || {
+      title: 'KINETIC · 轻量运动水壶 · 瑞士宣言版',
+      image: '../assets/bottle.svg',
+      brand: 'KINETIC',
+      category: 'PERFORMANCE / 运动装备',
+      overline: 'NEW SEASON / 轻量补水系列',
+      headline: ['轻一点，', [{ t: '才能' }, { t: '跑得更远', hl: true }]],
+      productName: '轻量运动水壶',
+      productSub: '单手开盖 · 保温保冷',
+      campaignHeadline: ['一只水壶，', '接住每次出发'],
+      campaignLabel: "WHY YOU'LL LOVE IT / 运动装备",
+      benefits: [
+        { hook: '单手开盖，跑着也能喝', support: '按压弹盖，一按即开' },
+        { hook: '保温保冷，一整天在线', support: '双层真空，冰水不挂汗' },
+        { hook: '轻量瓶身，通勤也能带', support: '磨砂涂层，握感更稳' }
+      ],
+      qrLabel: 'MORE INFO',
+      qrCaption: '扫码了解更多',
+      qrMark: 'QR'
+    };
+  </script>
+  <script src="../configs/palettes.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>

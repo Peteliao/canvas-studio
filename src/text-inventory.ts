@@ -2,12 +2,17 @@
 import { state } from './state';
 import type { CanvasElement, TextRun } from './types';
 import { $, $opt, toast } from './utils';
+import { copyTextToClipboard } from './clipboard-utils';
 
 export interface TextEntry {
     id: string;
     label: string;
     source: string;
     text: string;
+    /** 非当前页条目所属页 id；定位时先切页 */
+    pageId?: string;
+    /** 条目对应的元素 id（默认与 id 相同） */
+    elementId?: string;
 }
 
 let entries: TextEntry[] = [];
@@ -21,7 +26,7 @@ function labelOf(el: CanvasElement, index: number): string {
     return (el.name || '').trim() || `文字 ${index + 1}`;
 }
 
-/** 画布文字 + 未出现在画布上的组件模板文字；空文本框不列出 */
+/** 当前页画布文字 + 其他页面文字 + 组件模板文字；空文本框不列出 */
 export function collectProjectTexts(): TextEntry[] {
     const result: TextEntry[] = [];
     const canvasIds = new Set<string>();
@@ -30,6 +35,15 @@ export function collectProjectTexts(): TextEntry[] {
         const text = textOf(el);
         if (!text.trim()) return;
         result.push({ id: el.id, label: labelOf(el, index), source: '画布', text });
+    });
+    (state.model.pages || []).forEach(page => {
+        if (page.id === state.model.activePageId) return;
+        page.elements.forEach((el, index) => {
+            if (canvasIds.has(el.id)) return;
+            const text = textOf(el);
+            if (!text.trim()) return;
+            result.push({ id: `${page.id}:${el.id}`, label: `${page.name} / ${labelOf(el, index)}`, source: '页面', text, pageId: page.id, elementId: el.id });
+        });
     });
     (state.model.components || []).forEach(component => {
         component.elements.forEach((el, index) => {
@@ -49,27 +63,6 @@ export function collectProjectTexts(): TextEntry[] {
 
 export function joinTextEntries(list: readonly TextEntry[]): string {
     return list.map(entry => entry.text).join('\n');
-}
-
-async function copyPlainText(text: string): Promise<boolean> {
-    try {
-        if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(text);
-            return true;
-        }
-    } catch { /* 权限受限时回退 */ }
-    try {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand('copy');
-        ta.remove();
-        return ok;
-    } catch { return false; }
 }
 
 function copyResult(ok: boolean, success: string): void {
@@ -124,7 +117,7 @@ export function renderTextInventory(): void {
         locate.dataset.act = 'locateTextItem';
         locate.dataset.arg = String(index);
         locate.textContent = '定位';
-        locate.title = entry.source === '组件' ? '该文字位于组件模板中，尚未放置到画布' : '选中并居中定位到该文字';
+        locate.title = entry.source === '组件' ? '该文字位于组件模板中，尚未放置到画布' : (entry.pageId ? '切换到所在页面并选中居中定位' : '选中并居中定位到该文字');
         const actions = document.createElement('span');
         actions.className = 'btn-cluster';
         actions.append(locate, copy);
@@ -145,15 +138,20 @@ export function showTextInventory(): void {
     $('textInventoryModal').style.display = 'flex';
 }
 
-/** 返回定位按钮对应的画布元素；组件模板里的文字无法直接定位到画布 */
-export function textEntryElement(index: number): CanvasElement | null {
+/** 返回定位按钮对应的画布元素；非当前页文字先切换到所属页，组件模板文字仍提示不可直接定位 */
+export async function textEntryElement(index: number): Promise<CanvasElement | null> {
     const entry = entries[index];
     if (!entry) return null;
     if (entry.source === '组件') {
         toast('该文字位于组件模板中，尚未放置到画布', 'error');
         return null;
     }
-    const el = state.model.elements.find(e => e.id === entry.id);
+    if (entry.pageId && entry.pageId !== state.model.activePageId) {
+        const { switchPageById } = await import('./pages');
+        if (!switchPageById(entry.pageId)) { toast('未找到该文字所在的页面', 'error'); return null; }
+    }
+    const targetId = entry.elementId || entry.id;
+    const el = state.model.elements.find(e => e.id === targetId);
     if (!el) { toast('未找到对应的画布元素', 'error'); return null; }
     return el;
 }
@@ -227,7 +225,7 @@ export function replaceRunsInPlace(runs: TextRun[], find: string, replacement: s
     return true;
 }
 
-/** 在画布与组件模板的文本 run 内批量替换，返回受影响的文本框（重排与提交由调用方负责） */
+/** 在当前页、其他页面与组件模板的文本 run 内批量替换，返回受影响的文本框（重排与提交由调用方负责） */
 export function replaceProjectTextInModel(find: string, replacement: string): CanvasElement[] {
     const touched: CanvasElement[] = [];
     const apply = (el: CanvasElement): void => {
@@ -235,6 +233,10 @@ export function replaceProjectTextInModel(find: string, replacement: string): Ca
         if (replaceRunsInPlace(el.text.runs, find, replacement)) touched.push(el);
     };
     state.model.elements.forEach(apply);
+    (state.model.pages || []).forEach(page => {
+        if (page.id === state.model.activePageId) return;
+        page.elements.forEach(apply);
+    });
     (state.model.components || []).forEach(component => component.elements.forEach(apply));
     return touched;
 }
@@ -242,12 +244,12 @@ export function replaceProjectTextInModel(find: string, replacement: string): Ca
 export async function copyTextItem(index: number): Promise<void> {
     const entry = entries[index];
     if (!entry) return;
-    copyResult(await copyPlainText(entry.text), `已复制「${entry.label}」`);
+    copyResult(await copyTextToClipboard(entry.text), `已复制「${entry.label}」`);
 }
 
 export async function copyAllProjectText(): Promise<void> {
     if (!entries.length) { toast('当前项目没有文字内容', 'error'); return; }
-    copyResult(await copyPlainText(joinTextEntries(entries)), `已复制全部 ${entries.length} 条文字`);
+    copyResult(await copyTextToClipboard(joinTextEntries(entries)), `已复制全部 ${entries.length} 条文字`);
 }
 
 export async function copySelectedProjectText(): Promise<void> {
@@ -256,5 +258,5 @@ export async function copySelectedProjectText(): Promise<void> {
         .map(input => entries[Number(input.dataset.index)])
         .filter((entry): entry is TextEntry => !!entry);
     if (!picked.length) { toast('请先勾选要复制的文字', 'error'); return; }
-    copyResult(await copyPlainText(joinTextEntries(picked)), `已复制选中的 ${picked.length} 条文字`);
+    copyResult(await copyTextToClipboard(joinTextEntries(picked)), `已复制选中的 ${picked.length} 条文字`);
 }

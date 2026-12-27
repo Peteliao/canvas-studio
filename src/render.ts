@@ -1,12 +1,12 @@
 /* DOM 渲染层：模型 → 画布节点 */
-import { SVG_NS, STROKE_SVG_TYPES } from './constants';
+import { SVG_NS, STROKE_SVG_TYPES, formatLengthDisplay, findCanvasPresetBySize, canvasPresetValue } from './constants';
 import type { CanvasElement, LineSpec, StrokeGradient, TextLine, TextRun, TextStyle, TextSizeMode } from './types';
 import { curveNodeIndices } from './curve-node-selection';
 import { state, nodeMap } from './state';
-import { $, iconEl, round2 } from './utils';
+import { $, $opt, iconEl, round2, syncContextbarAdaptiveWidths } from './utils';
 import { getEl, sortedElements, curveFillOn, curveStrokeOn, curvePathD, lineDashArray, curveNodeHasIn, curveNodeHasOut, expandAtomicUnits } from './model';
 import { fillToCSS, shapeFilter, strokeOverlayMarkup, strokeDefMarkup, wavyDataURI, lineHeightFor, gradientToFill, lineDashMask, lineDotMask, wavyGradientDataURI } from './style';
-import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
+import { capShaftInset, curveCapsMarkup, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { fillDefs } from './vector-export';
 import { autoTextCap, textInkPadding, textLineBaseline, textLineHeight, normalizeRunText, textRunWidth } from './text-baseline';
 import { fontForRun, layoutText, textStrokeLayers } from './exporter';
@@ -21,7 +21,12 @@ import { svgAssetURL } from './svg-edit';
 import { drawTransparencyGuides, transparencyMaskCSS, supportsTransparency, hasLightArcMask, lightArcMaskCSS } from './transparency';
 import { clipMaskIdSet, clipMaskOf, clipPathD, clipPointsForTarget } from './clip-mask';
 import { fitBackgroundSize, imageFitOf } from './image-fit';
+import { getAABB, selectionAABB } from './geometry';
+import { pickChromeRepresentative } from './selection-chrome-core';
 import { lightBlurPx } from './light-blur';
+import { computeTableLayout, tableDashArray } from './table-core';
+import type { TableCellRect, TableLayout } from './table-core';
+import { dimensionSvgMarkup } from './dimension-render';
 
 export function buildNode(el: CanvasElement): HTMLDivElement {
     const d = document.createElement('div');
@@ -43,7 +48,7 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
         ov.setAttribute('aria-hidden', 'true');
         inner.appendChild(ov);
     }
-    if (el.type === 'line') {
+    if (el.type === 'line' || el.type === 'curve') {
         const caps = document.createElementNS(SVG_NS, 'svg');
         caps.setAttribute('class', 'line-caps');
         caps.setAttribute('aria-hidden', 'true');
@@ -56,6 +61,7 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
         const defs = document.createElementNS(SVG_NS, 'defs');
         cv.appendChild(defs);
         const path = document.createElementNS(SVG_NS, 'path');
+        path.setAttribute('class', 'curve-path');
         path.setAttribute('fill', 'none');
         cv.appendChild(path);
         inner.appendChild(cv);
@@ -75,6 +81,17 @@ export function buildNode(el: CanvasElement): HTMLDivElement {
         sc.className = 'text-stroke-canvas';
         sc.setAttribute('aria-hidden', 'true');
         inner.appendChild(sc);
+    }
+    if (el.type === 'table') {
+        const tl = document.createElement('div');
+        tl.className = 'table-layer';
+        inner.appendChild(tl);
+    }
+    if (el.type === 'dimension') {
+        const ds = document.createElementNS(SVG_NS, 'svg');
+        ds.setAttribute('class', 'dimension-svg');
+        ds.setAttribute('aria-hidden', 'true');
+        inner.appendChild(ds);
     }
     ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'].forEach(dir => {
         const r = document.createElement('div');
@@ -593,9 +610,15 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
             ss.clipPath = 'none';
             ss.borderRadius = '0';
         } else {
-            ss.borderTop = `${ln.width}px ${ln.style} ${ln.color}`;
+            if (ln.style === 'solid' && (ln.lineCap || 'round') === 'round') {
+                // 圆头：填充圆角胶囊，与 PNG / SVG 的 round 端帽一致
+                ss.background = ln.color;
+                ss.borderRadius = (ln.width / 2) + 'px';
+            } else {
+                ss.borderTop = `${ln.width}px ${ln.style} ${ln.color}`;
+                ss.borderRadius = '0';
+            }
             ss.clipPath = 'none';
-            ss.borderRadius = '0';
         }
         const caps = d.querySelector<SVGSVGElement>('.line-caps');
         if (caps) {
@@ -609,6 +632,29 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         ss.clipPath = 'none';
         ss.borderRadius = '0';
         syncCurveNode(el, d, renderH);
+        const caps = d.querySelector<SVGSVGElement>('.line-caps');
+        if (caps) {
+            const ln = el.line!;
+            const g = el.stroke && el.stroke.gradient ? el.stroke.gradient : null;
+            caps.setAttribute('viewBox', `0 0 ${Math.max(1, el.w)} ${Math.max(1, renderH)}`);
+            caps.innerHTML = curveCapsMarkup(ln, el.curve!, el.w, renderH, lineCapPaint(ln, g, 'start'), lineCapPaint(ln, g, 'end'));
+        }
+    } else if (el.type === 'table') {
+        ss.background = 'transparent';
+        ss.overflow = 'hidden';
+        ss.borderRadius = el.borderRadius + 'px';
+        syncTableLayer(el, d);
+    } else if (el.type === 'dimension') {
+        ss.background = 'transparent';
+        ss.overflow = 'visible';
+        ss.borderRadius = '0';
+        const svg = d.querySelector<SVGSVGElement>('.dimension-svg');
+        if (svg && el.dimension) {
+            svg.setAttribute('viewBox', `0 0 ${Math.max(1, el.w)} ${Math.max(1, el.h)}`);
+            svg.setAttribute('width', String(Math.max(1, el.w)));
+            svg.setAttribute('height', String(Math.max(1, el.h)));
+            svg.innerHTML = dimensionSvgMarkup(el.dimension, el.x, el.y);
+        }
     } else if (el.type === 'text') {
         ss.background = 'transparent';
         ss.clipPath = 'none';
@@ -663,6 +709,29 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         } else {
             applyAlphaMaskStyle(ss, '');
         }
+        // 极小纯色圆点（< 8px）：CSS border-radius:50% 在亚像素尺寸/位置下会被浏览器取整成扁椭圆，
+        // 移动时形状闪烁；改用内联 SVG 正圆（xMidYMid meet 保持正圆），与导出矢量几何一致。
+        if (el.type === 'circle' && el.w < 8 && el.h < 8 && !imageURL && !clip &&
+            el.fill.enabled && el.fill.mode === 'solid') {
+            let svg = shape.querySelector<SVGSVGElement>('.tiny-circle');
+            if (!svg) {
+                svg = document.createElementNS(SVG_NS, 'svg');
+                svg.setAttribute('class', 'tiny-circle');
+                svg.setAttribute('viewBox', '0 0 100 100');
+                svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+                const cc = document.createElementNS(SVG_NS, 'circle');
+                cc.setAttribute('cx', '50'); cc.setAttribute('cy', '50'); cc.setAttribute('r', '50');
+                svg.appendChild(cc);
+                shape.appendChild(svg);
+            }
+            const cc = svg.firstElementChild;
+            cc?.setAttribute('fill', el.fill.color);
+            cc?.setAttribute('fill-opacity', String(el.fill.alpha === undefined ? 1 : el.fill.alpha));
+            ss.background = 'none';
+            ss.borderRadius = '0';
+        } else {
+            shape.querySelector('.tiny-circle')?.remove();
+        }
     }
 
     // 非线条元素统一透明蒙版：与 light.arc 月牙遮罩分层互不覆盖
@@ -677,6 +746,91 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
         ov.style.filter = f || '';
     }
 }
+/* -------------------- 原生表格 DOM 渲染（几何来自 computeTableLayout） -------------------- */
+export interface TableCellTextLayout {
+    lines: TextLine[];
+    lh: number;
+    style: TextStyle;
+    maxW: number;
+    widths: number[];
+}
+
+/** 单元格自动换行：DOM / PNG / SVG / PDF 共用 layoutText 行模型，避免换行错位 */
+export function tableCellTextLayout(cell: TableCellRect, ctx?: CanvasRenderingContext2D): TableCellTextLayout {
+    const style: TextStyle = {
+        runs: cell.runs,
+        fontSize: cell.fontSize,
+        fontFamily: cell.fontFamily,
+        fontWeight: cell.fontWeight,
+        lineHeight: cell.lineHeight,
+        lineSpacing: 0,
+        letterSpacing: 0,
+        paraSpacing: 0,
+        indent: 0,
+        align: cell.align,
+        sizeMode: 'fixed'
+    };
+    const c = ctx || textMeasureCtx();
+    const maxW = Math.max(1, cell.w - cell.padding * 2);
+    const pseudo = { text: style } as CanvasElement;
+    const lines = layoutText(pseudo, maxW, (run, text) => canvasTextWidth(c, style, run, text));
+    const widths = lines.map(tokens => tokens.reduce((a, tok) => a + tok.w, 0) + Math.max(0, tokens.length - 1) * style.letterSpacing);
+    return { lines, lh: textLineHeight(cell.fontSize, style.lineHeight), style, maxW, widths };
+}
+
+/** 表格单元格文本块 DOM（单个单元格内联编辑时不重建，避免打断光标） */
+function tableCellTextHTML(cell: TableCellRect, layout: TableCellTextLayout): string {
+    const justify = cell.align === 'center' ? 'center' : cell.align === 'right' ? 'flex-end' : 'flex-start';
+    const linesHTML = layout.lines.map(tokens => {
+        const spans = tokens.map(tok => {
+            const r = tok.run;
+            const cs = [r.color || cell.textColor ? `color:${r.color || cell.textColor}` : '',
+                r.bold ? 'font-weight:700' : (cell.fontWeight !== 400 ? `font-weight:${cell.fontWeight}` : ''),
+                r.italic ? 'font-style:italic' : '',
+                r.underline ? 'text-decoration:underline' : ''].filter(Boolean).join(';');
+            return `<span${cs ? ' style="' + cs + '"' : ''}>${escapeHTML(tok.text)}</span>`;
+        }).join('');
+        return `<div class="table-cell-line" style="height:${round2(layout.lh)}px;line-height:${round2(layout.lh)}px">${spans}</div>`;
+    }).join('');
+    return `<div class="table-cell-text" style="text-align:${cell.align};font-family:${escapeHTML(cell.fontFamily)};font-size:${round2(cell.fontSize)}px;font-weight:${cell.fontWeight};justify-content:${justify}">${linesHTML}</div>`;
+}
+
+function escapeHTML(s: string): string {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** 同步编辑器 DOM 表格层：背景 + 对齐文本 + SVG 边框，四端共用 computeTableLayout */
+export function syncTableLayer(el: CanvasElement, d: HTMLDivElement): TableLayout | null {
+    const layer = d.querySelector<HTMLElement>('.table-layer');
+    if (!layer || !el.table) return null;
+    const spec = el.table;
+    const layout = computeTableLayout(spec, el.w, el.h);
+    const editing = state.tableEditingCell && state.tableEditingCell.elId === el.id
+        ? state.tableEditingCell : null;
+    const cellsHTML = layout.cells.map(cell => {
+        const jc = cell.align === 'center' ? 'center' : cell.align === 'right' ? 'flex-end' : 'flex-start';
+        const ai = cell.vAlign === 'top' ? 'flex-start' : cell.vAlign === 'bottom' ? 'flex-end' : 'center';
+        const bg = cell.bgColor && cell.bgColor !== 'transparent' ? `background:${cell.bgColor}` : 'background:transparent';
+        const isEditing = !!(editing && editing.r === cell.r && editing.c === cell.c);
+        const textHTML = isEditing
+            ? `<div class="table-cell-text" style="text-align:${cell.align};font-family:${escapeHTML(cell.fontFamily)};font-size:${round2(cell.fontSize)}px;font-weight:${cell.fontWeight}"></div>`
+            : tableCellTextHTML(cell, tableCellTextLayout(cell));
+        const padCSS = `${round2(cell.padTop)}px ${round2(cell.padding)}px ${round2(cell.padding)}px ${round2(cell.padding)}px`;
+        return `<div class="table-cell${isEditing ? ' editing' : ''}" data-r="${cell.r}" data-c="${cell.c}" `
+            + `style="left:${round2(cell.x)}px;top:${round2(cell.y)}px;width:${round2(cell.w)}px;height:${round2(cell.h)}px;`
+            + `${bg};color:${cell.textColor};padding:${padCSS};justify-content:${jc};align-items:${ai}">${textHTML}</div>`;
+    }).join('');
+    const bordersHTML = layout.borders.map(b => {
+        const dash = tableDashArray(b.width, b.style);
+        return `<line x1="${round2(b.x1)}" y1="${round2(b.y1)}" x2="${round2(b.x2)}" y2="${round2(b.y2)}" `
+            + `stroke="${b.color}" stroke-width="${round2(b.width)}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+    }).join('');
+    layer.innerHTML = `<div class="table-cells" style="width:${round2(layout.width)}px;height:${round2(layout.height)}px">${cellsHTML}</div>`
+        + `<svg class="table-borders" viewBox="0 0 ${round2(layout.width)} ${round2(layout.height)}" `
+        + `width="${round2(layout.width)}" height="${round2(layout.height)}" aria-hidden="true">${bordersHTML}</svg>`;
+    return layout;
+}
+
 /** 文本描边显示层：与 PNG 导出共用同一套分层渲染，保证内外对齐一致 */
 function syncTextStrokeCanvas(el: CanvasElement, d: HTMLDivElement): void {
     const cv = d.querySelector<HTMLCanvasElement>('.text-stroke-canvas');
@@ -725,18 +879,49 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
         cv.setAttribute('preserveAspectRatio', 'none');
         const fd = curveFillOn(el) ? fillDefs('cf_' + el.id, el.fill) : null;
         const sg = curveStrokeOn(el) ? el.stroke?.gradient : null;
+        const d = curvePathD(c, w, h);
+        // 闭合路径置入图片：以曲线路径为 clipPath 裁切图片，导出与画布一致
+        const imgURL = c.closed && el.image
+            ? (el.svgEditable ? svgAssetURL(el, state.assets[el.image.originalAssetId]) : state.assets[el.image.assetId]) || null
+            : null;
+        const clipId = 'cim_' + el.id;
         const defs = cv.querySelector('defs');
-        if (defs) defs.innerHTML = (fd ? fd.def : '') + (sg ? strokeDefMarkup('csg_' + el.id, sg) : '');
-        const path = cv.querySelector('path');
+        if (defs) {
+            defs.innerHTML = (fd ? fd.def : '') + (sg ? strokeDefMarkup('csg_' + el.id, sg) : '')
+                + (imgURL ? `<clipPath id="${clipId}" clipPathUnits="userSpaceOnUse"><path d="${d}" fill-rule="${c.subpaths?.length ? 'evenodd' : 'nonzero'}"/></clipPath>` : '');
+        }
+        // 只取顶层可见路径：defs 的 clipPath 内也有 <path>，用泛匹配 insertBefore 会抛 NotFoundError
+        let path = cv.querySelector<SVGPathElement>(':scope > path.curve-path');
+        if (!path) {
+            path = document.createElementNS(SVG_NS, 'path');
+            path.setAttribute('class', 'curve-path');
+            cv.appendChild(path);
+        }
+        let image = cv.querySelector<SVGImageElement>('image.curve-image');
+        if (imgURL) {
+            if (!image) {
+                image = document.createElementNS(SVG_NS, 'image');
+                image.setAttribute('class', 'curve-image');
+                cv.insertBefore(image, path);
+            }
+            const fit = imageFitOf(el.image!);
+            const par = fit === 'fill' ? 'none' : fit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
+            image.setAttribute('x', '0'); image.setAttribute('y', '0');
+            image.setAttribute('width', String(w)); image.setAttribute('height', String(h));
+            image.setAttribute('preserveAspectRatio', par);
+            image.setAttribute('clip-path', `url(#${clipId})`);
+            image.setAttribute('href', imgURL);
+            image.style.display = '';
+        } else if (image) image.style.display = 'none';
         if (path) {
-            path.setAttribute('d', curvePathD(c, w, h));
+            path.setAttribute('d', d);
             path.setAttribute('fill-rule', c.subpaths?.length ? 'evenodd' : 'nonzero');
-            path.setAttribute('fill', fd ? fd.ref : 'none');
+            path.setAttribute('fill', imgURL ? 'none' : (fd ? fd.ref : 'none'));
             path.setAttribute('stroke', sg ? `url(#csg_${el.id})` : ln.color);
             path.setAttribute('stroke-width', String(curveStrokeOn(el) ? ln.width : 0));
             // Open pen paths terminate exactly at their anchor (important for snapped endpoints).
             // Keep round joins so corners inside the path remain smooth.
-            path.setAttribute('stroke-linecap', c.closed ? 'round' : 'butt');
+            path.setAttribute('stroke-linecap', c.closed || c.lineCap === 'round' ? 'round' : 'butt');
             path.setAttribute('stroke-linejoin', 'round');
             const dash = lineDashArray(ln);
             if (dash) path.setAttribute('stroke-dasharray', dash);
@@ -870,11 +1055,17 @@ export function applySelectionClasses(): void {
     const set = new Set(state.selection);
     const solo = state.selection.length === 1 ? state.selection[0] : null;
     if (state.selection.length) state.guideSel = null;
+    // 多选 / 整组：只保留一个「代表元素」显示选中框与缩放手柄（通常为贴合整体范围的元素，如背景底板）。
+    // 其余成员仍保持 .active 选中语义与整体拖动/缩放，但不渲染各自的 8 个手柄与描边，避免密集节点遮挡画面、抢占其他物件的点选。
+    let chromeId = solo;
+    if (!chromeId && state.selection.length > 1) chromeId = pickChromeRepresentative(state.selection, getEl, getAABB, selectionAABB());
     nodeMap.forEach((d, id) => {
         const el = getEl(id);
-        d.classList.toggle('active', set.has(id));
+        const active = set.has(id);
+        d.classList.toggle('active', active);
         d.classList.toggle('solo', id === solo);
-        d.classList.toggle('transform-mode', state.transformMode && set.has(id) && !!el && el.type !== 'text');
+        d.classList.toggle('chrome-quiet', active && id !== chromeId);
+        d.classList.toggle('transform-mode', state.transformMode && active && !!el && el.type !== 'text');
     });
     refreshRotateMarks();
     drawTransparencyGuides();
@@ -905,8 +1096,23 @@ export function syncCanvasSize(): void {
     canvas.style.width = c.w + 'px';
     canvas.style.height = c.h + 'px';
     canvas.style.background = fillToCSS(c.background);
-    $<HTMLInputElement>('canvasW').value = String(Math.round(c.w));
-    $<HTMLInputElement>('canvasH').value = String(Math.round(c.h));
+    const unit = state.moveStepUnit || 'px';
+    // 正在键入的输入框保留原文（否则小数点会被每次格式化抹掉）；另一侧/失焦/切单位时正常同步
+    const wInput = $<HTMLInputElement>('canvasW'), hInput = $<HTMLInputElement>('canvasH');
+    if (document.activeElement !== wInput) wInput.value = unit === 'px' ? String(Math.round(c.w)) : formatLengthDisplay(c.w, unit);
+    if (document.activeElement !== hInput) hInput.value = unit === 'px' ? String(Math.round(c.h)) : formatLengthDisplay(c.h, unit);
+    $<HTMLInputElement>('canvasW').title = `画布宽度（${unit}）`;
+    $<HTMLInputElement>('canvasH').title = `画布高度（${unit}）`;
+    const badge = $opt('canvasSizeUnit');
+    if (badge) badge.textContent = unit;
+    // 下拉框保持与当前画布尺寸匹配的规格；手动改成非预设尺寸时回落到占位项
+    const presetSelect = $opt<HTMLSelectElement>('canvasPreset');
+    if (presetSelect) {
+        const matched = findCanvasPresetBySize(c.w, c.h);
+        const nextValue = matched ? canvasPresetValue(matched) : '';
+        if (presetSelect.value !== nextValue) presetSelect.value = nextValue;
+    }
+    syncContextbarAdaptiveWidths();
 }
 export function syncTransform(): void {
     const layer = $('transformLayer');

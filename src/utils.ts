@@ -88,28 +88,43 @@ export function toast(message: string, kind?: string): void {
 type DialogState =
     | { mode: 'confirm'; resolve: (v: boolean | null) => void }
     | { mode: 'prompt'; resolve: (v: string | null) => void };
+type DialogRequest =
+    | { mode: 'confirm'; text: string; options?: { title?: string }; resolve: (v: boolean | null) => void }
+    | { mode: 'prompt'; text: string; defaultValue?: string; options?: { title?: string }; resolve: (v: string | null) => void };
 let dialogState: DialogState | null = null;
+/** 连续弹窗请求排队，避免 dialogState 被覆盖导致旧 Promise 悬空 */
+const dialogQueue: DialogRequest[] = [];
 
-export function appConfirm(text: string, options?: { title?: string }): Promise<boolean | null> {
-    return new Promise(resolve => {
-        dialogState = { mode: 'confirm', resolve };
-        $('appDialogTitle').textContent = (options && options.title) || '请确认';
-        $('appDialogText').textContent = text;
+function showNextDialog(): void {
+    if (dialogState || !dialogQueue.length) return;
+    const req = dialogQueue.shift()!;
+    $('appDialogTitle').textContent = (req.options && req.options.title) || (req.mode === 'confirm' ? '请确认' : '请输入');
+    $('appDialogText').textContent = req.text;
+    if (req.mode === 'prompt') {
+        const input = $<HTMLInputElement>('appDialogInput');
+        input.style.display = 'block';
+        input.value = req.defaultValue || '';
+        $('appDialog').style.display = 'flex';
+        input.focus(); input.select();
+        dialogState = { mode: 'prompt', resolve: req.resolve };
+    } else {
         $('appDialogInput').style.display = 'none';
         $('appDialog').style.display = 'flex';
         $('dialogOk').focus();
+        dialogState = { mode: 'confirm', resolve: req.resolve };
+    }
+}
+
+export function appConfirm(text: string, options?: { title?: string }): Promise<boolean | null> {
+    return new Promise(resolve => {
+        dialogQueue.push({ mode: 'confirm', text, options, resolve });
+        showNextDialog();
     });
 }
 export function appPrompt(text: string, defaultValue?: string, options?: { title?: string }): Promise<string | null> {
     return new Promise(resolve => {
-        dialogState = { mode: 'prompt', resolve };
-        $('appDialogTitle').textContent = (options && options.title) || '请输入';
-        $('appDialogText').textContent = text;
-        const input = $<HTMLInputElement>('appDialogInput');
-        input.style.display = 'block';
-        input.value = defaultValue || '';
-        $('appDialog').style.display = 'flex';
-        input.focus(); input.select();
+        dialogQueue.push({ mode: 'prompt', text, defaultValue, options, resolve });
+        showNextDialog();
     });
 }
 export function dialogOk(): void {
@@ -118,12 +133,14 @@ export function dialogOk(): void {
     $('appDialog').style.display = 'none';
     if (s.mode === 'prompt') s.resolve($<HTMLInputElement>('appDialogInput').value.trim() || null);
     else s.resolve(true);
+    showNextDialog();
 }
 export function dialogCancel(): void {
     if (!dialogState) return;
     const s = dialogState; dialogState = null;
     $('appDialog').style.display = 'none';
     s.resolve(null);
+    showNextDialog();
 }
 export function isDialogOpen(): boolean { return !!dialogState; }
 /** 让画布点击 / 回车立即提交正在编辑的数值控件 */
@@ -156,6 +173,44 @@ export function readFileAsDataURL(file: File): Promise<string> {
         r.readAsDataURL(file);
     });
 }
+/** 纯函数：按实测文本宽度计算控件外宽，并收敛到最小/最大宽度 */
+export function adaptiveControlWidth(textWidthPx: number, minPx: number, maxPx: number, extraPx: number): number {
+    return Math.round(clamp((Number.isFinite(textWidthPx) ? textWidthPx : 0) + extraPx, minPx, maxPx));
+}
+
+let controlMeasureCanvas: HTMLCanvasElement | null = null;
+function measureControlText(el: HTMLElement, text: string): number {
+    const fallback = text.length * 6.2;
+    if (typeof getComputedStyle !== 'function' || typeof document === 'undefined') return fallback;
+    try {
+        const cs = getComputedStyle(el);
+        controlMeasureCanvas ||= document.createElement('canvas');
+        const ctx = controlMeasureCanvas.getContext('2d');
+        if (!ctx) return fallback;
+        ctx.font = cs.font || `${cs.fontWeight || '400'} ${cs.fontSize || '11px'} ${cs.fontFamily || 'sans-serif'}`;
+        return ctx.measureText(text || ' ').width;
+    } catch { return fallback; }
+}
+
+/** 让数字输入框或下拉框随当前文本内容改变宽度（inline width 覆盖 CSS 固定宽度） */
+export function fitAdaptiveControlWidth(el: HTMLElement | null, minPx: number, maxPx: number, extraPx: number): void {
+    if (!el) return;
+    let text = (el as HTMLInputElement).value || '';
+    if (el.tagName === 'SELECT') {
+        const select = el as HTMLSelectElement;
+        const opts = Array.from(select.options || []);
+        text = (opts.find(o => o.value === select.value) || opts[0])?.textContent || '预设尺寸';
+    }
+    el.style.width = adaptiveControlWidth(measureControlText(el, text), minPx, maxPx, extraPx) + 'px';
+}
+
+export function syncContextbarAdaptiveWidths(): void {
+    fitAdaptiveControlWidth($opt('canvasW'), 58, 140, 28);
+    fitAdaptiveControlWidth($opt('canvasH'), 58, 140, 28);
+    fitAdaptiveControlWidth($opt('canvasPreset'), 116, 380, 44);
+    fitAdaptiveControlWidth($opt('moveStep'), 48, 140, 28);
+}
+
 export function pickFile(accept?: string): Promise<File | null> {
     return new Promise(resolve => {
         const input = document.createElement('input');

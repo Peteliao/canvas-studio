@@ -11,6 +11,7 @@ import { state } from './state';
 import { $, toast } from './utils';
 import { openDB, loadSettings } from './db';
 import { defaultModel } from './model';
+import { allModelElements } from './page-model';
 import { loadAuto, resetHistory, resetHistoryWithSave, updateUndoRedoButtons, scheduleCommit } from './history';
 import { renderAll, syncCanvasSize, syncTransform, repairTextFit, refitAllTextAfterFonts } from './render';
 import { syncBackgroundControls, updateUI, updateCurveGradientStops } from './panel';
@@ -23,13 +24,15 @@ import { initCropInteraction } from './cropper';
 import { bindDelegates, bindTouch, bindAccessibility, renderShortcuts } from './actions';
 import { bindHotkeys } from './shortcuts';
 import { bindDropImport, bindPasteImport } from './clipboard';
-import { setTool, switchTab, syncInspectorFold } from './tools';
+import { setTool, switchTab, syncInspectorFold, syncInspectorDrawer, syncContextbarOverflow } from './tools';
 import { bindSelectionTools } from './selectiontools';
 import { renderSwatches, renderAssetPresets, applyStrokeGradientStops } from './swatches';
 import { renderLayerList } from './layerlist';
 import { renderComponentLibrary } from './components';
 import { renderProjectPanels, flushProjectSave } from './projects';
 import { initRail } from './rail';
+import { initTablePanel } from './tablepanel';
+import { initDimensionPanel } from './dimensionpanel';
 import { initGradientEditors } from './gradeditor';
 import { updateElementGradientStops } from './styles';
 import { updateCurveStrokeGradientStops } from './panel';
@@ -38,20 +41,20 @@ import { bindLineCapControls } from './linecap-ui';
 import { initUpdateCheck } from './update';
 import { initCustomFonts } from './fonts';
 import { renderPageStrip } from './pages';
+import { initGlobalErrorLogging, logError } from './logger';
 
 function registerOffline(): void {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
     const register = (): void => {
-        void navigator.serviceWorker.register('./sw.js').then(reg => {
-            // 检测到新版本时立即让等待中的 Service Worker 接管
-            if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        }).catch(() => { /* 离线或不支持时静默降级为普通网页 */ });
+        // 新版本 SW 进入 waiting 后保持待命，仅在用户点击「立即更新」时由 update.ts 触发接管
+        void navigator.serviceWorker.register('./sw.js').catch(() => { /* 离线或不支持时静默降级为普通网页 */ });
     };
     if (document.readyState === 'complete') register();
     else window.addEventListener('load', register, { once: true });
 }
 
 async function boot(): Promise<void> {
+    initGlobalErrorLogging(msg => toast(msg, 'error'));
     registerOffline();
     state.settings = loadSettings();
     await openDB();
@@ -80,10 +83,7 @@ async function boot(): Promise<void> {
     syncBackgroundControls();
     applyTheme();
     applyViewSettings();
-    const allTextEls = (): typeof state.model.elements => [
-        ...state.model.elements,
-        ...(state.model.components || []).flatMap(c => c.elements)
-    ];
+    const allTextEls = (): typeof state.model.elements => allModelElements(state.model);
     renderAll();
     // 文档排版修订：旧版本文档加载后自动强制重测全部文字并保存
     const textRev = Number(localStorage.getItem(TEXT_LAYOUT_REV_KEY) || 0);
@@ -112,6 +112,8 @@ async function boot(): Promise<void> {
     bindDelegates();
     bindLineCapControls();
     initRail();
+    initTablePanel();
+    initDimensionPanel();
     bindHotkeys();
     bindDropImport();
     bindPasteImport();
@@ -128,7 +130,13 @@ async function boot(): Promise<void> {
     $('inspector').classList.toggle('collapsed', !state.settings.inspectorVisible);
     syncInspectorFold();
     fitToScreen();   // 检查器/标尺布局定型后再适应屏幕，避免 pan/zoom 与 DOM 变换错位
-    window.addEventListener('resize', () => syncTransform());
+    syncInspectorDrawer();
+    syncContextbarOverflow();
+    window.addEventListener('resize', () => {
+        syncTransform();
+        syncInspectorFold();
+        syncContextbarOverflow();
+    });
     // 检查器收起/展开改变工作区尺寸（不触发 window.resize），用 ResizeObserver 同步标尺与标注
     if (typeof ResizeObserver !== 'undefined') {
         let roQueued = false;
@@ -142,5 +150,12 @@ async function boot(): Promise<void> {
     setTimeout(() => { void renderProjectPanels(); }, 300);
 }
 
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void boot(); });
-else void boot();
+function safeBoot(): void {
+    void boot().catch(e => {
+        logError((e as Error).message || '启动失败', 'boot');
+        toast('启动失败：' + (e as Error).message + '。请刷新页面或导出本地存档备份', 'error');
+    });
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeBoot);
+else safeBoot();

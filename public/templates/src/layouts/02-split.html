@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Layout 02 — 左右分栏 / Split Rail</title>
+<style>
+  :root {
+    --paper: #F4EFE5;
+    --ink: #1E1B18;
+    --muted: #6B655B;
+    --line: #CFC7BA;
+    --accent: #C9DC4E;
+    --accent-deep: #6F7D18;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  /* 右侧整幅人像 */
+  .photo { position: absolute; top: 0; right: 0; width: 680px; height: 1920px; overflow: hidden; }
+  .photo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; filter: brightness(0.95) contrast(1.05) saturate(0.92); }
+  .photo .shade-b { position: absolute; inset: auto 0 0 0; height: 520px; background: linear-gradient(0deg, rgba(14,13,11,.82) 0%, rgba(14,13,11,.42) 42%, rgba(14,13,11,0) 100%); }
+  .photo .shade-l { position: absolute; inset: 0 auto 0 0; width: 180px; background: linear-gradient(90deg, rgba(14,13,11,.34) 0%, rgba(14,13,11,0) 100%); }
+
+  .photo-tag { position: absolute; left: 40px; bottom: 86px; display: flex; align-items: flex-end; gap: 18px; }
+  .photo-tag .v { writing-mode: vertical-rl; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 22px; letter-spacing: .24em; color: rgba(255,253,248,.82); padding-bottom: 4px; }
+  .photo-tag .n { padding-bottom: 26px; }
+  .photo-tag .n .t { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 40px; line-height: 1.2; color: #FFFDF8; letter-spacing: .02em; white-space: nowrap; }
+  .photo-tag .n .s { margin-top: 8px; display: flex; align-items: center; gap: 10px; font-family: 'Noto Sans SC', sans-serif; font-size: 22px; letter-spacing: .06em; color: rgba(255,253,248,.78); white-space: nowrap; }
+  .photo-tag .n .s::before { content: ''; width: 26px; height: 2px; background: var(--accent); }
+
+  /* 左侧纸感竖栏 */
+  .rail { position: absolute; top: 0; left: 0; width: 400px; height: 1920px; padding: 58px 56px 56px; display: flex; flex-direction: column; }
+  .rail .brand { font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 36px; line-height: 1; letter-spacing: .2em; color: var(--ink); }
+  .rail .cat { margin-top: 12px; font-family: 'Noto Sans SC', sans-serif; font-size: 19px; letter-spacing: .12em; color: var(--muted); }
+  .rail .top-rule { margin-top: 24px; height: 3px; width: 100%; background: var(--ink); position: relative; }
+  .rail .top-rule::after { content: ''; position: absolute; right: 0; top: 0; width: 72px; height: 3px; background: var(--accent); }
+
+  .rail .overline { margin-top: 54px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 21px; letter-spacing: .14em; color: var(--accent-deep); }
+  .rail .overline span { display: block; margin-top: 8px; font-weight: 400; letter-spacing: .08em; color: var(--muted); }
+
+  .rail h1 { margin-top: 26px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 92px; line-height: 114px; letter-spacing: .01em; color: var(--ink); }
+  .rail h1 em { font-style: normal; color: var(--accent-deep); }
+
+  .rail .accent { margin-top: 28px; width: 72px; height: 4px; background: var(--accent); }
+
+  .rail .look { margin-top: 30px; }
+  .rail .look .i { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 19px; letter-spacing: .24em; color: var(--accent-deep); }
+  .rail .look .n { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 30px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+
+  .rail .divider { margin-top: 34px; height: 1px; background: var(--line); }
+
+  .rail .why { margin-top: 28px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 18px; letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
+  .rail h2 { margin-top: 10px; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 40px; line-height: 54px; color: var(--ink); letter-spacing: .01em; }
+
+  .benefits { margin-top: 26px; display: flex; flex-direction: column; }
+  .benefit { padding: 20px 0 20px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 46px 1fr; column-gap: 6px; }
+  .benefit:last-child { border-bottom: 1px solid var(--line); }
+  .benefit .num { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 24px; line-height: 34px; color: var(--accent-deep); }
+  .benefit .hook { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 28px; line-height: 34px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 4px; font-family: 'Noto Sans SC', sans-serif; font-size: 22px; line-height: 30px; color: var(--muted); white-space: nowrap; }
+
+  .rail .foot { margin-top: auto; }
+  .qr-wrap .l { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 17px; letter-spacing: .26em; color: var(--muted); margin-bottom: 12px; }
+  .qr-box { width: 140px; height: 140px; position: relative; border: 1.5px solid var(--ink); background: #FBF8F1; }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 18px; height: 18px; border: 0 solid var(--accent-deep); }
+  .qr-box::before { top: 9px; left: 9px; border-width: 2px 0 0 2px; }
+  .qr-box::after { bottom: 9px; right: 9px; border-width: 0 2px 2px 0; }
+  .qr-mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 18px; letter-spacing: .16em; color: #8A8478; }
+  .qr-cap { margin-top: 14px; display: flex; align-items: center; gap: 10px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 26px; line-height: 34px; color: var(--ink); white-space: nowrap; }
+  .qr-cap::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+</style>
+</head>
+<body data-tpl="02-split">
+  <main class="poster">
+    <section class="photo">
+      <img src="../assets/serum.svg" alt="ORIÈLE 琥珀修护精华液">
+      <div class="shade-l"></div>
+      <div class="shade-b"></div>
+      <div class="photo-tag">
+        <div class="v">LOOK 01</div>
+        <div class="n">
+          <div class="t">琥珀修护精华液</div>
+          <div class="s">角鲨烷 · 三重胜肽</div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="rail">
+      <div class="brand">ORIÈLE</div>
+      <div class="cat">SKINCARE / 高定护肤</div>
+      <div class="top-rule"></div>
+
+      <div class="overline">NEW SEASON<span>琥珀修护系列</span></div>
+      <h1>把光，<br>养进<br><em>皮肤里</em></h1>
+      <div class="accent"></div>
+
+      <div class="look">
+        <div class="i">LOOK 01</div>
+        <div class="n">琥珀修护精华液</div>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="why">WHY YOU'LL LOVE IT / 高定护肤</div>
+      <h2>一滴精华，<br>稳住整夜修护</h2>
+
+      <div class="benefits">
+        <div class="benefit">
+          <div class="num">01</div>
+          <div>
+            <div class="hook">吸收快，不黏不闷</div>
+            <div class="sup">轻质油感，上脸即化</div>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">02</div>
+          <div>
+            <div class="hook">修护屏障，换季不慌</div>
+            <div class="sup">神经酰胺，稳住水油</div>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">03</div>
+          <div>
+            <div class="hook">早晚两滴，妆前服帖</div>
+            <div class="sup">一滴管设计，用量刚好</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot">
+        <div class="qr-wrap">
+          <div class="l">MORE INFO</div>
+          <div class="qr-box"><div class="qr-mark">QR</div></div>
+          <div class="qr-cap">扫码了解更多</div>
+        </div>
+      </div>
+    </aside>
+  </main>
+  <script src="../configs/palettes.js"></script>
+  <script src="../templates/engine.js"></script>
+</body>
+</html>

@@ -4,36 +4,50 @@ import { readFileSync } from 'node:fs';
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 describe('离线优先：Service Worker 与缓存清单', () => {
-    it('构建时预缓存首页、版本清单与全部静态资源', () => {
+    it('预缓存排除字体与 ag-psd 懒加载 chunk，并包含模板缩略图', () => {
         const cfg = read('../vite.config.ts');
         expect(cfg).toContain("fileName: 'sw.js'");
         expect(cfg).toContain("'./', './index.html', './version.json', './manifest.webmanifest'");
-        expect(cfg).toContain('...files.map(f => `./${f}`)');
+        expect(cfg).toContain('woff2?|ttf|otf');
+        expect(cfg).toContain('ag-psd-');
+        expect(cfg).toContain("...thumbs");
+        expect(cfg).toContain("return 'ag-psd';");
         expect(cfg).toContain("fileName: 'manifest.webmanifest'");
     });
 
-    it('导航网络优先并离线回退首页，哈希资源缓存优先', () => {
+    it('导航网络优先并离线回退首页，模板大图独立缓存且设有数量上限', () => {
         const cfg = read('../vite.config.ts');
         expect(cfg).toContain("if (request.mode === 'navigate')");
         expect(cfg).toContain("networkFirst(request, './index.html')");
         expect(cfg).toContain("url.pathname.endsWith('/version.json')");
         expect(cfg).toContain('const cached = await caches.match(request, { ignoreVary: true });');
-        expect(cfg).toContain('.then(() => self.skipWaiting())');
+        expect(cfg).toContain('POSTER_CACHE_MAX = 60');
+        expect(cfg).toContain('trimCache(POSTER_CACHE, POSTER_CACHE_MAX)');
+        expect(cfg).toContain("url.pathname.includes('/templates/poster/')");
         expect(cfg).toContain("event.data.type === 'SKIP_WAITING'");
+        expect(cfg).not.toContain('.then(() => self.skipWaiting())');
         expect(cfg).toContain('await self.clients.claim()');
     });
 
-    it('生产环境注册 SW，新版本触发等待 Worker 激活', () => {
+    it('生产环境注册 SW 不自动 SKIP_WAITING，仅在用户点击立即更新时接管并刷新', () => {
         const main = read('../src/main.ts');
         expect(main).toContain("if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;");
         expect(main).toContain("navigator.serviceWorker.register('./sw.js')");
-        expect(main).toContain("reg.waiting.postMessage({ type: 'SKIP_WAITING' })");
+        expect(main).not.toContain('SKIP_WAITING');
         const check = read('../src/update.ts');
-        expect(check).toContain('function activateWaitingWorker(): void');
-        expect(check).toContain('activateWaitingWorker();');
+        expect(check).toContain('function warmWaitingWorker(): void');
+        expect(check).toContain('reg?.update()');
+        expect(check).toContain("controllerchange");
+        expect(check).toContain("reg.waiting.postMessage({ type: 'SKIP_WAITING' })");
+        expect(check).not.toContain('window.setInterval(() => void reloadIfIdle');
     });
 
     it('首页声明 manifest', () => {
         expect(read('../index.html')).toContain('<link rel="manifest" href="./manifest.webmanifest"/>');
+    });
+
+    it('模板转换 iframe 带允许同源与脚本的沙箱属性', () => {
+        const conv = read('../src/template-convert.ts');
+        expect(conv).toContain("iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')");
     });
 });

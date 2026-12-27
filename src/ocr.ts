@@ -1,0 +1,2137 @@
+/* Canvas Studio · PP-OCRv6 三段式 OCR 工作台与画布融合（纯本地离线） */
+import { state } from './state';
+import { buildElement, makeFill, makeLine, makeStroke, nextZIndex, selectedEls } from './model';
+import { setSelection } from './selection';
+import { elementLocalToWorld } from './geometry';
+import { commit } from './history';
+import { renderAll } from './render';
+import { updateUI } from './panel';
+import { createTable, normalizeRatios } from './table-core';
+import { analyzeCadDrawing, exportCadToDXF, exportCadToSVG } from './ocr-cad-core';
+import type { OcrCadResult } from './ocr-cad-core';
+import { round2, uid } from './utils';
+import type { OcrTableResult } from './ocr-core';
+import type { TableSpec } from './types';
+import { putAsset } from './db';
+import { loadImage, toast } from './utils';
+import {
+    analyzeImageComplexityPixels, bboxOfQuad, classifyDocumentScene, clusterBoxesToParagraphs,
+    DEFAULT_DET_PARAMS, DEFAULT_POST_PARAMS, DEFAULT_REC_PARAMS, eraseTextRegions,
+    evaluatePipelineQuality, postProcessOcr, sampleTextStyle, SCENE_META, TIER_INFO, toHalfWidth
+} from './ocr-core';
+import type {
+    OcrBox, OcrDetParams, OcrParagraphRegion, OcrPostParams, OcrPostResult,
+    OcrRecItem, OcrRecParams, OcrSceneResult, OcrTier, OcrVisualStyle
+} from './ocr-core';
+import type { OcrWorkerRequest, OcrWorkerResponse } from './ocr-worker';
+import type { CanvasElement } from './types';
+import type { Pair, Quad } from './ocr-core';
+
+const DB_NAME = 'canvas-studio-ocr';
+const DB_STORE = 'models';
+type ModelKind = 'det' | 'rec' | 'dict';
+type ModelSource = 'builtin' | 'cache' | 'mounted';
+
+interface OcrWorkState {
+    open: boolean;
+    srcCanvas: HTMLCanvasElement;
+    sourceElId: string | null; // 来自画布的 image 元素
+    sourceAssetId: string | null;
+    sampleId: string;
+    tierMode: 'auto' | 'manual';
+    tier: OcrTier;
+    autoReason: string;
+    autoScene: OcrSceneResult | null;
+    autoRoutePending: boolean;
+    activeStage: 1 | 2 | 3 | null;
+    activeLayer: 'raw' | 'prob' | 'binary';
+    outTab: 'text' | 'md' | 'redact' | 'table' | 'csv' | 'json' | 'cad';
+    quickMode: 'list' | 'full';
+    quickSearch: string;
+    zoom: number;
+    selectedIdx: number;
+    showPoly: boolean;
+    showUnclip: boolean;
+    showOrder: boolean;
+    showCols: boolean;
+    showTable: boolean;
+    showCad: boolean;
+    cad: OcrCadResult | null;
+    mergeParagraphs: boolean;
+    recursiveEnabled: boolean;
+    detParams: OcrDetParams;
+    recParams: OcrRecParams;
+    postParams: OcrPostParams;
+    det: {
+        probMap: Float32Array | null; padW: number; padH: number; resizeW: number; resizeH: number;
+        scaleX: number; scaleY: number; boxes: OcrBox[];
+        funnel: { cc: number; sizeOk: number; scoreOk: number; final: number }; tiles: number;
+    };
+    rec: { items: OcrRecItem[] };
+    post: OcrPostResult | null;
+    paragraphs: OcrParagraphRegion[];
+    logs: string[];
+    busy: boolean;
+    afterBusy: (() => void) | null;
+    modelStatus: string;
+    mounted: Partial<Record<OcrTier, { det?: ArrayBuffer; rec?: ArrayBuffer }>>;
+    iterJ: number;
+    regionSelect: boolean;
+}
+
+const initialBlankCanvas = document.createElement('canvas');
+initialBlankCanvas.width = 0;
+initialBlankCanvas.height = 0;
+
+const w: OcrWorkState = {
+    open: false, srcCanvas: initialBlankCanvas,
+    sourceElId: null, sourceAssetId: null, sampleId: 'receipt',
+    tierMode: 'auto', tier: 'small', autoReason: '', autoScene: null, autoRoutePending: true,
+    activeStage: null, activeLayer: 'raw',
+    outTab: 'text', quickMode: 'list', quickSearch: '', zoom: 1, selectedIdx: -1,
+    showPoly: false, showUnclip: true, showOrder: true, showCols: true, showTable: true,
+    showCad: true, cad: null,
+    mergeParagraphs: false, recursiveEnabled: true,
+    detParams: { ...DEFAULT_DET_PARAMS }, recParams: { ...DEFAULT_REC_PARAMS }, postParams: { ...DEFAULT_POST_PARAMS },
+    det: { probMap: null, padW: 0, padH: 0, resizeW: 0, resizeH: 0, scaleX: 1, scaleY: 1, boxes: [], funnel: { cc: 0, sizeOk: 0, scoreOk: 0, final: 0 }, tiles: 1 },
+    rec: { items: [] }, post: null, paragraphs: [], logs: [], busy: false, afterBusy: null,
+    modelStatus: '未加载模型', mounted: {}, iterJ: 0, regionSelect: false
+};
+
+let worker: Worker | null = null;
+let workerReady = false;
+let activeTier: OcrTier | null = null;
+let activeDict: string[] = [];
+let reqSeq = 1;
+let pending = new Map<number, { resolve: (v: OcrWorkerResponse) => void; reject: (e: Error) => void }>();
+let controlPending: { resolve: (v: OcrWorkerResponse) => void; reject: (e: Error) => void } | null = null;
+let regionCleanup: (() => void) | null = null;
+
+const resUrl = (rel: string): string => new URL(rel, document.baseURI).href;
+const elById = <T extends HTMLElement = HTMLElement>(id: string): T | null => document.getElementById(id) as T | null;
+const esc = (s: string): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function log(msg: string): void {
+    w.logs.unshift(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${msg}`);
+    if (w.logs.length > 30) w.logs.pop();
+}
+
+function setStatus(msg: string): void {
+    w.modelStatus = msg;
+    const n = elById('ocrModelStatus');
+    if (n) n.textContent = msg;
+}
+
+// ---------------------------------------------------------------------------
+// 1. IndexedDB / OPFS 永久模型缓存
+// ---------------------------------------------------------------------------
+function openOcrDb(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('IndexedDB 打开失败'));
+    });
+}
+
+async function dbGetModel(key: string): Promise<ArrayBuffer | string | null> {
+    try {
+        const db = await openOcrDb();
+        return await new Promise((resolve, reject) => {
+            const tx = db.transaction(DB_STORE, 'readonly');
+            const req = tx.objectStore(DB_STORE).get(key);
+            req.onsuccess = () => resolve(req.result ?? null);
+            req.onerror = () => reject(req.error);
+        });
+    } catch { return null; }
+}
+
+async function dbPutModel(key: string, value: ArrayBuffer | string): Promise<void> {
+    const db = await openOcrDb();
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        tx.objectStore(DB_STORE).put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+    });
+}
+
+async function opfsPutModel(key: string, value: ArrayBuffer | string): Promise<void> {
+    try {
+        const root = await navigator.storage?.getDirectory?.();
+        if (!root) return;
+        const dir = await root.getDirectoryHandle('ocr-models', { create: true });
+        const file = await dir.getFileHandle(key.replace(/[^a-zA-Z0-9_.-]/g, '_'), { create: true });
+        const writable = await file.createWritable();
+        await writable.write(value);
+        await writable.close();
+    } catch { /* OPFS 不可用时仅保留 IndexedDB */ }
+}
+
+async function opfsGetModel(key: string): Promise<ArrayBuffer | string | null> {
+    try {
+        const root = await navigator.storage?.getDirectory?.();
+        if (!root) return null;
+        const dir = await root.getDirectoryHandle('ocr-models');
+        const file = await dir.getFileHandle(key.replace(/[^a-zA-Z0-9_.-]/g, '_'));
+        const blob = await file.getFile();
+        return key.endsWith(':dict') ? await blob.text() : await blob.arrayBuffer();
+    } catch { return null; }
+}
+
+export async function saveOcrModel(tier: OcrTier, kind: ModelKind, data: ArrayBuffer | string): Promise<void> {
+    const key = `${tier}:${kind}`;
+    await dbPutModel(key, data);
+    await opfsPutModel(key, data);
+    if (kind !== 'dict') {
+        const m = w.mounted[tier] || (w.mounted[tier] = {});
+        m[kind] = data as ArrayBuffer;
+    }
+    updateModelStatus();
+}
+
+async function readCachedModel(tier: OcrTier, kind: ModelKind): Promise<ArrayBuffer | string | null> {
+    const key = `${tier}:${kind}`;
+    return (await dbGetModel(key)) || (await opfsGetModel(key));
+}
+
+/** 静态内置 → IndexedDB/OPFS 缓存 → null（提示挂载） */
+async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: ArrayBuffer | string; source: ModelSource } | null> {
+    const mounted = kind !== 'dict' ? w.mounted[tier]?.[kind] : undefined;
+    if (mounted) return { data: mounted, source: 'mounted' };
+    const path = kind === 'dict'
+        ? (tier === 'tiny' ? './ocr/models/tiny/dict.txt' : './ocr/ppocrv6_dict.txt')
+        : `./ocr/models/${tier}/${kind}.onnx`;
+    try {
+        const resp = await fetch(resUrl(path));
+        if (resp.ok) {
+            const ct = resp.headers.get('content-type') || '';
+            if (!ct.includes('text/html')) {
+                const data: ArrayBuffer | string = kind === 'dict' ? await resp.text() : await resp.arrayBuffer();
+                if (kind === 'dict' ? (data as string).length > 100 : (data as ArrayBuffer).byteLength > 1024) {
+                    return { data, source: 'builtin' };
+                }
+            }
+        }
+    } catch { /* 静态缺失，转缓存 */ }
+    const cached = await readCachedModel(tier, kind);
+    if (cached) return { data: cached, source: 'cache' };
+    return null;
+}
+
+async function staticModelExists(rel: string): Promise<boolean> {
+    try {
+        const r = await fetch(resUrl(rel), { method: 'HEAD' });
+        if (!r.ok) return false;
+        const ct = r.headers.get('content-type') || '';
+        if (ct.includes('text/html')) return false;
+        return Number(r.headers.get('content-length') || '0') > 1024;
+    } catch { return false; }
+}
+
+export async function availableTiers(): Promise<OcrTier[]> {
+    const out: OcrTier[] = [];
+    for (const t of ['tiny', 'small', 'medium'] as OcrTier[]) {
+        const detOk = await staticModelExists(`./ocr/models/${t}/det.onnx`) || !!(await readCachedModel(t, 'det'));
+        const recOk = await staticModelExists(`./ocr/models/${t}/rec.onnx`) || !!(await readCachedModel(t, 'rec'));
+        if (detOk && recOk) out.push(t);
+    }
+    return out;
+}
+
+function updateModelStatus(): void {
+    const badge = elById('ocrTierBadge');
+    if (badge) {
+        const info = TIER_INFO[w.tier];
+        badge.textContent = `${w.tierMode === 'auto' ? '智能' : '手动'} · ${info.label} (${info.languages})`;
+    }
+    const tierBtns = document.querySelectorAll<HTMLElement>('#ocrModal .ocr-tier-btn');
+    tierBtns.forEach(b => b.classList.toggle('active',
+        (w.tierMode === 'auto' && b.dataset.tier === 'auto') || (w.tierMode === 'manual' && b.dataset.tier === w.tier)));
+    const eraseBtn = elById<HTMLButtonElement>('ocrEraseImportBtn');
+    if (eraseBtn) eraseBtn.disabled = !w.sourceElId || !w.rec.items.length;
+    const overlayBtn = elById<HTMLButtonElement>('ocrOverlayImportBtn');
+    if (overlayBtn) overlayBtn.disabled = !w.rec.items.length;
+    const tableBtn = elById<HTMLButtonElement>('ocrTableImportBtn');
+    if (tableBtn) tableBtn.disabled = !w.post?.tableResult;
+    const cadBtn = elById<HTMLButtonElement>('ocrCadImportBtn');
+    if (cadBtn) cadBtn.disabled = !w.cad || (!w.cad.lines.length && !w.cad.rects.length && !w.cad.circles.length && !w.rec.items.length);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Worker 客户端与档位激活
+// ---------------------------------------------------------------------------
+function ensureWorker(): Worker {
+    if (worker) return worker;
+    worker = new Worker(new URL('./ocr-worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<OcrWorkerResponse>) => {
+        const msg = e.data;
+        if (msg.type === 'progress') {
+            const bar = elById<HTMLDivElement>('ocrProgressBar');
+            const txt = elById('ocrProgressText');
+            if (bar) bar.style.width = `${Math.round(msg.current / Math.max(1, msg.total) * 100)}%`;
+            if (txt) txt.textContent = `${msg.stage === 'det' ? '检测切片' : '识别文本框'} ${msg.current}/${msg.total}`;
+            return;
+        }
+        if (msg.type === 'error') {
+            const p = msg.reqId !== undefined ? pending.get(msg.reqId) : controlPending;
+            if (msg.reqId !== undefined) pending.delete(msg.reqId);
+            else controlPending = null;
+            if (p) p.reject(new Error(msg.message));
+            else toast(`OCR 引擎错误：${msg.message}`, 'error');
+            return;
+        }
+        if (msg.type === 'ready' || msg.type === 'tierReady') {
+            const p = controlPending;
+            controlPending = null;
+            p?.resolve(msg);
+            return;
+        }
+        if ('reqId' in msg && pending.has(msg.reqId)) {
+            const p = pending.get(msg.reqId)!;
+            pending.delete(msg.reqId);
+            p.resolve(msg);
+        }
+    };
+    worker.onerror = e => {
+        toast(`OCR Worker 异常：${e.message}`, 'error');
+        controlPending?.reject(new Error(e.message));
+        controlPending = null;
+    };
+    return worker;
+}
+
+function sendWorker<T extends OcrWorkerResponse>(msg: OcrWorkerRequest, transfer?: Transferable[]): Promise<T> {
+    const wk = ensureWorker();
+    return new Promise<T>((resolve, reject) => {
+        if (msg.type === 'detect' || msg.type === 'recognize' || msg.type === 'repost') {
+            pending.set(msg.reqId, { resolve: v => resolve(v as T), reject });
+        } else {
+            controlPending = { resolve: v => resolve(v as T), reject };
+        }
+        wk.postMessage(msg, transfer || []);
+    });
+}
+
+async function initWorker(): Promise<void> {
+    if (workerReady) return;
+    await sendWorker({ type: 'init', wasmPaths: resUrl('./ort/') });
+    workerReady = true;
+}
+
+/** 仅激活指定档位的一对 det/rec 会话；切换时 Worker 内部先 release() 旧会话 */
+export async function activateOcrTier(tier: OcrTier): Promise<boolean> {
+    await initWorker();
+    const [det, rec, dict] = await Promise.all([
+        resolveModel(tier, 'det'), resolveModel(tier, 'rec'), resolveModel(tier, 'dict')
+    ]);
+    if (!det || !rec || !dict) {
+        setStatus(`缺少 ${TIER_INFO[tier].label} 模型，请点击「挂载模型」`);
+        return false;
+    }
+    setStatus(`正在初始化 ${TIER_INFO[tier].label} WASM 会话…`);
+    await sendWorker({
+        type: 'loadTier', tier,
+        det: det.data as ArrayBuffer, rec: rec.data as ArrayBuffer, dict: dict.data as string
+    });
+    activeTier = tier;
+    activeDict = (dict.data as string).replace(/\r/g, '').split('\n').filter(Boolean);
+    setStatus(`就绪 · ${TIER_INFO[tier].label} · ${activeDict.length} 字字典（${det.source === 'builtin' ? '内置' : '本地缓存'}）`);
+    log(`[模型] 激活 ${TIER_INFO[tier].label}（${activeDict.length} 字，仅 WASM 后端）`);
+    updateModelStatus();
+    return true;
+}
+
+async function pickTierForImage(): Promise<OcrTier | null> {
+    const info = analyzeImageComplexityPixels(
+        w.srcCanvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w.srcCanvas.width, w.srcCanvas.height).data,
+        w.srcCanvas.width, w.srcCanvas.height
+    );
+    const order: OcrTier[] = ['tiny', 'small', 'medium'];
+    const byDist = order.slice().sort((a, b) => Math.abs(order.indexOf(a) - order.indexOf(info.tier)) - Math.abs(order.indexOf(b) - order.indexOf(info.tier)));
+    const avail = await availableTiers();
+    const picked = w.tierMode === 'manual' ? w.tier : info.tier;
+    w.autoReason = info.reason;
+    if (avail.includes(picked)) {
+        w.tier = picked;
+        return picked;
+    }
+    const fallback = byDist.find(t => avail.includes(t)) || null;
+    if (fallback && fallback !== picked) {
+        toast(`推荐 ${TIER_INFO[picked].label} 缺失，已自动降级到 ${TIER_INFO[fallback].label}`, 'info');
+        log(`[Auto] ${info.reason} → 推荐 ${picked}，本地可用 ${fallback}`);
+    }
+    w.tier = fallback || picked;
+    return fallback;
+}
+
+// ---------------------------------------------------------------------------
+// 3. 内置 4 张样本画布
+// ---------------------------------------------------------------------------
+export const OCR_SAMPLES = [
+    { id: 'receipt', label: '商业发票' },
+    { id: 'twocol', label: '双栏论文' },
+    { id: 'skew', label: '倾斜名片' },
+    { id: 'pcb', label: '工业 PCB' },
+    { id: 'table', label: '表格报表' }
+] as const;
+
+interface SampleGt { text: string; quad: Quad; confBase: number; }
+
+function generateSample(sampleId: string): { canvas: HTMLCanvasElement; gt: SampleGt[] } {
+    const c = document.createElement('canvas');
+    const gt: SampleGt[] = [];
+    let cw = 760, ch = 540;
+    const drawTextGT = (ctx: CanvasRenderingContext2D, text: string, x: number, y: number, font: string,
+        color = '#111827', align: CanvasTextAlign = 'left', angle = 0): void => {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'top';
+        const m = ctx.measureText(text);
+        const pxSize = Number((font.match(/(\d+)px/) || [0, 20])[1]);
+        const tw = m.width, th = pxSize * 1.18;
+        let ox = x;
+        if (align === 'center') ox = x - tw / 2;
+        if (align === 'right') ox = x - tw;
+        if (angle !== 0) {
+            ctx.translate(x, y); ctx.rotate(angle); ctx.fillText(text, 0, 0);
+            const cs = Math.cos(angle), sn = Math.sin(angle);
+            const pts = [[0, 0], [tw, 0], [tw, th], [0, th]].map(([px, py]) => [x + px * cs - py * sn, y + px * sn + py * cs] as Pair) as Quad;
+            gt.push({ text, quad: pts, confBase: 0.94 });
+        } else {
+            ctx.fillText(text, x, y);
+            gt.push({ text, quad: [[ox, y], [ox + tw, y], [ox + tw, y + th], [ox, y + th]], confBase: 0.95 });
+        }
+        ctx.restore();
+    };
+    if (sampleId === 'receipt') {
+        cw = 720; ch = 580; c.width = cw; c.height = ch;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#eef2f6'; ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(15,23,42,0.10)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+        ctx.fillRect(90, 28, 540, 524); ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1; ctx.strokeRect(90, 28, 540, 524);
+        ctx.fillStyle = '#eff6ff'; ctx.fillRect(91, 29, 538, 66);
+        drawTextGT(ctx, '示例票据（OCR 测试样本）', 360, 44, 'bold 24px Inter, sans-serif', '#1e3a8a', 'center');
+        drawTextGT(ctx, 'NO. TEST-0001', 120, 114, '600 15px monospace', '#334155');
+        drawTextGT(ctx, '开票日期: 2026-01-01', 600, 114, '15px Inter, sans-serif', '#334155', 'right');
+        ctx.strokeStyle = '#cbd5e1'; ctx.beginPath(); ctx.moveTo(120, 144); ctx.lineTo(600, 144); ctx.stroke();
+        drawTextGT(ctx, '购买方: 某单位（已脱敏）', 120, 160, '16px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '联系邮箱: user@example.invalid', 120, 192, '15px Inter, sans-serif', '#1e293b');
+        drawTextGT(ctx, '联系电话: 000-0000-0000', 120, 224, '15px Inter, sans-serif', '#1e293b');
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(118, 266, 484, 30);
+        drawTextGT(ctx, '货物或服务名称', 126, 272, 'bold 14px Inter, sans-serif', '#475569');
+        drawTextGT(ctx, '金额 (CNY)', 592, 272, 'bold 14px Inter, sans-serif', '#475569', 'right');
+        drawTextGT(ctx, 'PP-OCRv6 推理加速服务', 126, 314, '15px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '¥1,280.00', 592, 314, '600 15px monospace', '#0f172a', 'right');
+        drawTextGT(ctx, 'ONNX 边缘端算力节点 x2', 126, 352, '15px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '¥640.50', 592, 352, '600 15px monospace', '#0f172a', 'right');
+        drawTextGT(ctx, '多语言字典定制包', 126, 390, '15px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '¥300.00', 592, 390, '600 15px monospace', '#0f172a', 'right');
+        ctx.strokeStyle = '#94a3b8'; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(120, 428); ctx.lineTo(600, 428); ctx.stroke(); ctx.setLineDash([]);
+        drawTextGT(ctx, '价税合计（小写）', 126, 446, 'bold 17px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, '¥2,220.50', 592, 444, 'bold 20px monospace', '#1d4ed8', 'right');
+        drawTextGT(ctx, '验真地址: https://example.invalid/verify', 126, 496, '13px monospace', '#64748b');
+        ctx.strokeStyle = 'rgba(220,38,38,0.45)'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(540, 492, 34, 0, Math.PI * 2); ctx.stroke();
+        drawTextGT(ctx, '示例印章', 514, 483, 'bold 14px Inter, sans-serif', 'rgba(220,38,38,0.55)');
+        gt[gt.length - 1].confBase = 0.44;
+    } else if (sampleId === 'twocol') {
+        cw = 820; ch = 540; c.width = cw; c.height = ch;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch);
+        drawTextGT(ctx, 'PP-OCRv6 Architecture Notes', 410, 28, 'bold 24px Inter, sans-serif', '#0f172a', 'center');
+        drawTextGT(ctx, 'Unified 1.5M - 34.5M Text Detection & Recognition', 410, 62, '14px Inter, sans-serif', '#475569', 'center');
+        const left: [string, number, string][] = [
+            ['1. Backbone & Neck', 110, 'bold 17px Inter, sans-serif'],
+            ['LCNetV4 replaces legacy blocks', 144, '15px Inter, sans-serif'],
+            ['with lightweight reparam-', 174, '15px Inter, sans-serif'],
+            ['eterized depthwise kernels.', 204, '15px Inter, sans-serif'],
+            ['On Intel Xeon CPUs, medium', 256, '15px Inter, sans-serif'],
+            ['achieves 86.2% det H-mean', 286, '15px Inter, sans-serif'],
+            ['and 83.2% rec accuracy.', 316, '15px Inter, sans-serif'],
+            ['Supports 50 languages in', 368, '15px Inter, sans-serif'],
+            ['one unified 18710-class', 398, '15px Inter, sans-serif'],
+            ['CTC recognition head.', 428, '15px Inter, sans-serif']
+        ];
+        left.forEach(([t, y, f], i) => drawTextGT(ctx, t, 42, y, f, i === 0 ? '#1e3a8a' : '#1e293b'));
+        const right: [string, number, string][] = [
+            ['2. Post-Processing', 110, 'bold 17px Inter, sans-serif'],
+            ['XY-Cut detects column gutters', 144, '15px Inter, sans-serif'],
+            ['before Y-overlap line sorting.', 174, '15px Inter, sans-serif'],
+            ['This prevents cross-column', 204, '15px Inter, sans-serif'],
+            ['reading order corruption.', 234, '15px Inter, sans-serif'],
+            ['Hyphenated tokens split across', 286, '15px Inter, sans-serif'],
+            ['lines can be merged automat-', 316, '15px Inter, sans-serif'],
+            ['ically during reconstruction.', 346, '15px Inter, sans-serif'],
+            ['Ref: example.invalid/paper', 404, '14px monospace'],
+            ['Release Date: 2026-01-01', 434, '14px monospace']
+        ];
+        right.forEach(([t, y, f], i) => drawTextGT(ctx, t, 455, y, f, i === 0 ? '#1e3a8a' : (i >= 8 ? '#475569' : '#1e293b')));
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(408, 106, 4, 360);
+    } else if (sampleId === 'skew') {
+        cw = 740; ch = 500; c.width = cw; c.height = ch;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, cw, ch);
+        const ang = -0.14;
+        ctx.save(); ctx.translate(370, 250); ctx.rotate(ang);
+        ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(15,23,42,0.18)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 10;
+        ctx.fillRect(-260, -145, 520, 290); ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+        ctx.fillStyle = '#1d4ed8'; ctx.fillRect(-260, -145, 14, 290); ctx.restore();
+        drawTextGT(ctx, '示 例 姓 名  /  Sample User', 155, 168, 'bold 26px Inter, sans-serif', '#0f172a', 'left', ang);
+        drawTextGT(ctx, '示例职位（OCR 测试）', 162, 214, '17px Inter, sans-serif', '#2563eb', 'left', ang);
+        drawTextGT(ctx, 'Tel: 000-0000-0000', 171, 268, '16px monospace', '#334155', 'left', ang);
+        drawTextGT(ctx, 'Email: sample@example.invalid', 177, 304, '16px monospace', '#334155', 'left', ang);
+        drawTextGT(ctx, 'https://example.invalid/ocr', 183, 340, '15px monospace', '#475569', 'left', ang);
+        drawTextGT(ctx, '示例地址（已脱敏）', 189, 376, '15px Inter, sans-serif', '#475569', 'left', ang);
+    } else if (sampleId === 'pcb') {
+        cw = 760; ch = 480; c.width = cw; c.height = ch;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#14532d'; ctx.fillRect(0, 0, cw, ch);
+        ctx.strokeStyle = 'rgba(134,239,172,0.18)'; ctx.lineWidth = 3;
+        for (let i = 0; i < 12; i++) {
+            ctx.beginPath(); ctx.moveTo(0, 40 * i); ctx.lineTo(220, 40 * i); ctx.lineTo(280, 40 * i + 25); ctx.lineTo(cw, 40 * i + 25); ctx.stroke();
+        }
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(85, 65, 590, 340);
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 3; ctx.strokeRect(85, 65, 590, 340);
+        drawTextGT(ctx, 'INDUSTRIAL CONTROLLER PCB', 115, 92, 'bold 21px monospace', '#0f172a');
+        drawTextGT(ctx, 'MODEL: V6-EDGE-960M', 115, 140, 'bold 24px monospace', '#1d4ed8');
+        drawTextGT(ctx, 'LOT: TEST-0001', 115, 190, '600 18px monospace', '#0f172a');
+        drawTextGT(ctx, 'INPUT: DC 24V / 2.5A', 115, 232, '600 18px monospace', '#0f172a');
+        drawTextGT(ctx, 'MFG DATE: 2026-01-01', 115, 274, '600 18px monospace', '#0f172a');
+        drawTextGT(ctx, 'SN: ＡＢＣ－００００－００００', 115, 316, '600 18px monospace', '#334155');
+        drawTextGT(ctx, 'QC-PASS', 610, 128, 'bold 18px monospace', '#15803d', 'left', Math.PI / 2);
+    } else if (sampleId === 'table') {
+        cw = 820; ch = 520; c.width = cw; c.height = ch;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(28, 22, cw - 56, ch - 44);
+        ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1; ctx.strokeRect(28, 22, cw - 56, ch - 44);
+        drawTextGT(ctx, '示例表格 · 采购明细（脱敏）', 410, 42, 'bold 21px Inter, sans-serif', '#0f172a', 'center');
+        drawTextGT(ctx, '制表日期: 2026-01-01', 54, 78, '12px Inter, sans-serif', '#64748b');
+        drawTextGT(ctx, '币种: CNY', 766, 78, '12px Inter, sans-serif', '#64748b', 'right');
+        const tx = 50, ty = 108;
+        const colWs = [70, 230, 120, 80, 105, 115];
+        const rowHs = [42, 48, 48, 48, 48, 48, 46];
+        const colXs = [tx]; colWs.forEach(v => colXs.push(colXs[colXs.length - 1] + v));
+        const rowYs = [ty]; rowHs.forEach(v => rowYs.push(rowYs[rowYs.length - 1] + v));
+        ctx.fillStyle = '#eff6ff'; ctx.fillRect(tx, rowYs[0], 720, rowHs[0]);
+        for (let r = 1; r < 6; r++) if (r % 2 === 0) { ctx.fillStyle = '#f8fafc'; ctx.fillRect(tx, rowYs[r], 720, rowHs[r]); }
+        ctx.fillStyle = '#f1f5f9'; ctx.fillRect(tx, rowYs[6], 720, rowHs[6]);
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.6;
+        for (let r = 0; r <= rowHs.length; r++) {
+            ctx.beginPath(); ctx.moveTo(tx, rowYs[r]); ctx.lineTo(tx + 720, rowYs[r]); ctx.stroke();
+        }
+        for (let ci = 0; ci < colXs.length; ci++) {
+            const endY = (ci > 0 && ci < 5) ? rowYs[6] : rowYs[7];
+            ctx.beginPath(); ctx.moveTo(colXs[ci], ty); ctx.lineTo(colXs[ci], endY); ctx.stroke();
+        }
+        const headers = ['序号', '设备 / 物料名称', '规格型号', '数量', '单价', '小计金额'];
+        headers.forEach((txt, ci) => drawTextGT(ctx, txt, (colXs[ci] + colXs[ci + 1]) / 2, rowYs[0] + 12,
+            'bold 14px Inter, sans-serif', '#1e3a8a', 'center'));
+        const rows = [
+            ['01', '示例设备 A', 'TEST-TINY-1.5M', '12', '¥680.00', '¥8,160.00'],
+            ['02', '示例模组 B', 'TEST-IND-S7', '6', '¥1,250.00', '¥7,500.00'],
+            ['03', '示例相机 C', 'CAM-TEST-4K', '4', '¥920.00', '¥3,680.00'],
+            ['04', '示例交换机 D', 'SW-TEST-8P', '3', '¥540.00', '¥1,620.00'],
+            ['05', '示例许可 E', 'LIC-TEST-34M', '1', '¥2,400.00', '¥2,400.00']
+        ];
+        rows.forEach((rData, ri) => rData.forEach((txt, ci) => {
+            const yMid = rowYs[ri + 1] + 16;
+            const align: CanvasTextAlign = ci === 1 ? 'left' : (ci >= 4 ? 'right' : 'center');
+            const x = ci === 1 ? colXs[ci] + 12 : (ci >= 4 ? colXs[ci + 1] - 12 : (colXs[ci] + colXs[ci + 1]) / 2);
+            drawTextGT(ctx, txt, x, yMid, (ci === 0 || ci >= 2) ? '14px monospace' : '14px Inter, sans-serif', '#0f172a', align);
+        }));
+        drawTextGT(ctx, '合计金额（示例）', colXs[0] + 16, rowYs[6] + 14, 'bold 14px Inter, sans-serif', '#1e293b', 'left');
+        drawTextGT(ctx, '¥23,360.00', colXs[6] - 12, rowYs[6] + 14, 'bold 15px monospace', '#1d4ed8', 'right');
+        drawTextGT(ctx, '备注: 验收通过后 15 个工作日内结算', 54, 456, '12px Inter, sans-serif', '#64748b');
+    } else if (sampleId === 'cad') {
+        cw = 840; ch = 560; c.width = cw; c.height = ch;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch);
+        // 淡蓝图网格与外框
+        ctx.strokeStyle = '#eef2f7'; ctx.lineWidth = 1;
+        for (let gx = 20; gx < cw; gx += 40) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, ch); ctx.stroke(); }
+        for (let gy = 20; gy < ch; gy += 40) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cw, gy); ctx.stroke(); }
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2.5; ctx.strokeRect(24, 24, cw - 48, ch - 48);
+        // 法兰盘主体与内凹腔矩形
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2.4; ctx.strokeRect(140, 120, 420, 260);
+        ctx.lineWidth = 1.8; ctx.strokeRect(230, 175, 240, 150);
+        // 中心线 / 虚线
+        ctx.save(); ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.3; ctx.setLineDash([12, 6, 3, 6]);
+        ctx.beginPath(); ctx.moveTo(105, 250); ctx.lineTo(595, 250); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(350, 95); ctx.lineTo(350, 415); ctx.stroke();
+        ctx.restore();
+        // 主孔 + 4 个安装孔
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.arc(350, 250, 46, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 2.0;
+        for (const [hx, hy] of [[185, 165], [515, 165], [185, 335], [515, 335]]) {
+            ctx.beginPath(); ctx.arc(hx, hy, 18, 0, Math.PI * 2); ctx.stroke();
+        }
+        // 45° 倒角 / 加强筋斜线
+        ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(140, 165); ctx.lineTo(185, 120); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(515, 120); ctx.lineTo(560, 165); ctx.stroke();
+        // 尺寸界线
+        ctx.strokeStyle = '#475569'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(140, 120); ctx.lineTo(140, 72); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(560, 120); ctx.lineTo(560, 72); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(140, 82); ctx.lineTo(560, 82); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(560, 120); ctx.lineTo(620, 120); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(560, 380); ctx.lineTo(620, 380); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(608, 120); ctx.lineTo(608, 380); ctx.stroke();
+        // 工程标注与标题栏
+        drawTextGT(ctx, '180.0 ±0.05', 350, 58, 'bold 14px monospace', '#0f172a', 'center');
+        drawTextGT(ctx, '110.0', 636, 240, 'bold 14px monospace', '#0f172a');
+        drawTextGT(ctx, 'Ø48 H7', 404, 200, 'bold 13px monospace', '#1d4ed8');
+        drawTextGT(ctx, '4-Ø12 / M6', 148, 396, 'bold 13px monospace', '#0f172a');
+        drawTextGT(ctx, 'C2×45°', 78, 118, '12px monospace', '#334155');
+        drawTextGT(ctx, 'Ra 1.6', 488, 198, '12px monospace', '#334155');
+        drawTextGT(ctx, 'R18.0', 482, 344, '12px monospace', '#334155');
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.8;
+        ctx.strokeRect(560, 444, 256, 92);
+        ctx.beginPath(); ctx.moveTo(560, 476); ctx.lineTo(816, 476); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(560, 506); ctx.lineTo(816, 506); ctx.stroke();
+        drawTextGT(ctx, 'FLANGE-V6', 572, 452, 'bold 13px Inter, sans-serif', '#0f172a');
+        drawTextGT(ctx, 'AL6061-T6  SCALE 1:2', 572, 484, '12px monospace', '#334155');
+        drawTextGT(ctx, 'DWG: CAD-2026-088 REV A', 572, 513, '12px monospace', '#334155');
+    }
+    return { canvas: c, gt };
+}
+
+function setSourceCanvas(canvas: HTMLCanvasElement, opts: { sampleId?: string; sourceElId?: string | null; sourceAssetId?: string | null } = {}): void {
+    w.srcCanvas = canvas;
+    w.sampleId = opts.sampleId || '';
+    w.sourceElId = opts.sourceElId ?? null;
+    w.sourceAssetId = opts.sourceAssetId ?? null;
+    w.selectedIdx = -1;
+    w.zoom = 1;
+    w.det.probMap = null;
+    w.det.boxes = [];
+    w.rec.items = [];
+    w.post = null;
+    w.paragraphs = [];
+    w.cad = null;
+    w.autoScene = null;
+    w.autoRoutePending = true;
+    updateModelStatus();
+}
+
+/** 智能场景自动预设路由：仅在新图片载入时应用，手动切换标签不被覆盖 */
+function applySceneRecommendation(scene: OcrSceneResult | null): void {
+    if (!scene) return;
+    const preset = SCENE_META[scene.id];
+    if (!preset) return;
+    w.outTab = preset.outTab;
+    w.quickMode = preset.quickMode;
+    w.showTable = preset.showTable;
+    w.showCad = preset.showCad ?? false;
+    const chk = elById<HTMLInputElement>('chkOcrTable');
+    if (chk) chk.checked = preset.showTable;
+    const cadChk = elById<HTMLInputElement>('chkOcrCad');
+    if (cadChk) cadChk.checked = w.showCad;
+    if (preset.activeStage) w.activeStage = preset.activeStage;
+}
+
+/** 当前推理未结束时排队切换源图，避免旧管线的识别结果混入新图 */
+function runWhenOcrIdle(fn: () => void): void {
+    if (w.busy) { w.afterBusy = fn; return; }
+    fn();
+}
+
+function whenOcrIdle(): Promise<void> {
+    if (!w.busy) return Promise.resolve();
+    return new Promise(resolve => { w.afterBusy = resolve; });
+}
+
+export function loadOcrSample(sampleId: string): void {
+    if (!w.open) openOcrModal();
+    runWhenOcrIdle(() => {
+        const { canvas } = generateSample(sampleId);
+        setSourceCanvas(canvas, { sampleId });
+        document.querySelectorAll<HTMLElement>('#ocrModal .ocr-sample-btn').forEach(b => b.classList.toggle('active', b.dataset.sample === sampleId));
+        void runOcrPipeline().then(() => {
+            if (sampleId === 'table' && w.post?.tableResult) {
+                w.outTab = 'table';
+                w.quickMode = 'full';
+                renderOcrWorkbench();
+            } else if (sampleId === 'cad' && w.cad) {
+                w.outTab = 'cad';
+                w.activeStage = 3;
+                w.showCad = true;
+                const cadChk = elById<HTMLInputElement>('chkOcrCad');
+                if (cadChk) cadChk.checked = true;
+                renderOcrWorkbench();
+            }
+        });
+    });
+}
+
+export async function loadOcrImage(file: File): Promise<void> {
+    if (!file.type.startsWith('image/')) return;
+    if (!w.open) openOcrModal();
+    await whenOcrIdle();
+    try {
+        const url = await new Promise<string>((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(String(r.result));
+            r.onerror = () => reject(new Error('读取图片失败'));
+            r.readAsDataURL(file);
+        });
+        const img = await loadImage(url);
+        const scaleRaw = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        const aspect = img.naturalHeight / Math.max(1, img.naturalWidth);
+        const scale = aspect > 2.4 ? Math.min(1, 960 / img.naturalWidth) : scaleRaw;
+        const c = document.createElement('canvas');
+        c.width = Math.max(32, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(32, Math.min(16000, Math.round(img.naturalHeight * scale)));
+        c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+        setSourceCanvas(c);
+        document.querySelectorAll<HTMLElement>('#ocrModal .ocr-sample-btn').forEach(b => b.classList.remove('active'));
+        await runOcrPipeline();
+        toast('图片已载入 OCR 工作台', 'success');
+    } catch (err) { toast((err as Error).message, 'error'); }
+}
+
+/** 从画布选中 image 元素读取（按 crop 归一化区域裁切）载入工作台 */
+export async function loadOcrFromSelectedImage(): Promise<void> {
+    await whenOcrIdle();
+    const sel = selectedEls();
+    const imgEl = sel.length === 1 && sel[0].type === 'image' ? sel[0] : null;
+    if (!imgEl || !imgEl.image) { toast('请先在画布上选中一张图片元素', 'error'); return; }
+    const ref = imgEl.image;
+    const url = state.assets[ref.assetId] || state.assets[ref.originalAssetId];
+    if (!url) { toast('未找到图片资源', 'error'); return; }
+    try {
+        const img = await loadImage(url);
+        lastLoadedUrl = url; lastLoadedImg = img;
+        const crop = ref.crop;
+        const sx = crop ? Math.round(crop.x * img.naturalWidth) : 0;
+        const sy = crop ? Math.round(crop.y * img.naturalHeight) : 0;
+        const sw = crop ? Math.max(1, Math.round(crop.w * img.naturalWidth)) : img.naturalWidth;
+        const sh = crop ? Math.max(1, Math.round(crop.h * img.naturalHeight)) : img.naturalHeight;
+        const scale = Math.min(1, 1600 / Math.max(sw, sh));
+        const c = document.createElement('canvas');
+        c.width = Math.max(32, Math.round(sw * scale));
+        c.height = Math.max(32, Math.round(sh * scale));
+        c.getContext('2d')!.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+        if (!w.open) openOcrModal();
+        setSourceCanvas(c, { sourceElId: imgEl.id, sourceAssetId: ref.assetId });
+        log(`[画布] 载入图片「${imgEl.name}」${crop ? '（已按 crop 区域裁切）' : ''}`);
+        await runOcrPipeline();
+    } catch { toast('载入画布图片失败', 'error'); }
+}
+
+// ---------------------------------------------------------------------------
+// 4. 三段式流水线（Worker 推理 + 零冗余递归迭代）
+// ---------------------------------------------------------------------------
+function getCanvasRgba(): Uint8ClampedArray {
+    return w.srcCanvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w.srcCanvas.width, w.srcCanvas.height).data;
+}
+
+async function runStage1Detection(rgba: Uint8ClampedArray): Promise<void> {
+    const id = reqSeq++;
+    const copy = rgba.slice();
+    const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'detDone' }>>(
+        { type: 'detect', reqId: id, rgba: copy, width: w.srcCanvas.width, height: w.srcCanvas.height, detParams: w.detParams },
+        [copy.buffer]
+    );
+    w.det = {
+        probMap: r.probMap, padW: r.padW, padH: r.padH, resizeW: r.resizeW, resizeH: r.resizeH,
+        scaleX: r.scaleX, scaleY: r.scaleY, boxes: r.boxes, funnel: r.funnel, tiles: r.tiles
+    };
+    log(`[Det] ${w.srcCanvas.width}×${w.srcCanvas.height} → pad ${r.padW}×${r.padH}，连通域 ${r.funnel.cc} → 最终 ${r.boxes.length} 框`);
+    if (r.boostCount > 0) log(`[小字增强] 底部边缘 2× ROI 补充候选 ${r.boostCount} 框`);
+}
+
+/** 复用首轮 probMap 重新执行 DBNet 后处理，不再次运行 det.onnx */
+async function runZeroRedundantRepost(origW: number): Promise<OcrBox[]> {
+    const id = reqSeq++;
+    const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'repostDone' }>>(
+        { type: 'repost', reqId: id, detParams: w.detParams, origW }
+    );
+    w.det.boxes = r.boxes;
+    w.det.funnel = r.funnel;
+    log(`[Iter] 复用首轮 probMap 调整阈值 → ${r.boxes.length} 框（未重跑 det.onnx）`);
+    return r.boxes;
+}
+
+async function runStage2Recognition(rgba: Uint8ClampedArray, boxes: OcrBox[], reuseMap = new Map<number, OcrRecItem>()): Promise<void> {
+    if (!boxes.length) { w.rec.items = []; return; }
+    const id = reqSeq++;
+    const copy = rgba.slice();
+    const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'recDone' }>>(
+        { type: 'recognize', reqId: id, rgba: copy, width: w.srcCanvas.width, height: w.srcCanvas.height, boxes, recParams: w.recParams, dict: activeDict },
+        [copy.buffer]
+    );
+    const byId = new Map(r.items.map(it => [it.id, it]));
+    const merged = boxes.map(b => {
+        const hit = byId.get(b.id);
+        if (hit) {
+            if (reuseMap.has(b.id)) {
+                const prev = reuseMap.get(b.id)!;
+                hit.cropRgba = prev.cropRgba; hit.cropW = prev.cropW; hit.cropH = prev.cropH;
+            }
+            return hit;
+        }
+        return reuseMap.get(b.id) || null;
+    }).filter((it): it is OcrRecItem => !!it);
+    w.rec.items = merged;
+    const kept = merged.filter(x => !x.dropped).length;
+    log(`[Rec] 识别 ${r.items.length} 框，通过阈值 ${kept}/${r.items.length}`);
+    merged.filter(x => x.orientLabel === 'cw').slice(0, 4).forEach(x =>
+        log(`[Rec 竖排择优] 框 #${x.id} 自动选用 ↺90° CW (${(x.score * 100).toFixed(1)}%)`));
+}
+
+/** 仅对单个文本框重跑局部矫正与 CTC 解码（翻转重识用，避免全图重识别） */
+async function rerunSingleOcrBox(boxId: number): Promise<boolean> {
+    const box = w.det.boxes.find(b => b.id === boxId);
+    const idx = w.rec.items.findIndex(it => it.id === boxId);
+    if (!box || idx < 0) return false;
+    const rgba = getCanvasRgba();
+    const id = reqSeq++;
+    const copy = rgba.slice();
+    const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'recDone' }>>(
+        { type: 'recognize', reqId: id, rgba: copy, width: w.srcCanvas.width, height: w.srcCanvas.height, boxes: [box], recParams: w.recParams, dict: activeDict },
+        [copy.buffer]
+    );
+    const hit = r.items[0];
+    if (!hit) return false;
+    w.rec.items[idx] = hit;
+    log(`[Rec 单框重识] 框 #${boxId} → ${hit.text || '(空)'} (${(hit.score * 100).toFixed(1)}%)`);
+    return true;
+}
+
+function runStage3(): void {
+    const sw = w.srcCanvas.width, sh = w.srcCanvas.height;
+    const rgba = getCanvasRgba();
+    w.rec.items.forEach((it, idx) => { it.origIdx = idx; });
+    const post = postProcessOcr(w.rec.items, sw, sh, w.postParams, w.tier, true, rgba);
+    // 为每个有效框采样视觉属性（文字主色 / 底色 / 字号 / 字重）
+    for (const it of w.rec.items) {
+        it.visual = sampleTextStyle(rgba, sw, sh, it.unclipQuad);
+    }
+    w.post = post;
+    w.paragraphs = clusterBoxesToParagraphs(w.rec.items, sw, sh, w.postParams, rgba);
+    // CAD 矢量分析：使用去倾斜后的条目作为文字掩膜与工程标注来源
+    w.cad = post.orderedItems.length || w.rec.items.length
+        ? analyzeCadDrawing(rgba, sw, sh, post.orderedItems.length ? post.orderedItems : w.rec.items)
+        : null;
+    if (w.selectedIdx < 0 || w.selectedIdx >= w.rec.items.length) w.selectedIdx = w.rec.items.length ? 0 : -1;
+    w.autoScene = classifyDocumentScene(rgba, sw, sh, post);
+    log(`[智能场景] 识别为「${w.autoScene.label}」(${Math.round(w.autoScene.conf * 100)}% · ${w.autoScene.reason})`);
+    renderOcrWorkbench();
+}
+
+export async function runOcrPipeline(): Promise<void> {
+    if (w.busy) return;
+    if (!w.srcCanvas.width || !w.srcCanvas.height) return;
+    w.busy = true;
+    const busyBtn = elById<HTMLButtonElement>('ocrRunBtn');
+    if (busyBtn) busyBtn.disabled = true;
+    const bar = elById<HTMLDivElement>('ocrProgressBar');
+    if (bar) bar.style.width = '0%';
+    try {
+        const wanted = await pickTierForImage();
+        if (!wanted) {
+            setStatus('未找到可用模型，请点击「挂载模型」选择 det.onnx / rec.onnx');
+            toast('尚无可用的 PP-OCRv6 .onnx 模型，请点击「挂载模型」', 'error');
+            renderOcrWorkbench();
+            return;
+        }
+        if (activeTier !== wanted || !activeDict.length) {
+            const ok = await activateOcrTier(wanted);
+            if (!ok) { renderOcrWorkbench(); return; }
+        }
+        const rgba = getCanvasRgba();
+        await runStage1Detection(rgba);
+        await runStage2Recognition(rgba, w.det.boxes);
+        w.iterJ = evaluatePipelineQuality(w.rec.items).J;
+
+        // 零冗余自迭代：仅复用首轮 probMap 调整 DBNet 后处理参数，并只重识别受影响框
+        if (w.recursiveEnabled && w.rec.items.length < 3) {
+            const baseParams = { ...w.detParams };
+            const prevById = new Map(w.rec.items.map(it => [it.id, it]));
+            w.detParams.thresh = Math.max(0.14, Number((w.detParams.thresh - 0.06).toFixed(2)));
+            w.detParams.box_thresh = Math.max(0.28, Number((w.detParams.box_thresh - 0.08).toFixed(2)));
+            w.detParams.use_dilation = true;
+            const boxes = await runZeroRedundantRepost(w.srcCanvas.width);
+            const changed = boxes.filter(b => !prevById.has(b.id));
+            if (changed.length) {
+                const recCopy = new Map(prevById);
+                const id = reqSeq++;
+                const c = rgba.slice();
+                const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'recDone' }>>(
+                    { type: 'recognize', reqId: id, rgba: c, width: w.srcCanvas.width, height: w.srcCanvas.height, boxes: changed, recParams: w.recParams, dict: activeDict },
+                    [c.buffer]
+                );
+                r.items.forEach(it => recCopy.set(it.id, it));
+                w.rec.items = boxes.map(b => recCopy.get(b.id)).filter((it): it is OcrRecItem => !!it);
+            } else {
+                w.detParams = baseParams;
+            }
+            w.iterJ = evaluatePipelineQuality(w.rec.items).J;
+        }
+        runStage3();
+        if (w.autoRoutePending) {
+            applySceneRecommendation(w.autoScene);
+            w.autoRoutePending = false;
+            renderOcrWorkbench();
+        }
+        const txt = elById('ocrProgressText');
+        if (txt) txt.textContent = `识别完成 · ${w.rec.items.filter(i => !i.dropped).length} 行 · J=${w.iterJ.toFixed(3)}`;
+    } catch (err) {
+        toast(`OCR 推理失败：${(err as Error).message}`, 'error');
+        log(`[错误] ${(err as Error).message}`);
+        renderOcrWorkbench();
+    } finally {
+        w.busy = false;
+        if (busyBtn) busyBtn.disabled = false;
+        const next = w.afterBusy;
+        w.afterBusy = null;
+        if (next) next();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. 工作台 UI 渲染
+// ---------------------------------------------------------------------------
+export function openOcrModal(): void {
+    w.open = true;
+    const modal = elById('ocrModal');
+    if (modal) modal.style.display = 'flex';
+    bindOcrEventsOnce();
+    updateModelStatus();
+    renderOcrWorkbench();
+    if (!w.srcCanvas.width) loadOcrSample('table');
+    else void runOcrPipeline();
+}
+
+export function closeOcrModal(): void {
+    w.open = false;
+    const modal = elById('ocrModal');
+    if (modal) modal.style.display = 'none';
+    if (regionCleanup) { regionCleanup(); regionCleanup = null; }
+}
+
+function drawOcrPreview(): void {
+    const canvas = elById<HTMLCanvasElement>('ocrMainCanvas');
+    if (!canvas) return;
+    const sw = w.srcCanvas.width, sh = w.srcCanvas.height;
+    if (!sw || !sh) return;
+    canvas.width = sw; canvas.height = sh;
+    const ctx = canvas.getContext('2d')!;
+    if (w.activeLayer === 'raw') {
+        ctx.drawImage(w.srcCanvas, 0, 0);
+    } else if (w.det.probMap) {
+        const tmp = document.createElement('canvas');
+        tmp.width = w.det.padW; tmp.height = w.det.padH;
+        const tctx = tmp.getContext('2d')!;
+        const img = tctx.createImageData(w.det.padW, w.det.padH);
+        const d = img.data;
+        if (w.activeLayer === 'prob' && w.det.probMap) {
+            for (let i = 0; i < w.det.probMap.length; i++) {
+                const v = Math.max(0, Math.min(1, w.det.probMap[i]));
+                d[i * 4] = Math.round(Math.min(255, Math.max(0, (v - 0.35) * 420)));
+                d[i * 4 + 1] = Math.round(v < 0.5 ? v * 460 : (1 - v) * 460);
+                d[i * 4 + 2] = Math.round(Math.max(30, (1 - v * 1.4) * 235));
+                d[i * 4 + 3] = 255;
+            }
+        } else {
+            for (let i = 0; i < w.det.probMap.length; i++) {
+                const v = w.det.probMap[i] > w.detParams.thresh ? 255 : 18;
+                d[i * 4] = v; d[i * 4 + 1] = v; d[i * 4 + 2] = v; d[i * 4 + 3] = 255;
+            }
+        }
+        tctx.putImageData(img, 0, 0);
+        ctx.drawImage(tmp, 0, 0, w.det.resizeW, w.det.resizeH, 0, 0, sw, sh);
+    }
+    if (w.showTable && w.activeLayer === 'raw' && w.post?.tableResult) {
+        const tb = w.post.tableResult;
+        ctx.save(); ctx.strokeStyle = 'rgba(13,148,136,.85)'; ctx.lineWidth = 2;
+        tb.rowYs.forEach((y, ri) => {
+            ctx.beginPath(); ctx.moveTo(tb.colXs[0], y); ctx.lineTo(tb.colXs[tb.nCols], y); ctx.stroke();
+            if (ri < tb.nRows) {
+                const cy = (y + tb.rowYs[ri + 1]) / 2;
+                ctx.fillStyle = 'rgba(13,148,136,.9)';
+                ctx.fillRect(Math.max(0, tb.colXs[0] - 24), cy - 8, 21, 16);
+                ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(`R${ri + 1}`, Math.max(10.5, tb.colXs[0] - 13.5), cy);
+            }
+        });
+        tb.colXs.forEach((x, ci) => {
+            ctx.beginPath(); ctx.moveTo(x, tb.rowYs[0]); ctx.lineTo(x, tb.rowYs[tb.nRows]); ctx.stroke();
+            if (ci < tb.nCols) {
+                const cx = (x + tb.colXs[ci + 1]) / 2;
+                ctx.fillStyle = 'rgba(13,148,136,.9)';
+                ctx.fillRect(cx - 11, Math.max(0, tb.rowYs[0] - 19), 22, 16);
+                ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(`C${ci + 1}`, cx, Math.max(8, tb.rowYs[0] - 11));
+            }
+        });
+        ctx.restore();
+    }
+    if (w.showCad && w.activeLayer === 'raw' && w.cad) {
+        const cad = w.cad;
+        ctx.save();
+        for (const ln of cad.lines) {
+            ctx.beginPath(); ctx.moveTo(ln.x1, ln.y1); ctx.lineTo(ln.x2, ln.y2);
+            ctx.strokeStyle = ln.style === 'dashed' ? 'rgba(217,119,6,.78)' : 'rgba(6,182,212,.62)';
+            ctx.lineWidth = ln.style === 'dashed' ? 1.8 : 1.5;
+            ctx.setLineDash(ln.style === 'dashed' ? [7, 5] : []);
+            ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.strokeStyle = 'rgba(16,185,129,.85)'; ctx.lineWidth = 2;
+        for (const r of cad.rects) ctx.strokeRect(r.x, r.y, r.w, r.h);
+        for (const cir of cad.circles) {
+            ctx.beginPath(); ctx.arc(cir.cx, cir.cy, cir.r, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(225,29,72,.88)'; ctx.lineWidth = 2.2; ctx.stroke();
+            ctx.fillStyle = 'rgba(225,29,72,.9)';
+            ctx.beginPath(); ctx.arc(cir.cx, cir.cy, 2.5, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(124,58,237,.75)'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]);
+        for (const lk of cad.links) {
+            ctx.beginPath(); ctx.moveTo(lk.ax, lk.ay); ctx.lineTo(lk.tx, lk.ty); ctx.stroke();
+        }
+        ctx.restore();
+    }
+    if (w.showCols && w.post?.colDividers.length) {
+        ctx.save(); ctx.strokeStyle = 'rgba(16,185,129,.85)'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+        for (const dx of w.post.colDividers) { ctx.beginPath(); ctx.moveTo(dx, 0); ctx.lineTo(dx, sh); ctx.stroke(); }
+        ctx.restore();
+    }
+    const orderMap = new Map(w.post?.orderedItems.map(it => [it.id, it.order]) || []);
+    w.rec.items.forEach((it, idx) => {
+        const sel = idx === w.selectedIdx;
+        if (w.showPoly) {
+            ctx.save(); ctx.beginPath();
+            it.rawQuad.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+            ctx.closePath(); ctx.strokeStyle = 'rgba(245,158,11,.9)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.restore();
+        }
+        if (w.showUnclip || sel) {
+            ctx.save(); ctx.beginPath();
+            it.unclipQuad.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+            ctx.closePath();
+            ctx.fillStyle = sel ? 'rgba(37,99,235,.20)' : (it.dropped ? 'rgba(148,163,184,.16)' : 'rgba(16,185,129,.10)');
+            ctx.strokeStyle = sel ? '#2563eb' : (it.dropped ? '#94a3b8' : '#059669');
+            ctx.lineWidth = sel ? 3 : 1.75; ctx.fill(); ctx.stroke(); ctx.restore();
+        }
+        const order = orderMap.get(it.id);
+        if (w.showOrder && order) {
+            const [bx, by] = it.unclipQuad[0];
+            ctx.save(); ctx.fillStyle = sel ? '#2563eb' : '#7c3aed';
+            ctx.beginPath(); ctx.roundRect(bx - 2, by - 16, order >= 10 ? 22 : 16, 15, 4); ctx.fill();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(String(order), bx + (order >= 10 ? 9 : 6), by - 8.5); ctx.restore();
+        }
+    });
+    // 按视口宽度等比铺满显示（不裁切左右边），zoom 相对适配宽度缩放
+    const vpEl = elById('ocrViewport');
+    const availW = Math.max(120, (vpEl?.clientWidth || 640) - 28);
+    const dispW = Math.round(availW * w.zoom);
+    const dispH = Math.round(sh * (dispW / sw));
+    canvas.style.width = `${dispW}px`;
+    canvas.style.height = `${dispH}px`;
+    const meta = elById('ocrCanvasMeta');
+    if (meta) meta.textContent = `${sw}×${sh} → pad ${w.det.padW}×${w.det.padH} · ${Math.round(w.zoom * 100)}%`;
+}
+
+function renderOcrInspector(): void {
+    const it = w.rec.items[w.selectedIdx];
+    const badge = elById('ocrSelBadge');
+    const txt = elById('ocrSelText');
+    const scores = elById('ocrSelScores');
+    const strip = elById('ocrSelChars');
+    const crop = elById<HTMLCanvasElement>('ocrSelCrop');
+    if (!badge || !txt || !scores || !strip || !crop) return;
+    if (!it) {
+        badge.textContent = '点击画布或列表中的文本框';
+        elById('ocrFlipBoxBtn')?.classList.add('hidden');
+        txt.textContent = '—'; scores.textContent = ''; strip.textContent = '';
+        crop.width = 1; crop.height = 1;
+        return;
+    }
+    const oriTxt = it.orientLabel === 'cw' ? ' · 竖排↺90°CW'
+        : it.orientLabel === 'ccw' ? ' · 竖排↻90°CCW'
+        : it.orientLabel === 'flip180' ? ' · 已翻转180°' : '';
+    badge.textContent = `框 #${it.id}${oriTxt}${it.dropped ? ' · 已过滤' : ''}`;
+    const flipBtn = elById<HTMLButtonElement>('ocrFlipBoxBtn');
+    if (flipBtn) flipBtn.classList.remove('hidden');
+    txt.textContent = it.text || '(空)';
+    scores.textContent = `均值 ${(it.score * 100).toFixed(1)}% · 几何 ${(it.geoScore * 100).toFixed(1)}% · 倾角 ${(it.angle * 180 / Math.PI).toFixed(1)}°`;
+    strip.textContent = '';
+    it.chars.slice(0, 48).forEach(c => {
+        const s = document.createElement('span');
+        s.className = `ocr-char-chip ${c.prob >= 0.85 ? 'hi' : c.prob >= 0.55 ? 'mid' : 'lo'}`;
+        s.title = `t=${c.t} · ${(c.prob * 100).toFixed(1)}%`;
+        s.textContent = `${c.ch === ' ' ? '␣' : c.ch} ${Math.round(c.prob * 100)}`;
+        strip.appendChild(s);
+    });
+    // 仅当阶段 02 面板展开时才绘制切片缩略图，减少首屏渲染开销
+    if (w.activeStage === 2) {
+        crop.width = it.cropW; crop.height = it.cropH;
+        const cropCtx = crop.getContext('2d')!;
+        const cropImg = cropCtx.createImageData(it.cropW, it.cropH);
+        cropImg.data.set(it.cropRgba);
+        cropCtx.putImageData(cropImg, 0, 0);
+    }
+}
+
+/** 阶段 03 · CAD 矢量统计卡片、工程标注↔图元关联列表与 DXF / SVG 一键导出 */
+function renderOcrCadPanel(cadWrap: HTMLElement): void {
+    const cad = w.cad;
+    if (!cad || (!cad.lines.length && !cad.rects.length && !cad.circles.length && !cad.annotations.length)) {
+        cadWrap.innerHTML = '<div class="ocr-empty-hint">未提取到 CAD 矢量图元，可点击「CAD工程图纸」样张体验</div>';
+        return;
+    }
+    const stats = [
+        { k: 'solid', n: cad.solidCount, label: '实线' },
+        { k: 'dashed', n: cad.dashedCount, label: '虚/中心' },
+        { k: 'diag', n: cad.diagCount, label: '斜线' },
+        { k: 'circles', n: cad.circles.length, label: '圆/弧' },
+        { k: 'rects', n: cad.rects.length, label: '矩形' }
+    ];
+    const annosHtml = cad.annotations.length
+        ? cad.annotations.map(a => `<button type="button" class="ocr-cad-anno" data-cad-idx="${a.origIdx}"><span><span class="ocr-cad-anno-tag">${esc(a.label)}</span><span class="ocr-cad-anno-val">${esc(a.value)}</span></span><span class="ocr-cad-anno-link" title="${esc(a.linkedTo || '未关联')}">${esc(a.linkedTo || '未关联')}</span></button>`).join('')
+        : '<div class="ocr-empty-hint">未识别到工程尺寸标注</div>';
+    cadWrap.innerHTML = `
+        <div class="ocr-cad-head">
+            <div class="ocr-cad-stats">${stats.map(s => `<div class="ocr-cad-stat" data-k="${s.k}"><b>${s.n}</b><span>${s.label}</span></div>`).join('')}</div>
+            <div class="ocr-cad-actions">
+                <button type="button" class="ocr-cad-btn dxf" id="ocrExportDxfBtn" title="导出标准 AutoCAD R12 DXF（Y 轴翻转 + 5 图层 + DASHED 线型）">⬇ 导出 DXF</button>
+                <button type="button" class="ocr-cad-btn svg" id="ocrExportSvgBtn" title="导出分层矢量 SVG，可直接拖入矢量设计软件">⬇ 导出 SVG</button>
+                <button type="button" class="ocr-cad-btn canvas" id="ocrCadCardImportBtn" title="导入为原生可编辑矢量元素，Ctrl+Shift+G 解组后可逐个编辑">导入画布</button>
+            </div>
+        </div>
+        <div class="ocr-cad-list">
+            <div class="ocr-cad-list-head"><span>工程标注与图元关联 (${cad.annotations.length})</span><span>${cad.isDarkBg ? '暗底图纸(已反相)' : '浅底图纸'}</span></div>
+            ${annosHtml}
+        </div>`;
+    cadWrap.querySelectorAll<HTMLElement>('[data-cad-idx]').forEach(btn => {
+        btn.addEventListener('click', () => focusOcrBox(Number(btn.dataset.cadIdx)));
+    });
+    elById('ocrExportDxfBtn')?.addEventListener('click', downloadCadDxf);
+    elById('ocrExportSvgBtn')?.addEventListener('click', downloadCadSvg);
+    elById('ocrCadCardImportBtn')?.addEventListener('click', () => importOcrCadToCanvas());
+}
+
+function cadTextItems(): OcrRecItem[] {
+    return w.post?.orderedItems.length ? w.post.orderedItems : w.rec.items;
+}
+
+function downloadCadFile(content: string, ext: 'dxf' | 'svg', mime: string): void {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `ppocrv6_${w.sampleId || 'image'}_vector.${ext}`;
+    a.click(); URL.revokeObjectURL(url);
+}
+
+export function downloadCadDxf(): void {
+    if (!w.cad) { toast('当前图片未提取到 CAD 矢量图元', 'error'); return; }
+    downloadCadFile(exportCadToDXF(w.cad, cadTextItems(), w.srcCanvas.height), 'dxf', 'application/dxf');
+    toast('已导出标准 AutoCAD R12 DXF 图层文件', 'success');
+}
+
+export function downloadCadSvg(): void {
+    if (!w.cad) { toast('当前图片未提取到 CAD 矢量图元', 'error'); return; }
+    downloadCadFile(exportCadToSVG(w.cad, cadTextItems(), w.srcCanvas.width, w.srcCanvas.height), 'svg', 'image/svg+xml;charset=utf-8');
+    toast('已导出分层 SVG 矢量文件', 'success');
+}
+
+function renderOcrResults(): void {
+    const list = elById('ocrQuickList');
+    const full = elById('ocrQuickFull');
+    if (!list || !full) return;
+    const query = w.quickSearch.trim().toLowerCase();
+    const orderLookup = new Map((w.post?.orderedItems || []).map(o => [o.id, o.order]));
+    const ordered = w.rec.items.map((it, idx) => ({ it, idx, order: orderLookup.get(it.id) ?? 9999 }))
+        .sort((a, b) => a.order - b.order || a.idx - b.idx);
+    const filtered = query ? ordered.filter(x => (x.it.text || '').toLowerCase().includes(query)) : ordered;
+    const count = elById('ocrQuickCount');
+    if (count) count.textContent = query ? `${filtered.length}/${ordered.length} 行` : `${ordered.length} 行`;
+    list.textContent = '';
+    for (const { it, idx, order } of filtered) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `ocr-quick-row ${idx === w.selectedIdx ? 'active' : ''} ${it.dropped ? 'dropped' : ''}`;
+        btn.dataset.idx = String(idx);
+        const oriTag = it.orientLabel === 'cw' ? ' · ↺90°CW'
+            : it.orientLabel === 'ccw' ? ' · ↻90°CCW'
+            : it.orientLabel === 'flip180' ? ' · 180°' : '';
+        btn.innerHTML = `<span class="ocr-order-badge">${order < 9999 ? order : '·'}</span><span class="ocr-quick-body"><span class="ocr-quick-text">${esc(it.text || '(空)')}</span><span class="ocr-quick-meta">${(it.score * 100).toFixed(1)}%${oriTag}${it.dropped ? ' · 已过滤' : ''}${it.visual ? ` · ${it.visual.textColor}` : ''}</span></span>`;
+        list.appendChild(btn);
+    }
+    list.classList.toggle('hidden', w.quickMode !== 'list');
+    full.classList.toggle('hidden', w.quickMode !== 'full');
+    if (w.quickMode === 'full') {
+        full.textContent = '';
+        if (w.post && !query) {
+            const renderLines = (lines: typeof w.post.structuredLines): void => {
+                for (const ln of lines) {
+                    if (ln.isNewCol && ln.colLabel) {
+                        const h = document.createElement('div');
+                        h.className = 'ocr-col-label'; h.textContent = ln.colLabel;
+                        full.appendChild(h);
+                    }
+                    const row = document.createElement('div');
+                    row.className = `ocr-full-line ${ln.isNewPara ? 'para' : ''}`;
+                    for (const en of ln.entries) {
+                        const sp = document.createElement('span');
+                        sp.className = `ocr-full-span ${en.origIdx === w.selectedIdx ? 'active' : ''}`;
+                        sp.dataset.idx = String(en.origIdx);
+                        sp.title = `#${en.order} · ${(en.score * 100).toFixed(1)}%`;
+                        sp.textContent = en.text || '';
+                        row.appendChild(sp);
+                    }
+                    full.appendChild(row);
+                }
+            };
+            const blocks = w.post.hybridBlocks.length ? w.post.hybridBlocks : [{ type: 'text' as const, lines: w.post.structuredLines }];
+            for (const blk of blocks) {
+                if (blk.type === 'table' && blk.table) {
+                    const tr = blk.table;
+                    const wrap = document.createElement('div');
+                    wrap.className = 'ocr-full-table';
+                    const cap = document.createElement('div');
+                    cap.className = 'ocr-full-table-cap';
+                    cap.textContent = `内嵌表格 · ${tr.method === 'bordered' ? '有线网格' : '投影网格'} · ${tr.nRows}×${tr.nCols}`;
+                    wrap.appendChild(cap);
+                    const table = document.createElement('table');
+                    table.className = 'ocr-full-table-grid';
+                    const tbody = document.createElement('tbody');
+                    tr.matrix.forEach((row, ri) => {
+                        const trEl = document.createElement('tr');
+                        row.filter(c => !c.hidden).forEach(c => {
+                            const cell = document.createElement(ri === 0 ? 'th' : 'td');
+                            if (c.colSpan > 1) cell.colSpan = c.colSpan;
+                            cell.textContent = c.text || '';
+                            if (c.origIdx >= 0) {
+                                cell.dataset.idx = String(c.origIdx);
+                                cell.classList.add('ocr-full-cell');
+                                if (c.origIdx === w.selectedIdx) cell.classList.add('active');
+                            }
+                            trEl.appendChild(cell);
+                        });
+                        tbody.appendChild(trEl);
+                    });
+                    table.appendChild(tbody);
+                    wrap.appendChild(table);
+                    full.appendChild(wrap);
+                } else if (blk.lines) renderLines(blk.lines);
+            }
+        } else {
+            for (const { it, idx } of filtered) {
+                const row = document.createElement('div');
+                row.className = 'ocr-full-line';
+                const sp = document.createElement('span');
+                sp.className = `ocr-full-span ${idx === w.selectedIdx ? 'active' : ''}`;
+                sp.dataset.idx = String(idx);
+                sp.textContent = it.text || '';
+                row.appendChild(sp); full.appendChild(row);
+            }
+        }
+    }
+    const ent = elById('ocrEntityChips');
+    if (ent) {
+        ent.textContent = '';
+        (w.post?.entities || []).forEach(e => {
+            const b = document.createElement('button');
+            b.type = 'button'; b.className = 'ocr-entity-chip'; b.dataset.val = e.value;
+            b.innerHTML = `<b>${esc(e.type)}</b>: ${esc(e.value)}`;
+            ent.appendChild(b);
+        });
+    }
+    const out = elById<HTMLPreElement>('ocrOutputPre');
+    const tableWrap = elById('ocrTableWrap');
+    const cadWrap = elById('ocrCadWrap');
+    if (w.outTab === 'cad' && cadWrap) {
+        tableWrap?.classList.add('hidden');
+        out?.classList.add('hidden');
+        cadWrap.classList.remove('hidden');
+        renderOcrCadPanel(cadWrap);
+    } else {
+        cadWrap?.classList.add('hidden');
+        if (w.outTab === 'table' && tableWrap) {
+            tableWrap.classList.remove('hidden');
+            out?.classList.add('hidden');
+            const tr = w.post?.tableResult;
+            if (!tr) {
+                tableWrap.innerHTML = '<div class="ocr-empty-hint">当前图片未检测到结构化表格，可点击「表格报表」样本体验</div>';
+            } else {
+                const rowsHtml = tr.matrix.map((row, ri) => {
+                    const cellsHtml = row.filter(c => !c.hidden).map(c => {
+                        const tag = ri === 0 ? 'th' : 'td';
+                        const spanAttr = c.colSpan > 1 ? ` colspan="${c.colSpan}"` : '';
+                        const clickCls = c.origIdx >= 0 ? 'ocr-table-cell clickable' : 'ocr-table-cell';
+                        return `<${tag}${spanAttr} data-cell-idx="${c.origIdx}" class="${clickCls} ${ri === 0 ? 'head' : ''}">${esc(c.text || '')}</${tag}>`;
+                    }).join('');
+                    return `<tr>${cellsHtml}</tr>`;
+                }).join('');
+                tableWrap.innerHTML = `<div class="ocr-table-meta"><span>识别方式: ${tr.method === 'bordered' ? '形态学线检测 (有线表)' : '投影聚类 (无线表)'}</span><span>${tr.nRows} 行 × ${tr.nCols} 列 · 点击单元格跳转</span></div><table class="ocr-table">${rowsHtml}</table>`;
+                tableWrap.querySelectorAll<HTMLElement>('[data-cell-idx]').forEach(td => {
+                    td.addEventListener('click', () => focusOcrBox(Number(td.dataset.cellIdx)));
+                });
+            }
+        } else {
+            tableWrap?.classList.add('hidden');
+            out?.classList.remove('hidden');
+            if (out) {
+                out.textContent = w.outTab === 'text' ? (w.post?.plainText || '(无文本)')
+                    : w.outTab === 'md' ? (w.post?.markdown || '(无内容)')
+                    : w.outTab === 'csv' ? (w.post?.tableResult ? w.post.tableResult.csvText.replace(/^\uFEFF/, '') : '(未检测到表格)')
+                    : w.outTab === 'redact' ? (w.post?.redactedText || '(无内容)')
+                    : (w.post?.jsonText || '{}');
+            }
+        }
+    }
+    const detStat = elById('ocrDetStat');
+    if (detStat) detStat.textContent = `${w.det.boxes.length} 框 · ${w.det.funnel.cc} 连通域${w.det.tiles > 1 ? ` · ${w.det.tiles} 切片` : ''}`;
+    const recStat = elById('ocrRecStat');
+    if (recStat) recStat.textContent = `${w.rec.items.filter(i => !i.dropped).length}/${w.rec.items.length}`;
+    const postStat = elById('ocrPostStat');
+    if (postStat) {
+        const base = `${w.post?.paragraphs.length || 0} 段 · ${(w.post?.colDividers.length || 0) + 1} 栏`;
+        const cad = w.cad;
+        postStat.textContent = cad ? `${base} · CAD ${cad.solidCount}线/${cad.diagCount}斜/${cad.circles.length}圆/${cad.rects.length}框` : base;
+    }
+    const logBox = elById('ocrLogBox');
+    if (logBox) logBox.textContent = w.logs.join('\n');
+    const sceneBadge = elById('ocrSceneBadge');
+    if (sceneBadge) {
+        sceneBadge.textContent = '';
+        const pr = w.post;
+        const sc = w.autoScene;
+        const parts: string[] = [];
+        if (pr) {
+            const textCount = pr.hybridBlocks.filter(b => b.type === 'text').reduce((s, b) => s + (b.lines?.length || 0), 0);
+            if (textCount) parts.push(`${textCount} 行文字`);
+            if (pr.tableResult) parts.push(`1 个表格(${pr.tableResult.nRows}×${pr.tableResult.nCols})`);
+            if (pr.colDividers.length) parts.push(`${pr.colDividers.length + 1} 栏`);
+            if (Math.abs(pr.skewDeg) >= 2.5) parts.push(`倾斜 ${pr.skewDeg.toFixed(1)}°`);
+            if (w.det.tiles > 1) parts.push(`${w.det.tiles} 段长图`);
+        }
+        if (w.cad && (w.cad.lines.length || w.cad.rects.length || w.cad.circles.length)) {
+            parts.push(`CAD ${w.cad.solidCount}实线/${w.cad.dashedCount}虚线/${w.cad.diagCount}斜线/${w.cad.circles.length}圆/${w.cad.rects.length}框`);
+        }
+        const left = document.createElement('span');
+        if (sc) {
+            left.className = 'ocr-scene-label';
+            left.textContent = `智能场景: ${sc.label} (${sc.reason})`;
+            if (parts.length) {
+                const sub = document.createElement('span');
+                sub.className = 'ocr-scene-meta';
+                sub.textContent = ` · 混合版面: ${parts.join(' · ')}`;
+                left.appendChild(sub);
+            }
+        } else {
+            left.textContent = '混合版面: ';
+            const b = document.createElement('b');
+            b.textContent = parts.length ? parts.join(' · ') : '待解析';
+            left.appendChild(b);
+        }
+        const conf = document.createElement('span');
+        conf.className = 'ocr-scene-conf';
+        conf.textContent = sc ? `${Math.round(sc.conf * 100)}%` : '自动解析';
+        sceneBadge.append(left, conf);
+    }
+}
+
+export function renderOcrWorkbench(): void {
+    if (!w.open) return;
+    updateModelStatus();
+    drawOcrPreview();
+    renderOcrInspector();
+    renderOcrResults();
+    const panels = elById('ocrStagePanels');
+    if (panels) panels.classList.toggle('hidden', w.activeStage === null);
+    document.querySelectorAll<HTMLElement>('#ocrModal .ocr-stage-tab').forEach(b => b.classList.toggle('active', Number(b.dataset.stage) === w.activeStage));
+    document.querySelectorAll<HTMLElement>('#ocrModal .ocr-stage-panel').forEach(p => p.classList.toggle('hidden', Number(p.dataset.stage) !== w.activeStage));
+    document.querySelectorAll<HTMLElement>('#ocrModal .ocr-layer-btn').forEach(b => b.classList.toggle('active', b.dataset.layer === w.activeLayer));
+    document.querySelectorAll<HTMLElement>('#ocrModal .ocr-out-tab').forEach(b => b.classList.toggle('active', b.dataset.out === w.outTab));
+    document.querySelectorAll<HTMLElement>('#ocrModal .ocr-quick-mode[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === w.quickMode));
+}
+
+// ---------------------------------------------------------------------------
+// 6. 三种画布导入模式与导出
+// ---------------------------------------------------------------------------
+function sourceMapping(): { imgEl: CanvasElement; natW: number; natH: number; sx: number; sy: number; sw: number; sh: number } | null {
+    if (!w.sourceElId) return null;
+    const imgEl = state.model.elements.find(e => e.id === w.sourceElId && e.type === 'image');
+    const url = imgEl?.image ? (state.assets[imgEl.image.assetId] || state.assets[imgEl.image.originalAssetId]) : null;
+    if (!imgEl || !imgEl.image || !url) return null;
+    const cached = imgEl.image;
+    // 同步读取尺寸需借助已缓存图片；调用处先 loadImage 保证缓存
+    const img = loadImageCachedSync(url);
+    if (!img) return null;
+    const crop = cached.crop;
+    return {
+        imgEl, natW: img.naturalWidth, natH: img.naturalHeight,
+        sx: crop ? crop.x * img.naturalWidth : 0,
+        sy: crop ? crop.y * img.naturalHeight : 0,
+        sw: crop ? crop.w * img.naturalWidth : img.naturalWidth,
+        sh: crop ? crop.h * img.naturalHeight : img.naturalHeight
+    };
+}
+
+// 轻量缓存，避免 mapping 里重复异步
+let lastLoadedUrl = '';
+let lastLoadedImg: HTMLImageElement | null = null;
+function loadImageCachedSync(url: string): HTMLImageElement | null {
+    return url === lastLoadedUrl ? lastLoadedImg : null;
+}
+
+/** 框坐标（OCR 工作画布）→ 画布世界坐标四点 */
+function boxToWorldQuad(quad: readonly Pair[], map: ReturnType<typeof sourceMapping>): Quad | null {
+    if (!map) return null;
+    const toLocal = (px: number, py: number): Pair => {
+        const ox = map.sx + px / w.srcCanvas.width * map.sw;
+        const oy = map.sy + py / w.srcCanvas.height * map.sh;
+        return [ox / map.natW * map.imgEl.w, oy / map.natH * map.imgEl.h];
+    };
+    return quad.map(([x, y]) => {
+        const [lx, ly] = toLocal(x, y);
+        const p = elementLocalToWorld(map.imgEl, lx, ly);
+        return [p.x, p.y] as Pair;
+    }) as Quad;
+}
+
+function createTextEl(quad: Quad, text: string, visual: OcrVisualStyle, zIndex: number): CanvasElement {
+    const bb = bboxOfQuad(quad);
+    const angle = Math.atan2(quad[1][1] - quad[0][1], quad[1][0] - quad[0][0]) * 180 / Math.PI;
+    const fontFamily = /[\u4e00-\u9fff]/.test(text) ? '"Noto Sans SC", "Microsoft YaHei", sans-serif' : 'Inter, "Noto Sans", sans-serif';
+    const fontSize = visual.fontSize;
+    const pad = Math.max(2, fontSize * 0.12);
+    const el = buildElement('text', bb.x0, bb.y0);
+    el.w = Math.max(20, bb.w + pad * 2);
+    el.h = Math.max(fontSize * 1.3, bb.h + pad * 2);
+    el.rotation = Math.abs(angle) < 45 ? angle : 0;
+    el.pivotX = 0; el.pivotY = 0;
+    el.zIndex = zIndex;
+    el.fill = makeFill({ mode: 'solid', color: visual.textColor, enabled: true });
+    el.text = {
+        runs: [{ text, bold: visual.fontWeight >= 700, italic: false, underline: false, color: visual.textColor }],
+        fontSize, fontFamily, fontWeight: visual.fontWeight,
+        lineHeight: 1.2, lineSpacing: 0, letterSpacing: 0, paraSpacing: 0, indent: 0,
+        align: 'left', sizeMode: 'fixed'
+    };
+    el.name = `OCR · ${text.slice(0, 18)}`;
+    return el;
+}
+
+/** 导入方式 1：叠加原生可编辑文本图层（逐行 / 段落合并） */
+export function importOcrTextOverlay(): void {
+    const keep = w.rec.items.filter(it => !it.dropped && it.text.trim());
+    if (!keep.length) { toast('没有可导入的识别内容', 'error'); return; }
+    const map = sourceMapping();
+    const scale = map ? map.natW / Math.max(1, w.srcCanvas.width) : 1;
+    const baseZ = map ? map.imgEl.zIndex : nextZIndex();
+    const created: CanvasElement[] = [];
+    if (w.mergeParagraphs && map) {
+        for (const para of w.paragraphs) {
+            if (!para.text.trim()) continue;
+            const q = boxToWorldQuad(para.quad, map);
+            if (!q) continue;
+            const visual = { ...para.visual, fontSize: Math.max(8, Math.round(para.visual.fontSize * scale)) };
+            created.push(createTextEl(q, para.text, visual, baseZ + created.length + 0.001));
+        }
+    } else {
+        for (const it of keep) {
+            const q = map ? boxToWorldQuad(it.unclipQuad, map) : it.unclipQuad;
+            if (!q) continue;
+            const visual: OcrVisualStyle = it.visual || { textColor: '#111827', bgColor: '#ffffff', fontSize: 16, fontWeight: 400, inkDensity: 0.2 };
+            created.push(createTextEl(q, toHalfWidth(it.text), { ...visual, fontSize: Math.max(8, Math.round(visual.fontSize * scale)) }, baseZ + created.length + 0.001));
+        }
+    }
+    if (!created.length) { toast('坐标映射失败，请重新从画布图片载入', 'error'); return; }
+    created.forEach((e, i) => { e.zIndex = baseZ + (i + 1) * 1e-3; });
+    state.model.elements.push(...created);
+    sanitizeTextZ();
+    setSelection(created.map(e => e.id));
+    renderAll(); updateUI(); commit();
+    toast(`已叠加 ${created.length} 个原生可编辑文本图层，Ctrl+Z 可整体撤销`, 'success');
+}
+
+/** OCR 表格结构 → 原生可编辑 TableSpec（保留列宽/行高占比、跨列合并与单元格文字） */
+export function ocrTableToSpec(tr: OcrTableResult, visual: OcrVisualStyle): TableSpec {
+    const spec = createTable(tr.nRows, tr.nCols, tr.method === 'bordered' ? 'grid' : 'minimal');
+    const colDelta: number[] = [], rowDelta: number[] = [];
+    for (let c = 0; c < tr.nCols; c++) colDelta.push(Math.max(1, tr.colXs[c + 1] - tr.colXs[c]));
+    for (let r = 0; r < tr.nRows; r++) rowDelta.push(Math.max(1, tr.rowYs[r + 1] - tr.rowYs[r]));
+    spec.colWidths = normalizeRatios(colDelta, tr.nCols);
+    spec.rowHeights = normalizeRatios(rowDelta, tr.nRows);
+    spec.headerRows = 1;
+    spec.fontSize = Math.max(11, Math.min(36, Math.round(visual.fontSize)));
+    spec.cellPadding = Math.max(4, Math.min(12, Math.round(spec.fontSize * 0.4)));
+    spec.textColor = visual.textColor || '#1f2937';
+    spec.headerBg = tr.method === 'bordered' ? '#f1f5f9' : '#ffffff';
+    spec.headerTextColor = '#0f172a';
+    spec.borderColor = tr.method === 'bordered' ? '#64748b' : '#cbd5e1';
+    spec.borderWidth = 1;
+    const allText = tr.matrix.map(r => r.map(c => c.text).join('')).join('');
+    spec.fontFamily = /[\u4e00-\u9fff]/.test(allText)
+        ? '"Noto Sans SC", "Microsoft YaHei", sans-serif' : 'Inter, "Noto Sans", sans-serif';
+    for (let r = 0; r < tr.nRows; r++) {
+        let anchorCol = -1;
+        for (let c = 0; c < tr.nCols; c++) {
+            const oc = tr.matrix[r]?.[c];
+            const cell = spec.cells[r][c];
+            if (!oc || (oc.hidden && anchorCol >= 0)) {
+                cell.mergedBy = anchorCol >= 0 ? [r, anchorCol] : null;
+                cell.runs = [];
+                continue;
+            }
+            anchorCol = c;
+            cell.colSpan = Math.max(1, oc.colSpan || 1);
+            const text = toHalfWidth(oc.text || '').trim();
+            cell.runs = text ? [{ text, bold: false, italic: false, underline: false, color: '' }] : [];
+        }
+    }
+    return spec;
+}
+
+function medianOcrVisual(): OcrVisualStyle {
+    const items = w.rec.items.filter(it => it.visual && !it.dropped);
+    const sizes = items.map(it => it.visual!.fontSize).sort((a, b) => a - b);
+    const counts = new Map<string, number>();
+    items.forEach(it => {
+        const c = it.visual!.textColor;
+        if (/^#[0-9a-fA-F]{6}$/.test(c)) counts.set(c, (counts.get(c) || 0) + 1);
+    });
+    let textColor = '#1f2937', best = 0;
+    counts.forEach((n, c) => { if (n > best) { best = n; textColor = c; } });
+    return {
+        textColor, bgColor: '#ffffff',
+        fontSize: sizes.length ? sizes[Math.floor(sizes.length / 2)] : 14,
+        fontWeight: 400, inkDensity: 0.2
+    };
+}
+
+/** 导入方式 4：将 OCR 混合版面整体导入——原生可编辑表格 + 表格外全部文字层，Ctrl+Z 整体撤销 */
+export function importOcrTableOverlay(): void {
+    const tr = w.post?.tableResult;
+    if (!tr) { toast('当前图片未检测到结构化表格，可点击「表格报表」样本体验', 'error'); return; }
+    const map = sourceMapping();
+    const tx0 = tr.colXs[0], ty0 = tr.rowYs[0];
+    const tx1 = tr.colXs[tr.nCols], ty1 = tr.rowYs[tr.nRows];
+    const pixelW = Math.max(1, tx1 - tx0), pixelH = Math.max(1, ty1 - ty0);
+    const tableQuad: Quad = [[tx0, ty0], [tx1, ty0], [tx1, ty1], [tx0, ty1]];
+    let x = 0, y = 0, width = 0, height = 0, fontScale = 1;
+    const mapQuadToWorld = (q: Quad): Quad | null => {
+        if (map) return boxToWorldQuad(q, map);
+        return q.map(([px, py]) => [
+            x + (px - tx0) * width / pixelW,
+            y + (py - ty0) * height / pixelH
+        ] as Pair) as Quad;
+    };
+    if (map) {
+        const quad = boxToWorldQuad(tableQuad, map);
+        if (!quad) { toast('坐标映射失败，请重新从画布图片载入', 'error'); return; }
+        const xs = quad.map(p => p[0]), ys = quad.map(p => p[1]);
+        x = Math.min(...xs); y = Math.min(...ys);
+        width = Math.max(40, Math.max(...xs) - x);
+        height = Math.max(40, Math.max(...ys) - y);
+        fontScale = map.natW / Math.max(1, w.srcCanvas.width);
+    } else {
+        width = Math.min(state.model.canvas.w * 0.82, 960);
+        height = Math.min(state.model.canvas.h * 0.7, width * pixelH / pixelW);
+        if (height < 80) {
+            height = 80;
+            width = Math.min(state.model.canvas.w * 0.82, 80 * pixelW / pixelH);
+        }
+        x = (state.model.canvas.w - width) / 2;
+        y = (state.model.canvas.h - height) / 2;
+        fontScale = height / pixelH;
+    }
+    const visual = medianOcrVisual();
+    const spec = ocrTableToSpec(tr, { ...visual, fontSize: Math.round(visual.fontSize * fontScale) });
+    const baseZ = map ? map.imgEl.zIndex : nextZIndex();
+    const el = buildElement('table', Math.round(x * 100) / 100, Math.round(y * 100) / 100);
+    el.w = Math.round(width * 100) / 100;
+    el.h = Math.round(height * 100) / 100;
+    el.table = spec;
+    el.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: true });
+    el.zIndex = baseZ + 1;
+    el.name = `OCR · 表格 ${tr.nRows}×${tr.nCols}`;
+    const created: CanvasElement[] = [el];
+
+    // 表格外文字（标题 / 日期 / 备注等）：按识别段落与视觉样式原位还原为可编辑文本层
+    const tableItemIdx = new Set<number>();
+    tr.matrix.forEach(row => row.forEach(c => { if (c.origIdx >= 0) tableItemIdx.add(c.origIdx); }));
+    w.rec.items.forEach((it, idx) => {
+        const cx = it.rcx ?? 0, cy = it.rcy ?? 0;
+        if (cx >= tx0 - 4 && cx <= tx1 + 4 && cy >= ty0 - 4 && cy <= ty1 + 4) tableItemIdx.add(idx);
+    });
+    for (const para of w.paragraphs) {
+        if (!para.text.trim() || para.itemIndices.some(i => tableItemIdx.has(i))) continue;
+        const q = mapQuadToWorld(para.quad);
+        if (!q) continue;
+        const pv = { ...para.visual, fontSize: Math.max(8, Math.round(para.visual.fontSize * fontScale)) };
+        created.push(createTextEl(q, toHalfWidth(para.text), pv, baseZ + 1));
+    }
+    state.model.elements.push(...created);
+    sanitizeTextZ();
+    setSelection(created.map(e => e.id));
+    renderAll(); updateUI(); commit();
+    toast(`已导入 ${tr.nRows} 行 × ${tr.nCols} 列原生可编辑表格及 ${created.length - 1} 段表格外文字，Ctrl+Z 可整体撤销`, 'success');
+}
+
+function sanitizeTextZ(): void {
+    // 保持与整数字段兼容：结果统一落在参与图片上方一个整数层
+    const max = Math.max(...state.model.elements.map(e => e.zIndex), 0);
+    const created = state.model.elements.filter(e => e.name.startsWith('OCR · '));
+    created.forEach(e => { e.zIndex = max + 1; });
+}
+
+export interface CadImportOptions {
+    /** OCR 工作图像素坐标 → 画布世界坐标 */
+    mapPt: (x: number, y: number) => Pair;
+    /** 世界单位 / OCR 图像素 */
+    scale: number;
+    zIndex: number;
+    groupId?: string;
+}
+
+/**
+ * CAD 矢量结果 → Canvas Studio 原生可编辑元素：
+ * 线段（实线/虚线/斜线）、闭合矩形、圆、OCR 工程标注文字；
+ * 全部共享一个 groupId，导入后 Ctrl+Shift+G 一次解组即可逐个编辑形状与文字。
+ */
+export function buildCadCanvasElements(
+    cad: OcrCadResult, ocrItems: readonly OcrRecItem[], opts: CadImportOptions
+): CanvasElement[] {
+    const gid = opts.groupId || uid('cad');
+    const lineW = Math.max(1, Math.min(4, 1.8 * opts.scale));
+    const created: CanvasElement[] = [];
+    const attach = (el: CanvasElement): void => {
+        el.groupId = gid;
+        el.zIndex = opts.zIndex;
+        created.push(el);
+    };
+
+    for (const ln of cad.lines) {
+        const p1 = opts.mapPt(ln.x1, ln.y1), p2 = opts.mapPt(ln.x2, ln.y2);
+        const dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+        const len = Math.hypot(dx, dy);
+        if (len < 1) continue;
+        const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+        const el = buildElement('line', round2(p1[0]), round2(p1[1] - lineW / 2));
+        el.w = round2(len); el.h = round2(lineW);
+        el.rotation = angle; el.pivotX = 0; el.pivotY = 0.5;
+        el.line = makeLine({
+            style: ln.style === 'dashed' ? 'dashed' : 'solid',
+            width: lineW, color: ln.style === 'dashed' ? '#d97706' : '#0f172a', wavyAmp: 5
+        });
+        el.fill = makeFill({ mode: 'solid', color: '#0f172a', enabled: false });
+        const dir = ln.kind === 'D' ? `斜线 ${ln.angleDeg}°` : ln.kind === 'H' ? '水平' : '垂直';
+        el.name = `CAD · ${dir}${ln.style === 'dashed' ? '虚线' : '实线'}`;
+        attach(el);
+    }
+
+    for (const r of cad.rects) {
+        const a = opts.mapPt(r.x, r.y), b = opts.mapPt(r.x + r.w, r.y + r.h);
+        const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]);
+        const w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
+        if (w < 2 || h < 2) continue;
+        const el = buildElement('rect', round2(x), round2(y));
+        el.w = round2(w); el.h = round2(h);
+        el.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: false });
+        el.stroke = makeStroke({ color: '#059669', width: lineW, style: 'solid', align: 'center' });
+        el.name = 'CAD · 闭合矩形';
+        attach(el);
+    }
+
+    for (const cir of cad.circles) {
+        const c = opts.mapPt(cir.cx, cir.cy);
+        const r = Math.max(1, cir.r * opts.scale);
+        const el = buildElement('circle', round2(c[0] - r), round2(c[1] - r));
+        el.w = round2(r * 2); el.h = round2(r * 2);
+        el.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: false });
+        el.stroke = makeStroke({ color: '#e11d48', width: lineW, style: 'solid', align: 'center' });
+        el.name = 'CAD · 圆孔';
+        attach(el);
+    }
+
+    for (const it of ocrItems) {
+        if (it.dropped) continue;
+        const text = toHalfWidth(it.normText || it.text || '').trim();
+        if (!text) continue;
+        const quad = it.unclipQuad.map(([x, y]) => opts.mapPt(x, y)) as Quad;
+        const visual: OcrVisualStyle = it.visual || {
+            textColor: cad.isDarkBg ? '#f8fafc' : '#1e293b',
+            bgColor: '#ffffff', fontSize: Math.max(10, (it.h || 14) * 0.85),
+            fontWeight: 400, inkDensity: 0.2
+        };
+        const fontSize = Math.max(8, Math.round(visual.fontSize * opts.scale));
+        const el = createTextEl(quad, text, { ...visual, fontSize }, opts.zIndex);
+        el.name = `CAD · ${text.slice(0, 18)}`;
+        attach(el);
+    }
+    return created;
+}
+
+/** 导入方式 5：将 CAD 识别结果完整导入为原生可编辑矢量元素（Ctrl+Shift+G 解组编辑） */
+export function importOcrCadToCanvas(): void {
+    const cad = w.cad;
+    if (!cad) { toast('当前图片未提取到 CAD 矢量图元', 'error'); return; }
+    const map = sourceMapping();
+    const srcW = Math.max(1, w.srcCanvas.width), srcH = Math.max(1, w.srcCanvas.height);
+    let mapPt: (x: number, y: number) => Pair;
+    let scale: number;
+    let baseZ: number;
+    if (map) {
+        scale = map.natW / srcW;
+        mapPt = (x, y) => {
+            const ox = map.sx + x / srcW * map.sw;
+            const oy = map.sy + y / srcH * map.sh;
+            const p = elementLocalToWorld(map.imgEl, ox / map.natW * map.imgEl.w, oy / map.natH * map.imgEl.h);
+            return [p.x, p.y];
+        };
+        baseZ = map.imgEl.zIndex;
+    } else {
+        const fit = Math.min(state.model.canvas.w * 0.9 / srcW, state.model.canvas.h * 0.9 / srcH, 1.5);
+        scale = fit;
+        const ox = (state.model.canvas.w - srcW * fit) / 2;
+        const oy = (state.model.canvas.h - srcH * fit) / 2;
+        mapPt = (x, y) => [ox + x * fit, oy + y * fit];
+        baseZ = nextZIndex() - 1;
+    }
+    const created = buildCadCanvasElements(cad, cadTextItems(), { mapPt, scale, zIndex: baseZ + 1 });
+    if (!created.length) { toast('没有可导入的 CAD 图元', 'error'); return; }
+    state.model.elements.push(...created);
+    setSelection(created.map(e => e.id));
+    renderAll(); updateUI(); commit();
+    toast(`已导入 ${created.length} 个原生可编辑 CAD 元素（${cad.diagCount} 斜线 · ${cad.rects.length} 矩形 · ${cad.circles.length} 圆 · ${cad.annotations.length} 标注），Ctrl+Shift+G 解组后可逐个编辑文字与形状`, 'success');
+}
+
+/** 导入方式 2：原图擦字并原位替换文本（仅画布选中的 image 元素） */
+export async function importOcrEraseAndReplace(): Promise<void> {
+    const keep = w.rec.items.filter(it => !it.dropped && it.text.trim());
+    if (!w.sourceElId || !keep.length) { toast('请先从画布选中一张图片并完成识别', 'error'); return; }
+    if (!lastLoadedImg || !lastLoadedUrl) { toast('原图资源未就绪，请重新载入', 'error'); return; }
+    const map = sourceMapping();
+    if (!map) { toast('未找到原图元素', 'error'); return; }
+    const img = lastLoadedImg;
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext('2d')!.drawImage(img, 0, 0);
+    const sx = map.sx, sy = map.sy, sScaleX = map.sw / w.srcCanvas.width, sScaleY = map.sh / w.srcCanvas.height;
+    const quads = keep.map(it => it.unclipQuad.map(([x, y]) => [
+        sx + x * sScaleX, sy + y * sScaleY
+    ] as Pair) as Quad);
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    const erased = eraseTextRegions(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, quads);
+    const outImg = ctx.createImageData(c.width, c.height);
+    outImg.data.set(erased);
+    ctx.putImageData(outImg, 0, 0);
+    const newAssetId = `ocr_erased_${Date.now().toString(36)}`;
+    const ok = await putAsset(newAssetId, c.toDataURL('image/png'));
+    if (!ok) toast('擦字底图已写入内存，IndexedDB 持久化可能受限', 'info');
+    const el = map.imgEl;
+    el.image = {
+        ...el.image!, assetId: newAssetId,
+        originalAssetId: el.image!.originalAssetId || el.image!.assetId
+    };
+    // 在原图上方生成原生文本图层
+    const created: CanvasElement[] = [];
+    for (const it of keep) {
+        const q = boxToWorldQuad(it.unclipQuad, map);
+        if (!q) continue;
+        const visual: OcrVisualStyle = it.visual || { textColor: '#111827', bgColor: '#ffffff', fontSize: 16, fontWeight: 400, inkDensity: 0.2 };
+        const te = createTextEl(q, toHalfWidth(it.text), visual, el.zIndex + created.length + 1);
+        created.push(te);
+    }
+    created.forEach(te => { te.zIndex = el.zIndex + 1; });
+    state.model.elements.push(...created);
+    setSelection([el.id, ...created.map(e => e.id)]);
+    renderAll(); updateUI(); commit();
+    toast(`已擦除原图文字并替换 ${created.length} 个原生文本层，Ctrl+Z 一键还原`, 'success');
+}
+
+export function ocrOutputText(tab: OcrWorkState['outTab']): string {
+    if (!w.post) return '';
+    return tab === 'cad' ? w.post.plainText
+        : tab === 'text' ? w.post.plainText
+        : tab === 'md' ? (w.post.tableResult?.mdTable || w.post.markdown)
+        : tab === 'csv' ? (w.post.tableResult ? w.post.tableResult.csvText.replace(/^\uFEFF/, '') : '')
+        : tab === 'table' ? (w.post.tableResult?.csvText || '')
+        : tab === 'redact' ? w.post.redactedText : w.post.jsonText;
+}
+
+export async function copyOcrText(tab: OcrWorkState['outTab'] = w.outTab): Promise<void> {
+    const text = ocrOutputText(tab);
+    if (!text) { toast('暂无可复制文本', 'error'); return; }
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+        const ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); ta.remove();
+    }
+    toast('已复制识别文本', 'success');
+}
+
+export function downloadOcrText(tab: OcrWorkState['outTab'] = w.outTab): void {
+    const text = ocrOutputText(tab);
+    if (!text) { toast('暂无可导出文本', 'error'); return; }
+    const ext = tab === 'json' ? 'json' : tab === 'md' ? 'md'
+        : tab === 'csv' || tab === 'table' ? 'csv' : 'txt';
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `ocr_${w.sampleId || 'image'}_${tab}.${ext}`;
+    a.click(); URL.revokeObjectURL(url);
+    toast(`已导出 .${ext} 文件`, 'success');
+}
+
+/** 画布拖框局部区域截图识别 */
+export function startOcrRegionCapture(): void {
+    closeOcrModal();
+    if (regionCleanup) { regionCleanup(); regionCleanup = null; }
+    const stage = elById('stage');
+    const canvas = elById('canvas');
+    if (!stage || !canvas) return;
+    const box = document.createElement('div');
+    box.className = 'ocr-region-marquee';
+    stage.appendChild(box);
+    let x0 = 0, y0 = 0, active = false;
+    const onDown = (e: PointerEvent) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        const r = stage.getBoundingClientRect();
+        x0 = e.clientX - r.left; y0 = e.clientY - r.top;
+        active = true;
+        box.style.display = 'block';
+        box.style.left = `${x0}px`; box.style.top = `${y0}px`; box.style.width = '0px'; box.style.height = '0px';
+    };
+    const onMove = (e: PointerEvent) => {
+        if (!active) return;
+        e.preventDefault(); e.stopPropagation();
+        const r = stage.getBoundingClientRect();
+        const x1 = e.clientX - r.left, y1 = e.clientY - r.top;
+        box.style.left = `${Math.min(x0, x1)}px`; box.style.top = `${Math.min(y0, y1)}px`;
+        box.style.width = `${Math.abs(x1 - x0)}px`; box.style.height = `${Math.abs(y1 - y0)}px`;
+    };
+    const onUp = (e: PointerEvent) => {
+        if (!active) return;
+        active = false;
+        const r = stage.getBoundingClientRect();
+        const x1 = e.clientX - r.left, y1 = e.clientY - r.top;
+        const l = Math.min(x0, x1), t = Math.min(y0, y1), bw = Math.abs(x1 - x0), bh = Math.abs(y1 - y0);
+        cleanup();
+        if (bw < 20 || bh < 20) return;
+        // 从渲染后的画布节点抓取选区（保持滚动与缩放后的真实像素）
+        const srcNodes = Array.from(canvas.children) as HTMLElement[];
+        const out = document.createElement('canvas');
+        out.width = Math.round(bw); out.height = Math.round(bh);
+        const octx = out.getContext('2d')!;
+        octx.fillStyle = '#ffffff'; octx.fillRect(0, 0, out.width, out.height);
+        // 使用 html2canvas 不可用，改为从 SVG/Canvas 元素逐一绘制选区
+        for (const node of srcNodes) {
+            const nr = node.getBoundingClientRect();
+            const dx = nr.left - r.left, dy = nr.top - r.top;
+            const sx = Math.max(0, l - dx), sy = Math.max(0, t - dy);
+            const sw = Math.min(nr.width - sx, bw), sh = Math.min(nr.height - sy, bh);
+            if (sw <= 0 || sh <= 0) continue;
+            const cv = node.querySelector<HTMLCanvasElement>('canvas');
+            if (cv && cv.width && cv.height) {
+                octx.drawImage(cv, sx / nr.width * cv.width, sy / nr.height * cv.height,
+                    sw / nr.width * cv.width, sh / nr.height * cv.height,
+                    sx - l, sy - t, sw, sh);
+            }
+        }
+        openOcrModal();
+        setSourceCanvas(out);
+        void runOcrPipeline();
+        toast('已截取选区并载入 OCR 工作台', 'success');
+    };
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') cleanup(); };
+    function cleanup(): void {
+        stage!.removeEventListener('pointerdown', onDown, true);
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onUp, true);
+        window.removeEventListener('keydown', onKey, true);
+        box.remove();
+        regionCleanup = null;
+    }
+    stage.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('keydown', onKey, true);
+    regionCleanup = cleanup;
+    toast('在画布上拖拽框选要识别的局部区域（Esc 取消）', 'info');
+}
+
+// ---------------------------------------------------------------------------
+// 7. 事件绑定与本地模型挂载
+// ---------------------------------------------------------------------------
+let eventsBound = false;
+
+function bindOcrEventsOnce(): void {
+    if (eventsBound) return;
+    eventsBound = true;
+    const modal = elById('ocrModal');
+    if (!modal) return;
+    // 使用 window.resize 而非 ResizeObserver：避免画布尺寸变化引发观察器回调循环告警
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+        if (!w.open) return;
+        clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => drawOcrPreview(), 120);
+    });
+    modal.addEventListener('click', e => {
+        if (e.target === modal) closeOcrModal();
+    });
+
+    // 档位切换
+    modal.querySelectorAll<HTMLElement>('.ocr-tier-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const t = btn.dataset.tier!;
+            if (t === 'auto') { w.tierMode = 'auto'; await pickTierForImage(); }
+            else { w.tierMode = 'manual'; w.tier = t as OcrTier; }
+            log(`[档位] ${w.tierMode === 'auto' ? '智能' : '手动'} → ${TIER_INFO[w.tier].label}`);
+            updateModelStatus();
+            await runOcrPipeline();
+        });
+    });
+    modal.querySelectorAll<HTMLElement>('.ocr-sample-btn').forEach(btn => {
+        btn.addEventListener('click', () => loadOcrSample(btn.dataset.sample!));
+    });
+    elById('ocrRunBtn')?.addEventListener('click', () => void runOcrPipeline());
+    elById('ocrUploadBtn')?.addEventListener('click', () => elById<HTMLInputElement>('ocrFileInput')?.click());
+    elById<HTMLInputElement>('ocrFileInput')?.addEventListener('change', e => {
+        const f = (e.target as HTMLInputElement).files?.[0];
+        if (f) void loadOcrImage(f);
+        (e.target as HTMLInputElement).value = '';
+    });
+    elById('ocrFromCanvasBtn')?.addEventListener('click', () => void loadOcrFromSelectedImage());
+    elById('ocrRegionBtn')?.addEventListener('click', () => startOcrRegionCapture());
+    elById('ocrOverlayImportBtn')?.addEventListener('click', () => importOcrTextOverlay());
+    elById('ocrTableImportBtn')?.addEventListener('click', () => importOcrTableOverlay());
+    elById('ocrEraseImportBtn')?.addEventListener('click', () => void importOcrEraseAndReplace());
+    elById('ocrCadImportBtn')?.addEventListener('click', () => importOcrCadToCanvas());
+    elById('ocrFlipBoxBtn')?.addEventListener('click', async () => {
+        const it = w.rec.items[w.selectedIdx];
+        const box = w.det.boxes.find(b => b.id === it?.id);
+        if (!it || !box) return;
+        box.forcedDir = it.rotated
+            ? (it.orientLabel === 'cw' ? 'ccw' : 'cw')
+            : (it.orientLabel === 'flip180' ? 'none' : 'flip180');
+        await rerunSingleOcrBox(box.id);
+        runStage3();
+        renderOcrWorkbench();
+        toast(`已翻转框 #${box.id} 方向并重新识别`, 'success');
+    });
+    elById('ocrCopyBtn')?.addEventListener('click', () => void copyOcrText());
+    elById('ocrDownloadBtn')?.addEventListener('click', () => downloadOcrText());
+    elById('ocrMergeParas')?.addEventListener('change', e => { w.mergeParagraphs = (e.target as HTMLInputElement).checked; });
+    elById('ocrRecursive')?.addEventListener('change', e => { w.recursiveEnabled = (e.target as HTMLInputElement).checked; });
+
+    // 风琴折叠：默认全部收起，点击展开对应阶段，再次点击收起，把空间让给识别结果
+    modal.querySelectorAll<HTMLElement>('.ocr-stage-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const stage = Number(btn.dataset.stage) as 1 | 2 | 3;
+            w.activeStage = w.activeStage === stage ? null : stage;
+            renderOcrWorkbench();
+        });
+    });
+    modal.querySelectorAll<HTMLElement>('.ocr-layer-btn').forEach(btn => {
+        btn.addEventListener('click', () => { w.activeLayer = btn.dataset.layer as typeof w.activeLayer; renderOcrWorkbench(); });
+    });
+    modal.querySelectorAll<HTMLElement>('.ocr-out-tab').forEach(btn => {
+        btn.addEventListener('click', () => { w.outTab = btn.dataset.out as typeof w.outTab; renderOcrWorkbench(); });
+    });
+    modal.querySelectorAll<HTMLElement>('.ocr-quick-mode[data-mode]').forEach(btn => {
+        btn.addEventListener('click', () => { w.quickMode = btn.dataset.mode as typeof w.quickMode; renderOcrWorkbench(); });
+    });
+    ['chkOcrPoly', 'chkOcrUnclip', 'chkOcrOrder', 'chkOcrCols', 'chkOcrTable', 'chkOcrCad'].forEach(id => {
+        elById<HTMLInputElement>(id)?.addEventListener('change', () => {
+            w.showPoly = !!elById<HTMLInputElement>('chkOcrPoly')?.checked;
+            w.showUnclip = !!elById<HTMLInputElement>('chkOcrUnclip')?.checked;
+            w.showOrder = !!elById<HTMLInputElement>('chkOcrOrder')?.checked;
+            w.showCols = !!elById<HTMLInputElement>('chkOcrCols')?.checked;
+            w.showTable = !!elById<HTMLInputElement>('chkOcrTable')?.checked;
+            w.showCad = !!elById<HTMLInputElement>('chkOcrCad')?.checked;
+            drawOcrPreview();
+        });
+    });
+    elById('ocrZoomIn')?.addEventListener('click', () => { w.zoom = Math.min(2.5, w.zoom + 0.2); drawOcrPreview(); });
+    elById('ocrZoomOut')?.addEventListener('click', () => { w.zoom = Math.max(0.4, w.zoom - 0.2); drawOcrPreview(); });
+    elById<HTMLInputElement>('ocrSearch')?.addEventListener('input', e => { w.quickSearch = (e.target as HTMLInputElement).value; renderOcrResults(); });
+
+    // 检测结果点击选择 / 快速列表双向定位
+    elById('ocrMainCanvas')?.addEventListener('click', e => {
+        const cv = e.currentTarget as HTMLCanvasElement;
+        const r = cv.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width * cv.width;
+        const y = (e.clientY - r.top) / r.height * cv.height;
+        const hit = w.rec.items.findIndex(it => pointInQuadSimple(x, y, it.unclipQuad));
+        if (hit >= 0) focusOcrBox(hit, false);
+    });
+    elById('ocrQuickList')?.addEventListener('click', e => {
+        const row = (e.target as Element).closest<HTMLElement>('[data-idx]');
+        if (row) focusOcrBox(Number(row.dataset.idx));
+    });
+    elById('ocrQuickFull')?.addEventListener('click', e => {
+        const row = (e.target as Element).closest<HTMLElement>('[data-idx]');
+        if (row) focusOcrBox(Number(row.dataset.idx));
+    });
+    elById('ocrEntityChips')?.addEventListener('click', e => {
+        const chip = (e.target as Element).closest<HTMLElement>('[data-val]');
+        if (!chip) return;
+        const val = chip.dataset.val || '';
+        const hit = w.rec.items.findIndex(it => (it.text || '').includes(val) || toHalfWidth(it.text || '').includes(val));
+        if (hit >= 0) focusOcrBox(hit);
+    });
+
+    // 三阶段参数滑块
+    const bindRange = (id: string, valId: string, apply: (v: number) => void, rerunDet = false) => {
+        const input = elById<HTMLInputElement>(id);
+        if (!input) return;
+        input.addEventListener('input', () => {
+            const v = Number(input.value);
+            const lbl = elById(valId);
+            if (lbl) lbl.textContent = v.toFixed(id.includes('Side') || id.includes('Size') ? 0 : 2);
+            apply(v);
+        });
+        input.addEventListener('change', () => { if (rerunDet) void runOcrPipeline(); else { runStage3(); } });
+    };
+    bindRange('ocrParamLimit', 'ocrValLimit', v => { w.detParams.limit_side_len = v; }, true);
+    bindRange('ocrParamThresh', 'ocrValThresh', v => { w.detParams.thresh = v; }, true);
+    bindRange('ocrParamBoxThresh', 'ocrValBoxThresh', v => { w.detParams.box_thresh = v; }, true);
+    bindRange('ocrParamUnclip', 'ocrValUnclip', v => { w.detParams.unclip_ratio = v; }, true);
+    bindRange('ocrParamNms', 'ocrValNms', v => { w.detParams.nms_iou = v; }, true);
+    elById<HTMLInputElement>('ocrParamDilation')?.addEventListener('change', e => {
+        w.detParams.use_dilation = (e.target as HTMLInputElement).checked; void runOcrPipeline();
+    });
+    elById<HTMLInputElement>('ocrParamTinyBoost')?.addEventListener('change', e => {
+        w.detParams.tiny_boost = (e.target as HTMLInputElement).checked; void runOcrPipeline();
+    });
+    bindRange('ocrParamDrop', 'ocrValDrop', v => { w.recParams.drop_score = v; });
+    bindRange('ocrParamVert', 'ocrValVert', v => { w.recParams.vert_ratio = v; });
+    elById<HTMLSelectElement>('ocrParamDecoder')?.addEventListener('change', e => {
+        w.recParams.decoder = (e.target as HTMLSelectElement).value as typeof w.recParams.decoder;
+        void runOcrPipeline();
+    });
+    elById<HTMLInputElement>('ocrOptDeskew')?.addEventListener('change', e => { w.postParams.deskew = (e.target as HTMLInputElement).checked; runStage3(); });
+    elById<HTMLInputElement>('ocrOptXycut')?.addEventListener('change', e => { w.postParams.xycut = (e.target as HTMLInputElement).checked; runStage3(); });
+    elById<HTMLInputElement>('ocrOptHyphen')?.addEventListener('change', e => { w.postParams.merge_hyphen = (e.target as HTMLInputElement).checked; runStage3(); });
+    elById<HTMLInputElement>('ocrOptHalfwidth')?.addEventListener('change', e => { w.postParams.norm_fullwidth = (e.target as HTMLInputElement).checked; runStage3(); });
+
+    // 本地模型挂载（永久保存到 IndexedDB/OPFS）
+    elById('ocrMountBtn')?.addEventListener('click', () => {
+        const picker = elById<HTMLInputElement>('ocrMountInput');
+        if (picker) picker.multiple = true, picker.click();
+    });
+    elById<HTMLInputElement>('ocrMountInput')?.addEventListener('change', async e => {
+        const files = Array.from((e.target as HTMLInputElement).files || []);
+        (e.target as HTMLInputElement).value = '';
+        if (!files.length) return;
+        const tier = w.tier;
+        let saved = 0;
+        for (const f of files) {
+            if (f.name.toLowerCase().endsWith('.onnx')) {
+                const isDet = /det/i.test(f.name);
+                await saveOcrModel(tier, isDet ? 'det' : 'rec', await f.arrayBuffer());
+                saved++;
+            } else if (f.name.toLowerCase().includes('dict') || f.name.toLowerCase().endsWith('.txt')) {
+                const text = await f.text();
+                await saveOcrModel(tier, 'dict', text);
+                if (tier !== 'tiny') await saveOcrModel('tiny', 'dict', text);
+                saved++;
+            }
+        }
+        if (saved) {
+            toast(`已将 ${saved} 个文件持久化保存到本地缓存，永久离线可用`, 'success');
+            await runOcrPipeline();
+        } else toast('未识别到 .onnx 或字典文件', 'error');
+    });
+    elById('ocrReleaseBtn')?.addEventListener('click', async () => {
+        if (workerReady) await sendWorker({ type: 'release' });
+        activeTier = null; activeDict = [];
+        setStatus('已释放 WASM 会话内存');
+        toast('已释放 OCR 模型会话', 'info');
+    });
+
+    // 拖拽 / Ctrl+V 粘贴截图
+    const vp = elById('ocrViewport');
+    if (vp) {
+        vp.addEventListener('dragover', ev => { ev.preventDefault(); });
+        vp.addEventListener('drop', ev => {
+            ev.preventDefault();
+            const f = ev.dataTransfer?.files?.[0];
+            if (f) void loadOcrImage(f);
+        });
+    }
+    document.addEventListener('paste', ev => {
+        if (!w.open) return;
+        const items = ev.clipboardData?.items;
+        if (!items) return;
+        for (const it of Array.from(items)) {
+            if (it.type.startsWith('image/')) {
+                const f = it.getAsFile();
+                if (f) { ev.preventDefault(); void loadOcrImage(f); }
+                break;
+            }
+        }
+    });
+}
+
+function pointInQuadSimple(px: number, py: number, q: readonly Pair[]): boolean {
+    let inside = false;
+    for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
+        const [xi, yi] = q[i], [xj, yj] = q[j];
+        if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-9) + xi)) inside = !inside;
+    }
+    return inside;
+}
+
+function scrollQuickTo(idx: number): void {
+    const row = elById<HTMLElement>('ocrQuickList')?.querySelector<HTMLElement>(`[data-idx="${idx}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+/** 点击右侧结果时：若对应文本框不在左侧可视范围，自动平滑滚动到该框居中 */
+function scrollOcrCanvasToBox(idx: number): void {
+    const vp = elById<HTMLDivElement>('ocrViewport');
+    const cv = elById<HTMLCanvasElement>('ocrMainCanvas');
+    const it = w.rec.items[idx];
+    if (!vp || !cv || !it || !w.srcCanvas.width || !w.srcCanvas.height) return;
+    const sx = cv.clientWidth / w.srcCanvas.width;
+    const sy = cv.clientHeight / w.srcCanvas.height;
+    const bb = bboxOfQuad(it.unclipQuad);
+    const cx = (bb.x0 + bb.x1) / 2 * sx;
+    const cy = (bb.y0 + bb.y1) / 2 * sy;
+    const bw = Math.max(24, bb.w * sx), bh = Math.max(24, bb.h * sy);
+    const pad = 12; // 与 .ocr-viewport padding 保持一致
+    const canvasLeft = Math.max(pad, (vp.clientWidth - cv.clientWidth) / 2);
+    const boxL = canvasLeft + cx - bw / 2, boxR = canvasLeft + cx + bw / 2;
+    const boxT = pad + cy - bh / 2, boxB = pad + cy + bh / 2;
+    const margin = Math.min(60, vp.clientHeight * 0.1);
+    const inView = boxL >= vp.scrollLeft + margin && boxR <= vp.scrollLeft + vp.clientWidth - margin
+        && boxT >= vp.scrollTop + margin && boxB <= vp.scrollTop + vp.clientHeight - margin;
+    if (inView) return;
+    const left = Math.max(0, canvasLeft + cx - vp.clientWidth / 2);
+    const top = Math.max(0, pad + cy - vp.clientHeight / 2);
+    vp.scrollTo({ left, top, behavior: 'smooth' });
+}
+
+/** 统一聚焦某个识别框：选中高亮 + 右侧列表定位 + 左侧画布按需自动滚动 */
+function focusOcrBox(idx: number, scrollCanvas = true): void {
+    if (idx < 0 || idx >= w.rec.items.length) return;
+    w.selectedIdx = idx;
+    renderOcrWorkbench();
+    scrollQuickTo(idx);
+    if (scrollCanvas) scrollOcrCanvasToBox(idx);
+}
+
+/** 暴露给入口/动作层使用的缓存引用设置 */
+export function primeOcrImageCache(url: string, img: HTMLImageElement): void {
+    lastLoadedUrl = url; lastLoadedImg = img;
+}

@@ -8,20 +8,21 @@ import { copyHexColor } from './copy-color';
 import { marqueeContainsOnly } from './marquee';
 import { openCanvasContextMenu } from './contextmenu';
 import { getEl, selectedEls, sortedElements, buildElement, makeLine, makeCurve, curveSegPts, cubicAt, splitCubic, curveNodeHasIn, curveNodeHasOut, curveLocalBox, curveNodesBox } from './model';
-import { lineHeightFor } from './style';
+import { defaultLineColor, lineHeightFor } from './style';
 import { syncElement, syncElementTransform, syncElementsTransform, renderAll, applySelectionClasses, syncTransform, rememberTextAutoMode, applyAutoSize } from './render';
 import { isCornerResize, scaleTextMetrics, textResizeScale } from './text-resize';
-import { commit } from './history';
+import { commit, scheduleCommit } from './history';
 import { viewportRect, setZoom, showFitFloat } from './view';
 import { getAABB, pivotWorld, selectionAABB, setPivot, elementFrameToWorld, elementWorldToLocal } from './geometry';
-import { beginMirrorAxis, updateMirrorAxis, finishMirrorAxis, cancelMirror, previewMirrorSnap } from './mirror';
+import { beginMirrorAxis, captureMirrorEnd, updateMirrorAxis, finishMirrorAxis, cancelMirror, previewMirrorSnap } from './mirror';
 import { setSelection, deselectAll, toggleSelection, setTransformMode } from './selection';
-import { updateUI, updatePropPanel, syncCurveFillControls } from './panel';
+import { updateUI, updatePropPanel, syncCurveFillControls, expandTransparencyPanel } from './panel';
 import { saveSettings } from './db';
 import { startTextEdit, finishTextEdit } from './richtext';
 import { resetPivot, cloneSelectedInPlace } from './elements';
 import { endRelLayer, handleLayerPick } from './layers';
 import { openCropModal } from './cropper';
+import { openPlaceImageModal } from './image-picker';
 import { bucketHitElement, bucketDetectTarget, applyBucketColor, bucketColor, setBucketColor, bucketSlotLabel, updateBucketHover, elementSlotColor } from './bucket';
 import { useColor } from './swatches';
 import { setTool, refreshStudioUI } from './tools';
@@ -38,6 +39,10 @@ import { scissorCurveAtNode } from './convert-curve';
 import { applyLightRigHandle, syncBoundRimLights } from './lighting';
 import { drawLightRig } from './lightrig';
 import { hitTestWorld, marqueeHitElement, hitTolerance } from './hit-test';
+import { tableHitTest, setTableSel, isTableEditing, finishTableCellEdit, startTableCellEdit, updateTableCursor, paintTableBucketCell } from './table';
+import { resizeTableDivider } from './table-core';
+import { isDimensionTool, dimensionPointerDown, dimensionSnap, dimensionPreviewSpec, dimensionOffsetFromPointer, dimensionRequiredPoints, commitDimensionDraft, cancelDimensionDraw, renderDimensionDraft, renderDimensionHandles, updateDimensionElement, startDimensionTextEdit, finishDimensionTextEdit } from './dimension';
+import { syncBoundDimensions } from './dimension-core';
 
 type RotateInteraction = Extract<Interaction, { kind: 'rotate' }>;
 
@@ -293,9 +298,38 @@ function drawRotateGuide(it: RotateInteraction, clientX: number, clientY: number
 /** 鼠标右键：确认并结算当前命令 */
 function confirmCurrentCommand(): boolean {
     if (confirmStyleCommand()) return true;
+    // 吸管取色 → 颜料桶上色：右键即确认流程结束，返回选择工具
+    if (state.tool === 'bucket' && state.bucketFromEyedropper) {
+        if (state.interaction) endInteraction();
+        setTool('select');
+        toast('已结束吸管上色，返回选择工具', 'success');
+        return true;
+    }
     if (state.tool === 'eyedropper') { setTool('select'); return true; }
+    if (state.tool === 'line' || state.tool === 'arrowLine') {
+        if (state.interaction && state.interaction.kind === 'linedrag') endInteraction();
+        else setTool('select');
+        return true;
+    }
     if (state.pen) { finishPen(false); return true; }
-    if (state.isTextEditing) { finishTextEdit(); commit(); return true; }
+    if (isDimensionTool(state.tool)) {
+        if (state.interaction && state.interaction.kind === 'dimdraw') {
+            const it = state.interaction;
+            if (it.pts.length >= dimensionRequiredPoints(it.tool)) {
+                commitDimensionDraft(it);
+                toast('已确认完成标注', 'success');
+            } else {
+                cancelDimensionDraw();
+                toast('已取消当前标注', 'info');
+            }
+            return true;
+        }
+        setTool('select');
+        return true;
+    }
+    if (state.dimensionEditing) { finishDimensionTextEdit(true); return true; }
+    if (isTableEditing()) { finishTableCellEdit(); commit(); return true; }
+    if (state.isTextEditing) { (finishTableCellEdit(), finishTextEdit()); commit(); return true; }
     if (state.layerPick) { endRelLayer(); return true; }
     if (state.interaction && state.interaction.kind !== 'crop') {
         endInteraction();
@@ -324,7 +358,7 @@ export function initCanvasInteraction(): void {
         e.preventDefault();
         const t = e.target as HTMLElement;
         if (!state.isTextEditing && t.closest('input, textarea, select, [contenteditable="true"]')) return;
-        if (state.mirrorPending) { cancelMirror(); return; }
+        if (state.mirrorPending || (state.interaction && state.interaction.kind === 'mirroraxis')) { cancelMirror(); return; }
         if (confirmCurrentCommand()) return;
         openCanvasContextMenu(e, pickElementAt(e.clientX, e.clientY));
     });
@@ -387,6 +421,20 @@ export function initCanvasInteraction(): void {
         }
         const el = pickElementAt(e.clientX, e.clientY);
         if (!el) return;
+        if (el.type === 'table' && el.table && !el.locked) {
+            const th = tableHitTest(el, e.clientX, e.clientY, 0);
+            if (th.kind === 'cell') {
+                if (state.selection.length !== 1) setSelection([el.id]);
+                startTableCellEdit(el, th.r, th.c, e);
+                e.preventDefault();
+            }
+            return;
+        }
+        if (el.type === 'dimension' && el.dimension && !el.locked) {
+            if (state.selection.length !== 1) setSelection([el.id]);
+            startDimensionTextEdit(el);
+            e.preventDefault(); return;
+        }
         if (el.type === 'curve' && !el.locked && handleCurveDoubleTap(el, e)) { e.preventDefault(); return; }
         handleDoubleTap(el, e);
     });
@@ -407,10 +455,17 @@ function handleDoubleTap(el: CanvasElement, e?: MouseEvent): void {
     if (el.type === 'text') startTextEdit(el, e ? { clientX: e.clientX, clientY: e.clientY } : undefined);
     else if (el.type === 'curve') {
         if (state.selection.length !== 1) setSelection([el.id]);
-        toast('双击线段插入节点，双击节点删除；右侧「节点编辑」可闭合/断开、平滑/尖角', 'success');
+        // 闭合路径双击内部（非节点/线段，已由 handleCurveDoubleTap 优先处理）：置入图片
+        if (el.curve?.closed) {
+            if (el.image) openCropModal(el.id);
+            else openPlaceImageModal(el.id, 'fill');
+        } else {
+            toast('双击线段插入节点，双击节点删除；右侧「节点编辑」可闭合/断开、平滑/尖角', 'success');
+        }
     }
     else if (el.type === 'line') toast('在右侧「线条样式」中切换实线 / 虚线 / 点线 / 波浪', 'success');
-    else openCropModal(el.id);
+    else if (el.image) openCropModal(el.id); // 已置入图片：双击继续裁剪
+    else openPlaceImageModal(el.id, 'fill'); // 无图形状：从画布已有图片或本地文件置入
 }
 /** 曲线双击：线段上加点，节点上删点 */
 function handleCurveDoubleTap(el: CanvasElement, e: MouseEvent): boolean {
@@ -469,7 +524,7 @@ function startTransparencyGuideDrag(e: PointerEvent, handle: HTMLElement): void 
     e.stopPropagation();
 }
 function startBoxSelection(e: PointerEvent): void {
-    if (state.isTextEditing) finishTextEdit();
+    if (state.isTextEditing) (finishTableCellEdit(), finishTextEdit());
     const world = clientToWorld(e.clientX, e.clientY);
     state.boxCache = sortedElements().map(el => ({ id: el.id, a: getAABB(el) }));
     state.interaction = {
@@ -520,6 +575,15 @@ function onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     if (target.closest('#viewport') && !target.matches('input, select, textarea')) commitActiveInput();
     clearAnchorHover();
+    // 沿轴镜像第二次点击：直接捕捉轴线终点，不触发物件选择/拖拽；点击面板则取消镜像
+    const mirroring = state.interaction;
+    if (mirroring && mirroring.kind === 'mirroraxis' && mirroring.phase === 'end') {
+        if (target.closest('#viewport') && !isChromeUI(target)) {
+            captureMirrorEnd(e);
+            return;
+        }
+        cancelMirror();
+    }
     // 预览模式只保留平移：左键拖动画布即可移动视口，不选中也不编辑物件
     if (state.preview && !isChromeUI(target)) {
         state.interaction = { kind: 'pan', lastX: e.clientX, lastY: e.clientY };
@@ -577,7 +641,7 @@ function onPointerDown(e: PointerEvent): void {
     }
 
     const hitEl = pickElementAt(e.clientX, e.clientY);
-    if (state.isTextEditing && (!hitEl || hitEl.id !== state.editingId)) finishTextEdit();
+    if (state.isTextEditing && (!hitEl || hitEl.id !== state.editingId)) (finishTableCellEdit(), finishTextEdit());
 
     if (state.layerPick) {
         if (hitEl) { handleLayerPick(hitEl.id); e.stopPropagation(); return; }
@@ -598,13 +662,13 @@ function onPointerDown(e: PointerEvent): void {
     }
     // 吸管：点击画布取色（不进入框选 / 拖动），缩放与平移仍由滚轮与空格保持可用
     if (state.tool === 'eyedropper') {
-        if (state.isTextEditing) finishTextEdit();
+        if (state.isTextEditing) (finishTableCellEdit(), finishTextEdit());
         void pickEyedropperAt(e);
         e.preventDefault();
         return;
     }
     if (state.tool === 'bucket') {
-        if (state.isTextEditing) finishTextEdit();
+        if (state.isTextEditing) (finishTableCellEdit(), finishTextEdit());
         const hit = bucketHitElement(e.clientX, e.clientY, e.target as HTMLElement);
         const slot = bucketDetectTarget(hit, e.clientX, e.clientY, e);
         if (e.altKey) {
@@ -622,6 +686,15 @@ function onPointerDown(e: PointerEvent): void {
             e.preventDefault(); return;
         }
         const painted = new Set<string>();
+        if (hit && hit.type === 'table' && hit.table && !hit.locked) {
+            const key = hit.id + ':cell';
+            if (paintTableBucketCell(hit, e.clientX, e.clientY, bucketColor('fill'))) {
+                painted.add(key);
+                setSelection([hit.id]);
+            }
+            state.interaction = { kind: 'tablebucket', id: hit.id, painted };
+            e.preventDefault(); return;
+        }
         if (hit && applyBucketColor(hit, slot, bucketColor(slot))) {
             painted.add(hit.id);
             setSelection([hit.id]);
@@ -630,8 +703,13 @@ function onPointerDown(e: PointerEvent): void {
         e.preventDefault(); return;
     }
     if (state.tool === 'pen') {
-        if (state.isTextEditing) finishTextEdit();
+        if (state.isTextEditing) (finishTableCellEdit(), finishTextEdit());
         penPointerDown(e);
+        e.preventDefault(); return;
+    }
+    if (state.tool === 'line' || state.tool === 'arrowLine') {
+        if (state.isTextEditing) (finishTableCellEdit(), finishTextEdit());
+        linePointerDown(e);
         e.preventDefault(); return;
     }
     if (state.tool === 'text' || state.tool === 'paragraphText') {
@@ -649,6 +727,27 @@ function onPointerDown(e: PointerEvent): void {
         }
     }
 
+    // CAD 标注工具：智能捕捉逐点拉绘
+    if (isDimensionTool(state.tool)) {
+        if (state.isTextEditing) (finishTableCellEdit(), finishTextEdit());
+        dimensionPointerDown(e);
+        e.preventDefault(); return;
+    }
+    const dimHandle = target.closest<HTMLElement>('.dimension-handle');
+    if (dimHandle) {
+        const host = target.closest<HTMLElement>('.canvas-element');
+        const el = host && getEl(host.getAttribute('data-id') || '');
+        if (el && el.type === 'dimension' && el.dimension && !el.locked) {
+            if (dimHandle.dataset.dimHandle === 'offset') {
+                state.interaction = { kind: 'dimoffset', id: el.id, start: clientToWorld(e.clientX, e.clientY), originalOffset: el.dimension.offset };
+            } else {
+                state.interaction = { kind: 'dimpoint', id: el.id, index: Number(dimHandle.dataset.index) };
+            }
+            markInteracting([el.id]);
+            setInteractionCursor('grabbing');
+            e.preventDefault(); return;
+        }
+    }
     const resizer = target.closest('.resizer');
     const rotator = target.closest('.rotator');
     const pivotH = target.closest('.pivot-handle');
@@ -656,6 +755,29 @@ function onPointerDown(e: PointerEvent): void {
     const nodeH = target.closest('.curve-node');
     const curvePath = target.closest('.curve-svg');
     let d = target.closest<HTMLElement>('.canvas-element');
+
+    if (state.tool === 'select' && hitEl && hitEl.type === 'table' && hitEl.table && !hitEl.locked &&
+        state.selection.length === 1 && state.selection[0] === hitEl.id) {
+        const tEl = hitEl;
+        const th = tableHitTest(tEl, e.clientX, e.clientY);
+        if (th.kind === 'colDivider' || th.kind === 'rowDivider') {
+            state.interaction = { kind: 'tablesize', id: tEl.id, axis: th.kind === 'colDivider' ? 'col' : 'row', index: th.index };
+            nodeMap.get(tEl.id)?.classList.add(th.kind === 'colDivider' ? 'table-resizing-x' : 'table-resizing-y');
+            markInteracting([tEl.id]);
+            setInteractionCursor(th.kind === 'colDivider' ? 'col-resize' : 'row-resize');
+            e.preventDefault(); return;
+        }
+        if (th.kind === 'cell') {
+            const sel = state.tableCellSel && state.tableCellSel.elId === tEl.id ? state.tableCellSel : null;
+            const insideSel = !!sel && th.r >= sel.r1 && th.r <= sel.r2 && th.c >= sel.c1 && th.c <= sel.c2;
+            if (e.shiftKey || insideSel) {
+                const anchor = sel ? { r: sel.r1, c: sel.c1 } : { r: th.r, c: th.c };
+                setTableSel(tEl.id, anchor.r, anchor.c, th.r, th.c);
+                state.interaction = { kind: 'tablesel', id: tEl.id, anchor };
+                e.preventDefault(); return;
+            }
+        }
+    }
 
     if (pivotH && d) {
         const el = getEl(d.getAttribute('data-id') || '');
@@ -811,11 +933,15 @@ function onPointerDown(e: PointerEvent): void {
     if (hitEl) {
         const id = hitEl.id;
         if (state.isTextEditing && state.editingId === id) return;
-        if (state.isTextEditing) finishTextEdit();
+        if (state.isTextEditing) (finishTableCellEdit(), finishTextEdit());
         if (e.altKey) {
             // Alt+拖动复制：未选中的点选后再复制，已选中的（含组合）整组复制
             if (!state.selection.includes(id)) setSelection([id]);
             if (startAltDuplicateDrag(e)) return;
+        }
+        if (hitEl.type === 'table' && hitEl.table && state.tool === 'select' && !e.altKey) {
+            const th = tableHitTest(hitEl, e.clientX, e.clientY, 0);
+            if (th.kind === 'cell') setTableSel(hitEl.id, th.r, th.c, th.r, th.c);
         }
         let secondClick = false;
         if (!e.altKey) {
@@ -859,7 +985,20 @@ function onPointerMove(e: PointerEvent | null): void {
             else updateEyedropperHover(e);
             return;
         }
-        if (state.tool === 'bucket') { clearAnchorHover(); updateBucketHover(e); return; }
+        if (state.tool === 'bucket') {
+            clearAnchorHover();
+            const hel = pickElementAt(e.clientX, e.clientY);
+            if (hel && hel.type === 'table') updateTableCursor(hel, e.clientX, e.clientY);
+            else updateTableCursor(null, e.clientX, e.clientY);
+            updateBucketHover(e);
+            return;
+        }
+        if (state.tool === 'line' || state.tool === 'arrowLine') {
+            clearAnchorHover();
+            if (isChromeUI(e.target as HTMLElement)) { clearSnapGuides(); return; }
+            linePointFromEvent(e);
+            return;
+        }
         if (state.tool === 'pen') {
             clearAnchorHover();
             // 落点前也预览捕捉特征点；指针进入面板时收起，避免标记停留在画布上
@@ -875,8 +1014,18 @@ function onPointerMove(e: PointerEvent | null): void {
             }
             return;
         }
+        if (isDimensionTool(state.tool)) {
+            if (isChromeUI(e.target as HTMLElement)) { clearSnapGuides(); return; }
+            dimensionSnap(e.clientX, e.clientY, e.altKey);
+            return;
+        }
         if (state.tool === 'select' && (e.ctrlKey || e.metaKey)) updateAnchorHover(e);
         else clearAnchorHover();
+        if (state.tool === 'select') {
+            const hel = pickElementAt(e.clientX, e.clientY);
+            if (hel && hel.type === 'table') updateTableCursor(hel, e.clientX, e.clientY);
+            else updateTableCursor(null, e.clientX, e.clientY);
+        }
         return;
     }
     if (it.kind === 'pan') {
@@ -906,6 +1055,7 @@ function onPointerMove(e: PointerEvent | null): void {
             if (distPx < 3) return;
             it.active = true;
             if (!el.transparency) el.transparency = defaultTransparency();
+            expandTransparencyPanel();
         }
         if (!el.transparency) return;
         applyDragToTransparency(el, it.start, it.current, e.shiftKey);
@@ -970,8 +1120,69 @@ function onPointerMove(e: PointerEvent | null): void {
         updateBucketHover(e);
         return;
     }
+    if (it.kind === 'tablesel') {
+        const el = getEl(it.id);
+        if (el?.table) {
+            const th = tableHitTest(el, e.clientX, e.clientY, 0);
+            if (th.kind === 'cell') setTableSel(el.id, it.anchor.r, it.anchor.c, th.r, th.c);
+        }
+        return;
+    }
+    if (it.kind === 'dimdraw') {
+        const snap = dimensionSnap(e.clientX, e.clientY, e.altKey);
+        it.current = snap.point;
+        it.snap = snap.snap;
+        const required = dimensionRequiredPoints(it.tool);
+        const offset = it.pts.length >= required ? dimensionOffsetFromPointer(dimensionPreviewSpec(it), snap.point) : -36;
+        renderDimensionDraft(dimensionPreviewSpec(it, offset || -36));
+        return;
+    }
+    if (it.kind === 'dimoffset') {
+        const el = getEl(it.id);
+        if (!el?.dimension) return;
+        const base = dimensionPreviewSpec({ kind: 'dimdraw', tool: el.dimension.kind, pts: el.dimension.pts, bindings: el.dimension.bindings || [], current: it.start, snap: null }, it.originalOffset);
+        const off = dimensionOffsetFromPointer(base, clientToWorld(e.clientX, e.clientY));
+        const spec = { ...el.dimension, offset: Math.abs(off - it.originalOffset) < 2 ? it.originalOffset : off };
+        updateDimensionElement(el, spec);
+        return;
+    }
+    if (it.kind === 'dimpoint') {
+        const el = getEl(it.id);
+        if (!el?.dimension) return;
+        const snap = dimensionSnap(e.clientX, e.clientY, e.altKey, new Set([el.id]));
+        const spec = { ...el.dimension, pts: el.dimension.pts.slice(), bindings: (el.dimension.bindings || []).slice() };
+        while (spec.pts.length <= it.index) { spec.pts.push(snap.point); spec.bindings.push(null); }
+        spec.pts[it.index] = snap.point;
+        spec.bindings[it.index] = snap.binding;
+        updateDimensionElement(el, spec);
+        return;
+    }
+    if (it.kind === 'tablesize') {
+        const el = getEl(it.id);
+        if (!el?.table) return;
+        const loc = elementWorldToLocal(el, clientToWorld(e.clientX, e.clientY));
+        const frac = it.axis === 'col' ? loc.x / el.w : loc.y / el.h;
+        el.table = resizeTableDivider(el.table, it.axis, it.index, frac);
+        syncElement(el.id);
+        updatePropPanel(el);
+        scheduleCommit(120);
+        return;
+    }
+    if (it.kind === 'tablebucket') {
+        const el = bucketHitElement(e.clientX, e.clientY, e.target as HTMLElement);
+        if (el && el.id === it.id) {
+            const key = el.id + ':' + Math.round(e.clientX) + ':' + Math.round(e.clientY);
+            if (paintTableBucketCell(el, e.clientX, e.clientY, bucketColor('fill'))) it.painted.add(key);
+        }
+        updateBucketHover(e);
+        return;
+    }
     if (it.kind === 'pendrag') {
         penDragMove(e);
+        return;
+    }
+    if (it.kind === 'linedrag') {
+        lineDragMove(e);
         return;
     }
     if (it.kind === 'mirroraxis') {
@@ -1026,6 +1237,7 @@ function onPointerMove(e: PointerEvent | null): void {
         });
         syncElementsTransform(it.items.map(o => o.id));
         syncBoundRimLights(it.items.map(o => o.id));
+        if (syncBoundDimensions(state.model.elements, el => syncElement(el.id))) renderDimensionHandles();
         if (it.items.length === 1) syncGeoInputs(getEl(it.items[0].id));
         drawMeasure();
         return;
@@ -1090,6 +1302,7 @@ function onPointerMove(e: PointerEvent | null): void {
             syncElement(el.id);
         });
         syncBoundRimLights(it.items.map(o => o.id));
+        if (syncBoundDimensions(state.model.elements, el => syncElement(el.id))) renderDimensionHandles();
         if (it.items.length === 1) syncGeoInputs(getEl(it.items[0].id));
         showSizeTooltip(e.clientX, e.clientY, Math.round(b.w * sx), Math.round(b.h * sy));
         drawMeasure();
@@ -1121,6 +1334,7 @@ function onPointerMove(e: PointerEvent | null): void {
         });
         syncElementsTransform(it.items.map(o => o.id));
         syncBoundRimLights(it.items.map(o => o.id));
+        if (syncBoundDimensions(state.model.elements, el => syncElement(el.id))) renderDimensionHandles();
         if (it.items.length === 1) syncGeoInputs(getEl(it.items[0].id));
         const singleEl = it.single ? getEl(it.items[0].id) : null;
         const shown = singleEl ? singleEl.rotation : delta;
@@ -1244,6 +1458,12 @@ function onPointerMove(e: PointerEvent | null): void {
 export function endInteraction(e?: PointerEvent): void {
     const it = state.interaction;
     if (!it || it.kind === 'crop') return;   // 裁剪框交互由裁剪器自行收尾，不提交画布历史
+    // 标注流程：松开左键只确定测量点，保留草稿等待移动定位尺寸线并右键确认；非 pointerup 收尾则取消草稿
+    if (it.kind === 'dimdraw') {
+        if (e?.type === 'pointerup') return;
+        cancelDimensionDraw();
+        return;
+    }
     if (it.kind === 'drag' && it.pendingNodeClick && e?.type === 'pointerup') {
         const p = it.pendingNodeClick;
         const el = getEl(p.id);
@@ -1269,6 +1489,19 @@ export function endInteraction(e?: PointerEvent): void {
         if (it.deleteHint) deleteGuide(it.id, true);
         commit();
         drawGuides();
+    } else if (it.kind === 'dimoffset' || it.kind === 'dimpoint') {
+        commit();
+        renderDimensionHandles();
+    } else if (it.kind === 'tablesize') {
+        commit();
+        $('viewport').style.cursor = '';
+    } else if (it.kind === 'tablesel') {
+        // 选区已在拖动过程中实时高亮，无需额外提交
+    } else if (it.kind === 'tablebucket') {
+        if (it.painted.size) {
+            commit();
+            toast(`已为表格 ${it.painted.size} 处单元格填色`, 'success');
+        }
     } else if (it.kind === 'bucketpaint') {
         if (it.painted.size) {
             const sel = state.selection.length === 1 ? getEl(state.selection[0]) : null;
@@ -1278,14 +1511,23 @@ export function endInteraction(e?: PointerEvent): void {
         }
     } else if (it.kind === 'pendrag') {
         // 钢笔取点结束：草稿仍在，等下一次点击或结束命令
+    } else if (it.kind === 'linedrag') {
+        finishLineDrag(it, e);
     } else if (it.kind === 'mirroraxis') {
-        // 镜像轴交互自行恢复 / 提交并写入历史
+        // 第一次松手只确认起点，继续保留虚线预览等待第二次点击终点
+        if (it.phase === 'start' && e?.type === 'pointerup') {
+            it.phase = 'end';
+            return;
+        }
+        if (!e || e.type === 'pointercancel') { cancelMirror(); return; }
+        // 第二次松手：镜像轴交互自行恢复 / 提交并写入历史
         finishMirrorAxis(e);
     } else if (it.kind === 'transparencydrag') {
         const el = getEl(it.id);
         if (el && !it.active && !it.hadTransparency) {
             // 轻点且原本无透明渐变：应用默认 0..100% 线性透明，避免生成 1% 硬切线
             el.transparency = defaultTransparency();
+            expandTransparencyPanel();
             syncElement(el.id);
             commit();
         } else if (it.active) {
@@ -1799,17 +2041,22 @@ function createTextFromRect(a: Point, b: Point, paragraph = false): void {
 }
 export function syncGeoInputs(el: CanvasElement | null): void {
     if (!el) return;
-    $<HTMLInputElement>('geoX').value = String(Math.round(el.x));
-    $<HTMLInputElement>('geoY').value = String(Math.round(el.y));
-    $<HTMLInputElement>('geoW').value = String(Math.round(el.w));
-    $<HTMLInputElement>('geoH').value = String(Math.round(el.type === 'line' ? lineHeightFor(el) : el.h));
-    $<HTMLInputElement>('geoR').value = String(Math.round(el.rotation));
+    const set = (id: string, value: string): void => {
+        const input = $<HTMLInputElement>(id);
+        if (document.activeElement !== input) input.value = value;
+    };
+    set('geoX', String(Math.round(el.x)));
+    set('geoY', String(Math.round(el.y)));
+    set('geoW', String(Math.round(el.w)));
+    set('geoH', String(Math.round(el.type === 'line' ? lineHeightFor(el) : el.h)));
+    set('geoR', String(Math.round(el.rotation)));
     syncPivotInputs(el);
 }
 export function syncPivotInputs(el: CanvasElement | null): void {
     if (!el) return;
-    $<HTMLInputElement>('pivotXInput').value = String(Math.round(el.pivotX * 100));
-    $<HTMLInputElement>('pivotYInput').value = String(Math.round(el.pivotY * 100));
+    const px = $<HTMLInputElement>('pivotXInput'), py = $<HTMLInputElement>('pivotYInput');
+    if (document.activeElement !== px) px.value = String(Math.round(el.pivotX * 100));
+    if (document.activeElement !== py) py.value = String(Math.round(el.pivotY * 100));
 }
 export function syncLineStyleSeg(style: LineStyle): void {
     document.querySelectorAll('#lineStyleSeg .line-style-btn').forEach(b => {
@@ -1842,4 +2089,140 @@ export function setWavyDash(dash: string): void {
     if (!['solid', 'dashed', 'dotted'].includes(dash)) return;
     syncWavyDashSeg(dash as StrokeStyle);
     updateLineStyle();
+}
+
+/* -------------------- 直线 / 箭头线工具（画布两点拖拽拉线） -------------------- */
+type LineDragInteraction = Extract<Interaction, { kind: 'linedrag' }>;
+const LINE_SNAP_IGNORE = new Set<string>();
+
+/** 直线取点：Alt 跳过吸附；Ctrl/⌘ 吸附周边特征点/中心/象限点；否则按网格吸附 */
+function linePointFromEvent(e: PointerEvent): Point {
+    const w = clientToWorld(e.clientX, e.clientY);
+    if (e.altKey) { clearSnapGuides(); return w; }
+    if (e.ctrlKey || e.metaKey) {
+        const target = nearestSnapPoint(w, SNAP_POINT_PX / state.zoom, LINE_SNAP_IGNORE);
+        if (target) {
+            drawSnapGuides(null, target);
+            return { x: target.x, y: target.y };
+        }
+    }
+    clearSnapGuides();
+    if (state.settings.grid) {
+        const g = Math.max(1, state.settings.gridSize || 20);
+        return { x: Math.round(w.x / g) * g, y: Math.round(w.y / g) * g };
+    }
+    return w;
+}
+
+/** Shift 15° 角度吸附：保持起点与长度，方向吸附到 15° 整数倍 */
+export function snapLineAngle(start: Point, cur: Point): Point {
+    const dx = cur.x - start.x, dy = cur.y - start.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return cur;
+    const step = Math.PI / 12;
+    const ang = Math.round(Math.atan2(dy, dx) / step) * step;
+    return { x: start.x + Math.cos(ang) * len, y: start.y + Math.sin(ang) * len };
+}
+
+function linePointerDown(e: PointerEvent): void {
+    const start = linePointFromEvent(e);
+    state.interaction = { kind: 'linedrag', start, current: start, arrow: state.tool === 'arrowLine' };
+    renderLineDraft();
+}
+
+function lineDragMove(e: PointerEvent): void {
+    const it = state.interaction;
+    if (!it || it.kind !== 'linedrag') return;
+    let cur = linePointFromEvent(e);
+    if (e.shiftKey) { cur = snapLineAngle(it.start, cur); clearSnapGuides(); }
+    it.current = cur;
+    const dx = cur.x - it.start.x, dy = cur.y - it.start.y;
+    const len = Math.hypot(dx, dy);
+    if (len * state.zoom > 4) showAngleTooltip(e.clientX, e.clientY, Math.atan2(dy, dx) * 180 / Math.PI);
+    else hideSizeTooltip();
+    renderLineDraft();
+}
+
+/** 草稿线绘制在 penLayer（与钢笔互斥，切换工具时 renderPenDraft 会清空） */
+export function renderLineDraft(): void {
+    const layer = $('penLayer');
+    if (!layer) return;
+    layer.textContent = '';
+    const it = state.interaction;
+    if (!it || it.kind !== 'linedrag') return;
+    const z = state.zoom, p = state.pan;
+    const X = (v: number): number => round2(v * z + p.x), Y = (v: number): number => round2(v * z + p.y);
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    const x0 = X(it.start.x), y0 = Y(it.start.y), x1 = X(it.current.x), y1 = Y(it.current.y);
+    const ln = document.createElementNS(SVG_NS, 'line');
+    ln.setAttribute('class', 'pen-rubber');
+    ln.setAttribute('x1', String(x0)); ln.setAttribute('y1', String(y0));
+    ln.setAttribute('x2', String(x1)); ln.setAttribute('y2', String(y1));
+    svg.appendChild(ln);
+    ([['start', x0, y0], ['end', x1, y1]] as const).forEach(([k, cx, cy]) => {
+        const dot = document.createElementNS(SVG_NS, 'circle');
+        dot.setAttribute('class', 'pen-node' + (k === 'start' ? ' first' : ''));
+        dot.setAttribute('cx', String(cx)); dot.setAttribute('cy', String(cy));
+        dot.setAttribute('r', '3.5');
+        svg.appendChild(dot);
+    });
+    // 箭头线草稿：终点画一个开口箭头预览
+    if (it.arrow && Math.hypot(x1 - x0, y1 - y0) > 6) {
+        const ang = Math.atan2(y1 - y0, x1 - x0);
+        const arm = 12, spread = Math.PI / 7;
+        const p1 = document.createElementNS(SVG_NS, 'line');
+        p1.setAttribute('class', 'pen-rubber');
+        p1.setAttribute('x1', String(x1)); p1.setAttribute('y1', String(y1));
+        p1.setAttribute('x2', String(round2(x1 - arm * Math.cos(ang - spread))));
+        p1.setAttribute('y2', String(round2(y1 - arm * Math.sin(ang - spread))));
+        const p2 = document.createElementNS(SVG_NS, 'line');
+        p2.setAttribute('class', 'pen-rubber');
+        p2.setAttribute('x1', String(x1)); p2.setAttribute('y1', String(y1));
+        p2.setAttribute('x2', String(round2(x1 - arm * Math.cos(ang + spread))));
+        p2.setAttribute('y2', String(round2(y1 - arm * Math.sin(ang + spread))));
+        svg.appendChild(p1); svg.appendChild(p2);
+    }
+    layer.appendChild(svg);
+}
+
+function finishLineDrag(it: LineDragInteraction, e?: PointerEvent): void {
+    let end = it.current;
+    if (e) {
+        end = linePointFromEvent(e);
+        if (e.shiftKey) end = snapLineAngle(it.start, end);
+    }
+    clearSnapGuides();
+    hideSizeTooltip();
+    state.interaction = null;
+    renderLineDraft();
+    const distPx = Math.hypot(end.x - it.start.x, end.y - it.start.y) * state.zoom;
+    const dragged = distPx >= 6;
+    // 轻点未拖动：在点击处按默认长度水平插入，兼顾快捷放置
+    let a: Point, b: Point;
+    if (dragged) {
+        a = it.start; b = end;
+    } else {
+        const half = 140;
+        a = { x: it.start.x - half, y: it.start.y };
+        b = { x: it.start.x + half, y: it.start.y };
+    }
+    const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+    const len = Math.max(1, round2(Math.hypot(b.x - a.x, b.y - a.y)));
+    const el = buildElement('line', 0, 0);
+    el.line = makeLine({
+        style: 'solid', width: el.line!.width, color: defaultLineColor(state.model.canvas.background),
+        wavyAmp: 5, endCap: it.arrow ? 'arrowSolid' : 'none'
+    });
+    el.w = len;
+    el.h = lineHeightFor(el);
+    el.rotation = round2(angle);
+    // 默认枢轴在中心 (0.5, 0.5)：把元素中心放在 a、b 中点，使旋转后线身精确连接 a→b
+    el.x = round2((a.x + b.x) / 2 - el.w / 2);
+    el.y = round2((a.y + b.y) / 2 - el.h / 2);
+    state.model.elements.push(el);
+    renderAll();
+    setSelection([el.id]);
+    commit();
+    toast(it.arrow ? '已插入箭头线' : '已插入直线', 'success');
 }

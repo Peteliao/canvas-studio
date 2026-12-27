@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Template 15 — 黑场剧场 Noir</title>
+<style>
+  :root {
+    --paper: #0A0A09;
+    --ink: #F3EEE2;
+    --muted: rgba(243,238,226,.55);
+    --line: rgba(200,165,102,.42);
+    --accent: #C8A566;
+    --accent-deep: #C8A566;
+    --serif-d: 'Bodoni Bd BT', 'Bodoni 72', 'Didot', 'Bodoni MT', Georgia, 'Times New Roman', serif;
+    --sans-d: 'Futura Md BT', 'Futura', 'Century Gothic', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: radial-gradient(95% 62% at 50% 36%, color-mix(in srgb, var(--paper) 90%, #fff) 0%, var(--paper) 55%, color-mix(in srgb, var(--paper) 62%, #000) 100%); }
+
+  /* 巨幅 Didone 刊头 */
+  .masthead { position: absolute; top: 46px; left: 0; right: 0; text-align: center; }
+  .masthead .brand { font-family: var(--serif-d); font-weight: 700; font-size: 232px; line-height: .86; letter-spacing: .01em; color: var(--ink); white-space: nowrap; text-transform: uppercase; }
+  .rule1 { position: absolute; top: 282px; left: 64px; right: 64px; height: 1px; background: var(--line); }
+  .meta { position: absolute; top: 300px; left: 64px; right: 64px; display: flex; justify-content: space-between; align-items: baseline; }
+  .meta .cat { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 15px; letter-spacing: .24em; color: rgba(243,238,226,.72); }
+  .meta .ov { font-family: var(--sans-d); font-weight: 700; font-size: 13px; letter-spacing: .26em; color: var(--accent); }
+
+  /* 居中衬线大标题 */
+  h1 { position: absolute; top: 358px; left: 0; right: 0; text-align: center; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 100px; line-height: 120px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+  h1 em { font-style: normal; color: var(--accent); }
+
+  /* 圆形画框 + 细金环 */
+  .medallion { position: absolute; left: 180px; top: 632px; width: 720px; height: 720px; }
+  .medallion .ring { position: absolute; left: -22px; top: -22px; width: 764px; height: 764px; border-radius: 50%; border: 1px solid var(--line); pointer-events: none; }
+  .medallion .ring .dm { position: absolute; left: 50%; width: 7px; height: 7px; margin-left: -3.5px; background: var(--accent); transform: rotate(45deg); }
+  .medallion .ring .dm.t { top: -4px; }
+  .medallion .ring .dm.b { bottom: -4px; }
+  .medallion .circle { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; background: #111; }
+  .medallion img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 48%; display: block; filter: contrast(1.03) saturate(.96); }
+
+  /* 画框下方文案 */
+  .caption { position: absolute; top: 1404px; left: 0; right: 0; text-align: center; }
+  .caption h2 { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 40px; line-height: 52px; letter-spacing: .04em; color: var(--ink); white-space: nowrap; }
+  .prod { margin-top: 18px; display: flex; justify-content: center; align-items: center; gap: 14px; }
+  .prod .pn { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 20px; letter-spacing: .24em; color: var(--accent); white-space: nowrap; }
+  .prod .dm { width: 5px; height: 5px; background: var(--accent); transform: rotate(45deg); flex: 0 0 auto; }
+  .prod .ps { font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 17px; letter-spacing: .16em; color: var(--muted); white-space: nowrap; }
+
+  /* 三栏卖点 */
+  .benefits { position: absolute; left: 96px; right: 96px; top: 1548px; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .benefit { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 8px; }
+  .benefit + .benefit { border-left: 1px solid color-mix(in srgb, var(--accent) 24%, transparent); }
+  .benefit .num { font-family: var(--serif-d); font-weight: 700; font-size: 21px; line-height: 28px; letter-spacing: .1em; color: var(--accent); }
+  .benefit .hook { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 25px; line-height: 34px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 18px; line-height: 26px; color: var(--muted); white-space: nowrap; }
+
+  /* 底部 */
+  .rule2 { position: absolute; top: 1706px; left: 64px; right: 64px; height: 1px; background: color-mix(in srgb, var(--accent) 26%, transparent); }
+  .foot { position: absolute; top: 1726px; left: 64px; right: 64px; display: flex; justify-content: space-between; align-items: center; }
+  .qr-wrap { display: flex; align-items: center; gap: 16px; }
+  .qr-box { width: 88px; height: 88px; position: relative; border: 1px solid color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--ink) 3%, transparent); flex: 0 0 auto; }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 13px; height: 13px; border: 0 solid var(--accent); }
+  .qr-box::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+  .qr-box::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+  .qr-box .mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--sans-d); font-weight: 700; font-size: 14px; letter-spacing: .16em; color: var(--accent); }
+  .qr-text .e { font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .28em; color: var(--accent); }
+  .qr-text .c { margin-top: 7px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 22px; line-height: 30px; letter-spacing: .06em; color: var(--ink); white-space: nowrap; }
+  .foot .edition { text-align: right; }
+  .foot .edition .a { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 14px; letter-spacing: .22em; color: var(--ink); white-space: nowrap; }
+  .foot .edition .b { margin-top: 9px; font-family: var(--sans-d); font-weight: 700; font-size: 11px; letter-spacing: .26em; color: var(--muted); white-space: nowrap; }
+</style>
+</head>
+<body data-tpl="15-noir">
+  <main class="poster">
+    <header class="masthead">
+      <div class="brand" data-slot="brand">ORIÈLE</div>
+    </header>
+    <div class="rule1"></div>
+    <div class="meta">
+      <div class="cat" data-slot="category">SKINCARE / 高定护肤</div>
+      <div class="ov" data-slot="overline">NEW SEASON / 琥珀修护系列</div>
+    </div>
+
+    <h1 data-slot="headline"></h1>
+
+    <div class="medallion">
+      <div class="ring"><span class="dm t"></span><span class="dm b"></span></div>
+      <div class="circle"><img data-slot="image" src="../assets/serum.svg" alt=""></div>
+    </div>
+
+    <section class="caption">
+      <h2 data-slot="campaignHeadline">一滴精华，稳住整夜修护</h2>
+      <div class="prod">
+        <span class="pn" data-slot="productName">琥珀修护精华液</span>
+        <span class="dm"></span>
+        <span class="ps" data-slot="productSub">角鲨烷 · 三重胜肽</span>
+      </div>
+    </section>
+
+    <section class="benefits" data-slot="benefits"></section>
+
+    <div class="rule2"></div>
+    <footer class="foot">
+      <div class="qr-wrap">
+        <div class="qr-box"><span class="mark" data-slot="qrMark">QR</span></div>
+        <div class="qr-text">
+          <div class="e" data-slot="qrLabel">MORE INFO</div>
+          <div class="c" data-slot="qrCaption">扫码了解更多</div>
+        </div>
+      </div>
+      <div class="edition">
+        <div class="a" data-slot="sideNote">ORIÈLE — SKINCARE</div>
+        <div class="b">N°01 — NOIR EDITION</div>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var d = new URLSearchParams(location.search).get('demo');
+      if (d) document.write('<script src="../configs/' + d + '.js"><\/script>');
+    })();
+  </script>
+  <script>
+    /* ===== 换产品只改这一段 ===== */
+    window.POSTER_CONFIG = window.POSTER_CONFIG || {
+      title: 'ORIÈLE · 琥珀修护精华液 · 黑场剧场版',
+      image: '../assets/serum.svg',
+      brand: 'ORIÈLE',
+      category: 'SKINCARE / 高定护肤',
+      overline: 'NEW SEASON / 琥珀修护系列',
+      headline: ['把光，', [{ t: '养进' }, { t: '皮肤里', hl: true }]],
+      productName: '琥珀修护精华液',
+      productSub: '角鲨烷 · 三重胜肽',
+      campaignHeadline: '一滴精华，稳住整夜修护',
+      sideNote: 'ORIÈLE — SKINCARE',
+      benefits: [
+        { hook: '吸收快，不黏不闷', support: '轻质油感，上脸即化' },
+        { hook: '修护屏障，换季不慌', support: '神经酰胺，稳住水油' },
+        { hook: '早晚两滴，妆前服帖', support: '一滴管设计，用量刚好' }
+      ],
+      qrLabel: 'MORE INFO',
+      qrCaption: '扫码了解更多',
+      qrMark: 'QR'
+    };
+  </script>
+  <script src="../configs/palettes.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>

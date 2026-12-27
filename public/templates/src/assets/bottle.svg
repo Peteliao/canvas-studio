@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1536" viewBox="0 0 1024 1536">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F3EDE0"/><stop offset="1" stop-color="#E2D6C1"/>
+    </linearGradient>
+    <linearGradient id="table" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#DFD2BC"/><stop offset="1" stop-color="#C9B99E"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#E9DFCC"/><stop offset=".22" stop-color="#FDFAF3"/><stop offset=".6" stop-color="#EFE6D4"/><stop offset="1" stop-color="#D3C5AC"/>
+    </linearGradient>
+    <linearGradient id="sleeve" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5E6A33"/><stop offset=".3" stop-color="#8B994F"/><stop offset=".65" stop-color="#75833F"/><stop offset="1" stop-color="#535E2C"/>
+    </linearGradient>
+    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3B3B34"/><stop offset=".5" stop-color="#23231F"/><stop offset="1" stop-color="#121210"/>
+    </linearGradient>
+    <filter id="blurL" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="26"/></filter>
+    <filter id="blurM" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+
+  <rect width="1024" height="1536" fill="url(#bg)"/>
+
+  <!-- backdrop ring -->
+  <circle cx="512" cy="760" r="330" fill="#E9E5CE" opacity=".7"/>
+  <circle cx="512" cy="760" r="330" fill="none" stroke="#C9DC4E" stroke-width="20" opacity=".6"/>
+  <circle cx="512" cy="760" r="290" fill="none" stroke="#1C1A17" stroke-width="1.5" opacity=".22" stroke-dasharray="2 11"/>
+
+  <!-- table -->
+  <rect y="1150" width="1024" height="386" fill="url(#table)"/>
+  <rect y="1150" width="1024" height="4" fill="#F8F0E1" opacity=".9"/>
+  <ellipse cx="530" cy="1162" rx="200" ry="26" fill="#5B4C38" opacity=".42" filter="url(#blurL)"/>
+
+  <!-- handle loop -->
+  <path d="M596 452 C676 452 676 540 604 540" fill="none" stroke="#1B1B18" stroke-width="20" stroke-linecap="round"/>
+  <path d="M596 452 C676 452 676 540 604 540" fill="none" stroke="#3C3C34" stroke-width="6" stroke-linecap="round" opacity=".7"/>
+
+  <!-- body -->
+  <rect x="400" y="540" width="224" height="616" rx="48" fill="url(#body)"/>
+  <rect x="400" y="560" width="224" height="34" fill="#000" opacity=".10"/>
+
+  <!-- olive sleeve -->
+  <rect x="400" y="880" width="224" height="150" fill="url(#sleeve)"/>
+  <rect x="400" y="880" width="224" height="5" fill="#C9DC4E"/>
+  <rect x="400" y="1025" width="224" height="5" fill="#C9DC4E" opacity=".85"/>
+  <text x="512" y="946" text-anchor="middle" font-family="Arial, sans-serif" font-weight="bold" font-size="24" letter-spacing="7" fill="#F4EFE2">KINETIC</text>
+  <line x1="468" y1="962" x2="556" y2="962" stroke="#F4EFE2" stroke-width="1.5" opacity=".6"/>
+  <text x="512" y="988" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" letter-spacing="4" fill="#E9E6D2" opacity=".92">INSULATED · 750 ML</text>
+
+  <!-- upper mark -->
+  <circle cx="512" cy="700" r="7" fill="#C9DC4E"/>
+  <text x="512" y="746" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" letter-spacing="6" fill="#6E675C">EVERYDAY HYDRATION</text>
+
+  <!-- highlights -->
+  <rect x="424" y="590" width="16" height="530" rx="8" fill="#FFFFFF" opacity=".6" filter="url(#soft)"/>
+  <rect x="592" y="600" width="14" height="500" rx="7" fill="#8E7F68" opacity=".18" filter="url(#blurM)"/>
+
+  <!-- cap -->
+  <rect x="422" y="412" width="180" height="170" rx="34" fill="url(#cap)"/>
+  <rect x="422" y="556" width="180" height="18" rx="6" fill="#C9DC4E"/>
+  <rect x="446" y="432" width="14" height="106" rx="7" fill="#FFFFFF" opacity=".18" filter="url(#soft)"/>
+  <ellipse cx="512" cy="414" rx="66" ry="12" fill="#2B2B26"/>
+  <rect x="480" y="398" width="64" height="20" rx="10" fill="#3D3D35"/>
+
+  <!-- bottom ring -->
+  <rect x="400" y="1128" width="224" height="22" rx="11" fill="#CFC2AA" opacity=".9"/>
+
+  <!-- motion arcs -->
+  <path d="M300 980 C270 900 268 820 296 740" fill="none" stroke="#C9DC4E" stroke-width="10" stroke-linecap="round" opacity=".92"/>
+  <path d="M724 900 C746 830 744 760 722 690" fill="none" stroke="#C9DC4E" stroke-width="10" stroke-linecap="round" opacity=".92"/>
+</svg>

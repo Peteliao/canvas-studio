@@ -1,18 +1,21 @@
-import { LEGACY_KEY, STORAGE_KEY, VERSION } from './constants';
+import { FAV_KEY, LEGACY_KEY, SELFTEST_KEY, SETTINGS_KEY, STORAGE_KEY, TEXT_LAYOUT_REV_KEY, VERSION } from './constants';
 import { state } from './state';
 import { $, appConfirm, appPrompt, downloadBlob, pickFile, toast, uid } from './utils';
 import { normalizeZ, snapshotJSON } from './model';
 import { applySnapshot, resetHistoryWithSave } from './history';
 import { idbClear, putAsset, saveSettings } from './db';
-import { ensureProjectId, persistCurrentProject, renderProjectPanels } from './projects';
+import { ensureProjectId, persistCurrentProject, renderProjectPanels, resetTransientUIState } from './projects';
 import { collectUsedAssetIds } from './project-assets';
-import { buildProjectPackage, parseProjectBytes } from './project-package';
+import { buildProjectPackage, parseProjectBytesAsync } from './project-package';
+import { syncActivePageToModel } from './page-model';
+import { runBusy } from './busy';
 import type { Settings } from './types';
 
 export async function exportConfig(): Promise<void> {
     const name = await appPrompt('请输入保存的项目名称：', '设计项目', { title: '保存项目' });
     if (!name) return;
     normalizeZ();
+    syncActivePageToModel(state.model);
     // 仅打包仍被引用的资源，避免历史图片让项目文件持续膨胀
     const assets: Record<string, string> = {};
     collectUsedAssetIds(state.model).forEach(id => { if (state.assets[id]) assets[id] = state.assets[id]; });
@@ -23,6 +26,8 @@ export async function exportConfig(): Promise<void> {
         elements: state.model.elements,
         guides: state.model.guides || [],
         components: state.model.components,
+        pages: state.model.pages,
+        activePageId: state.model.activePageId,
         assets
     };
     const safeName = name.replace(/[\\/:*?"<>|]/g, '_');
@@ -49,9 +54,10 @@ export function importConfig(): void {
 }
 
 export async function importProjectFile(file: File): Promise<void> {
+    return runBusy(async () => {
     try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const imported = parseProjectBytes(bytes, () => uid('img'));
+        const imported = await parseProjectBytesAsync(bytes, () => uid('img'));
         imported.name = imported.name || file.name.replace(/\.[^.]+$/, '') || '未命名设计';
         await ensureProjectId();
         const sourceProjectId = state.projectId;
@@ -73,6 +79,7 @@ export async function importProjectFile(file: File): Promise<void> {
         state.projectId = projectId;
         state.projectName = imported.name;
         state.settings = settings;
+        resetTransientUIState();
         if (!applySnapshot(JSON.stringify({ ...imported, assets: undefined }))) return;
         resetHistoryWithSave();
         const saved = await persistCurrentProject();
@@ -82,12 +89,16 @@ export async function importProjectFile(file: File): Promise<void> {
     } catch (e) {
         toast('无法打开文件：' + (e as Error).message, 'error');
     }
+    });
 }
 
 export async function resetToDefault(): Promise<void> {
     const ok = await appConfirm('确定要恢复默认设置吗？当前所有更改将丢失（建议先「保存项目」）。', { title: '恢复默认设置' });
     if (!ok) return;
-    try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(LEGACY_KEY); } catch { /* ignore */ }
+    try {
+        [STORAGE_KEY, LEGACY_KEY, SETTINGS_KEY, TEXT_LAYOUT_REV_KEY, FAV_KEY, SELFTEST_KEY]
+            .forEach(key => localStorage.removeItem(key));
+    } catch { /* ignore */ }
     await idbClear();
     location.reload();
 }

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Template 12 — 国际大刊 Grand Cover</title>
+<style>
+  :root {
+    --paper: #F4F0E7;
+    --ink: #15140F;
+    --muted: #6E6759;
+    --line: rgba(21,20,15,.2);
+    --accent: #D8352A;
+    --accent-deep: #B02A20;
+    --h1-size: 112px;
+    --serif-d: 'Bodoni Bd BT', 'Bodoni 72', 'Didot', 'Bodoni MT', Georgia, 'Times New Roman', serif;
+    --sans-d: 'Futura Md BT', 'Futura', 'Century Gothic', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  /* 顶部 Didone 大刊头 */
+  .masthead { position: absolute; top: 40px; left: 0; right: 0; text-align: center; }
+  .masthead .brand { font-family: var(--serif-d); font-weight: 700; font-size: 226px; line-height: .86; letter-spacing: .005em; color: var(--ink); white-space: nowrap; text-transform: uppercase; }
+  .rule-top { position: absolute; top: 250px; left: 56px; right: 56px; height: 2px; background: var(--ink); }
+  .meta { position: absolute; top: 266px; left: 56px; right: 56px; display: flex; justify-content: space-between; align-items: baseline; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 19px; letter-spacing: .16em; color: var(--ink); }
+  .meta .r { color: var(--muted); }
+
+  /* 主图 + 错位色块 */
+  .photo { position: absolute; left: 432px; top: 374px; width: 648px; height: 1088px; }
+  .photo .slab { position: absolute; left: -26px; top: 26px; width: 648px; height: 1088px; background: var(--accent); }
+  .photo .frame { position: absolute; inset: 0; overflow: hidden; background: #111; }
+  .photo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; filter: contrast(1.03) saturate(.98); }
+
+  /* 左侧封面导读 */
+  .cover { position: absolute; left: 56px; top: 396px; width: 352px; }
+  .kicker { font-family: var(--sans-d); font-weight: 700; font-size: 17px; letter-spacing: .3em; color: var(--accent); }
+  h1 { margin-top: 22px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: var(--h1-size); line-height: 1.26; letter-spacing: .005em; color: var(--ink); white-space: nowrap; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .hr { width: 56px; height: 3px; background: var(--ink); margin-top: 26px; }
+  .deck { margin-top: 20px; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 33px; line-height: 47px; color: var(--ink); white-space: nowrap; letter-spacing: .01em; }
+  .label { margin-top: 16px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 13.5px; letter-spacing: .2em; color: var(--muted); white-space: nowrap; }
+  .benefits { margin-top: 22px; }
+  .benefit { display: grid; grid-template-columns: 36px 1fr; align-items: start; padding: 13px 0 12px; border-top: 1px solid var(--line); }
+  .benefit:last-child { border-bottom: 1px solid var(--line); }
+  .benefit .num { font-family: var(--serif-d); font-weight: 700; font-size: 21px; line-height: 30px; color: var(--accent); }
+  .benefit .hook { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 25px; line-height: 31px; color: var(--ink); white-space: nowrap; letter-spacing: .01em; }
+  .benefit .sup { grid-column: 2; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 18.5px; line-height: 25px; color: var(--muted); white-space: nowrap; margin-top: 1px; }
+
+  /* 主图下方品名 */
+  .lookline { position: absolute; left: 432px; top: 1508px; display: flex; align-items: baseline; gap: 14px; }
+  .lookline .idx { font-family: var(--sans-d); font-weight: 700; font-size: 15px; letter-spacing: .26em; color: var(--accent); }
+  .lookline .pn { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 27px; letter-spacing: .04em; color: var(--ink); white-space: nowrap; }
+
+  /* 底部刊号栏 */
+  .foot { position: absolute; left: 56px; right: 56px; top: 1640px; border-top: 2px solid var(--ink); padding-top: 24px; display: flex; align-items: flex-start; gap: 18px; }
+  .qr-box { width: 104px; height: 104px; position: relative; border: 1.5px solid var(--ink); background: #FBF8F1; flex: 0 0 auto; }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 15px; height: 15px; border: 0 solid var(--accent); }
+  .qr-box::before { top: 8px; left: 8px; border-width: 2.5px 0 0 2.5px; }
+  .qr-box::after { bottom: 8px; right: 8px; border-width: 0 2.5px 2.5px 0; }
+  .qr-box .mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--sans-d); font-weight: 700; font-size: 16px; letter-spacing: .16em; color: #8A8478; }
+  .qr-text { padding-top: 6px; }
+  .qr-text .e { font-family: var(--sans-d); font-weight: 700; font-size: 13px; letter-spacing: .28em; color: var(--accent); }
+  .qr-text .c { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 25px; line-height: 32px; letter-spacing: .04em; color: var(--ink); white-space: nowrap; }
+  .foot .spacer { flex: 1; }
+  .barcode { width: 156px; height: 58px; margin-top: 22px; background: repeating-linear-gradient(90deg, var(--ink) 0 3px, transparent 3px 5px, var(--ink) 5px 6px, transparent 6px 10px, var(--ink) 10px 13px, transparent 13px 15px, var(--ink) 15px 16px, transparent 16px 20px); }
+  .issue { text-align: right; }
+  .issue .no { font-family: var(--serif-d); font-weight: 700; font-size: 62px; line-height: .9; letter-spacing: .01em; color: var(--ink); }
+  .issue .ed { margin-top: 10px; font-family: var(--sans-d); font-weight: 700; font-size: 11px; letter-spacing: .26em; color: var(--muted); white-space: nowrap; }
+  .edge { position: absolute; left: 22px; top: 1420px; writing-mode: vertical-rl; font-family: var(--sans-d); font-weight: 700; font-size: 11px; letter-spacing: .34em; color: var(--muted); white-space: nowrap; }
+</style>
+</head>
+<body data-tpl="12-grand-cover">
+  <main class="poster">
+    <header class="masthead">
+      <div class="brand" data-slot="brand">ORIÈLE</div>
+    </header>
+    <div class="rule-top"></div>
+    <div class="meta">
+      <div class="l" data-slot="overline">NEW SEASON / 琥珀修护系列</div>
+      <div class="r" data-slot="category">SKINCARE / 高定护肤</div>
+    </div>
+
+    <figure class="photo">
+      <div class="slab"></div>
+      <div class="frame"><img data-slot="image" src="../assets/serum.svg" alt=""></div>
+    </figure>
+
+    <section class="cover">
+      <div class="kicker">THE COVER STORY</div>
+      <h1 data-slot="headline"></h1>
+      <div class="hr"></div>
+      <div class="deck" data-slot="campaignHeadline">一滴精华，<br>稳住整夜修护</div>
+      <div class="label" data-slot="campaignLabel">WHY YOU'LL LOVE IT / 高定护肤</div>
+      <div class="benefits" data-slot="benefits"></div>
+    </section>
+
+    <div class="lookline">
+      <span class="idx">LOOK 01</span>
+      <span class="pn" data-slot="productName">琥珀修护精华液</span>
+    </div>
+
+    <footer class="foot">
+      <div class="qr-box"><span class="mark" data-slot="qrMark">QR</span></div>
+      <div class="qr-text">
+        <div class="e" data-slot="qrLabel">MORE INFO</div>
+        <div class="c" data-slot="qrCaption">扫码了解更多</div>
+      </div>
+      <div class="spacer"></div>
+      <div class="barcode"></div>
+      <div class="issue">
+        <div class="no">N°01</div>
+        <div class="ed">INTERNATIONAL EDITION</div>
+      </div>
+    </footer>
+
+    <div class="edge" data-slot="sideNote">ORIÈLE — SKINCARE · ISSUE 01</div>
+  </main>
+
+  <script>
+    (function () {
+      var d = new URLSearchParams(location.search).get('demo');
+      if (d) document.write('<script src="../configs/' + d + '.js"><\/script>');
+    })();
+  </script>
+  <script>
+    /* ===== 换产品只改这一段 ===== */
+    window.POSTER_CONFIG = window.POSTER_CONFIG || {
+      title: 'ORIÈLE · 琥珀修护精华液 · 国际大刊版',
+      image: '../assets/serum.svg',
+      brand: 'ORIÈLE',
+      category: 'SKINCARE / 高定护肤',
+      overline: 'NEW SEASON / 琥珀修护系列',
+      headline: ['把光，', [{ t: '养进' }], [{ t: '皮肤里', hl: true }]],
+      productName: '琥珀修护精华液',
+      campaignHeadline: ['一滴精华，', '稳住整夜修护'],
+      campaignLabel: "WHY YOU'LL LOVE IT / 高定护肤",
+      benefits: [
+        { hook: '吸收快，不黏不闷', support: '轻质油感，上脸即化' },
+        { hook: '修护屏障，换季不慌', support: '神经酰胺，稳住水油' },
+        { hook: '早晚两滴，妆前服帖', support: '一滴管设计，用量刚好' }
+      ],
+      sideNote: 'ORIÈLE — SKINCARE · ISSUE 01',
+      qrLabel: 'MORE INFO',
+      qrCaption: '扫码了解更多',
+      qrMark: 'QR'
+    };
+  </script>
+  <script src="../configs/palettes.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>

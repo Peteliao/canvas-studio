@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1536" viewBox="0 0 1024 1536">
+  <defs>
+    <radialGradient id="bg" cx=".5" cy=".3" r=".88">
+      <stop offset="0" stop-color="#26473C"/><stop offset=".55" stop-color="#142B24"/><stop offset="1" stop-color="#0A1713"/>
+    </radialGradient>
+    <linearGradient id="ped" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#204035"/><stop offset="1" stop-color="#0D1E19"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8A4514"/><stop offset=".18" stop-color="#E39A3F"/><stop offset=".42" stop-color="#F7C978"/><stop offset=".68" stop-color="#C87524"/><stop offset="1" stop-color="#6B3010"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7E5B26"/><stop offset=".3" stop-color="#E8C987"/><stop offset=".55" stop-color="#F7E1AF"/><stop offset=".8" stop-color="#C39A52"/><stop offset="1" stop-color="#7E5B26"/>
+    </linearGradient>
+    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F3DDAE"/><stop offset=".5" stop-color="#C9A25B"/><stop offset="1" stop-color="#8B6830"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#F0B45A" stop-opacity=".30"/><stop offset="1" stop-color="#F0B45A" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blurL" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="30"/></filter>
+    <filter id="blurM" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+
+  <rect width="1024" height="1536" fill="url(#bg)"/>
+  <polygon points="250,0 470,0 330,1536 120,1536" fill="#D8E6D8" opacity=".05"/>
+  <polygon points="640,0 760,0 640,1536 500,1536" fill="#D8E6D8" opacity=".04"/>
+
+  <!-- bokeh -->
+  <circle cx="180" cy="420" r="90" fill="#E8B45E" opacity=".07"/>
+  <circle cx="860" cy="300" r="60" fill="#E8B45E" opacity=".09"/>
+  <circle cx="820" cy="640" r="34" fill="#E8B45E" opacity=".12"/>
+  <circle cx="150" cy="800" r="46" fill="#E8B45E" opacity=".06"/>
+
+  <!-- halo -->
+  <ellipse cx="512" cy="800" rx="330" ry="420" fill="url(#halo)"/>
+
+  <!-- pedestal -->
+  <ellipse cx="512" cy="1356" rx="360" ry="44" fill="#04100C" opacity=".6" filter="url(#blurL)"/>
+  <rect x="222" y="1082" width="580" height="290" rx="22" fill="url(#ped)"/>
+  <rect x="222" y="1082" width="580" height="26" rx="13" fill="#2C5245" opacity=".9"/>
+  <path d="M250 1170 C360 1156 470 1180 580 1166 C680 1154 740 1174 786 1166" fill="none" stroke="#3E6B5B" stroke-width="3" opacity=".5"/>
+  <path d="M240 1260 C380 1244 520 1270 660 1256 C720 1250 760 1262 792 1256" fill="none" stroke="#3E6B5B" stroke-width="2.5" opacity=".35"/>
+
+  <!-- bottle shadow + reflection -->
+  <ellipse cx="524" cy="1090" rx="170" ry="20" fill="#03100C" opacity=".78" filter="url(#blurM)"/>
+  <ellipse cx="512" cy="1094" rx="122" ry="14" fill="#F0B45A" opacity=".24" filter="url(#blurM)"/>
+
+  <!-- dropper bulb -->
+  <rect x="478" y="404" width="68" height="74" rx="30" fill="url(#cap)"/>
+  <rect x="486" y="414" width="16" height="44" rx="8" fill="#FFF3D4" opacity=".45" filter="url(#soft)"/>
+  <!-- cap -->
+  <rect x="470" y="458" width="84" height="122" rx="12" fill="url(#gold)"/>
+  <rect x="478" y="468" width="12" height="100" rx="6" fill="#FFF6DE" opacity=".5" filter="url(#soft)"/>
+  <!-- collar -->
+  <rect x="460" y="576" width="104" height="26" rx="7" fill="url(#gold)"/>
+  <!-- neck -->
+  <rect x="476" y="598" width="72" height="38" fill="url(#amber)"/>
+  <!-- shoulder + body -->
+  <path d="M414 726 C424 668 462 648 476 598 L548 598 C562 648 600 668 610 726 Z" fill="url(#amber)"/>
+  <rect x="404" y="716" width="216" height="360" rx="36" fill="url(#amber)"/>
+  <!-- inner glow -->
+  <ellipse cx="512" cy="960" rx="80" ry="130" fill="#FFD58A" opacity=".22" filter="url(#blurL)"/>
+  <!-- highlights -->
+  <rect x="418" y="744" width="16" height="290" rx="8" fill="#FFF4DA" opacity=".5" filter="url(#soft)"/>
+  <rect x="596" y="742" width="8" height="300" rx="4" fill="#FFDFA6" opacity=".5" filter="url(#soft)"/>
+
+  <!-- label -->
+  <rect x="432" y="812" width="160" height="176" rx="8" fill="#F4EAD8"/>
+  <rect x="440" y="820" width="144" height="160" rx="4" fill="none" stroke="#C9B48F" stroke-width="1.5"/>
+  <text x="512" y="872" text-anchor="middle" font-family="'Times New Roman', serif" font-size="30" letter-spacing="4" fill="#4E3F2C">ORIÈLE</text>
+  <line x1="472" y1="890" x2="552" y2="890" stroke="#B9A582" stroke-width="1.5"/>
+  <text x="512" y="926" text-anchor="middle" font-family="'Times New Roman', serif" font-size="30" fill="#7A5F35">N°7</text>
+  <text x="512" y="958" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" letter-spacing="3" fill="#8E7B5E">REPAIR SERUM</text>
+
+  <!-- golden drop -->
+  <ellipse cx="690" cy="1140" rx="34" ry="6" fill="#04100C" opacity=".55" filter="url(#blurM)"/>
+  <path d="M690 1078 C704 1096 712 1108 710 1118 C708 1128 700 1134 690 1134 C680 1134 672 1128 670 1118 C668 1108 676 1096 690 1078 Z" fill="url(#gold)"/>
+  <ellipse cx="684" cy="1114" rx="6" ry="9" fill="#FFF3D4" opacity=".55"/>
+</svg>

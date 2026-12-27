@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Template 11 — 荧光大字 Supertype</title>
+<style>
+  :root {
+    --paper: #C9DC4E;
+    --ink: #1B1A16;
+    --muted: rgba(27,26,22,.7);
+    --line: rgba(27,26,22,.3);
+    --accent: #1B1A16;
+    --accent-deep: #1B1A16;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  /* 顶部刊头 */
+  .masthead { position: absolute; top: 54px; left: 56px; right: 56px; display: flex; justify-content: space-between; align-items: center; }
+  .brand { font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 38px; line-height: 1; letter-spacing: .2em; color: var(--ink); }
+  .cat { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 21px; line-height: 1; letter-spacing: .1em; color: color-mix(in srgb, var(--ink) 82%, transparent); }
+  .masthead-rule { position: absolute; top: 116px; left: 56px; right: 56px; height: 1.5px; background: color-mix(in srgb, var(--ink) 40%, transparent); }
+
+  /* 巨幅标题：关键词做镂空描边 */
+  h1 { position: absolute; left: 50px; top: 142px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 152px; line-height: 168px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+  h1 em { font-style: normal; color: transparent; -webkit-text-stroke: 2.5px var(--ink); }
+  .rule2 { position: absolute; top: 512px; left: 56px; right: 56px; height: 1.5px; background: var(--ink); }
+
+  /* 左侧主图 + 硬投影色块 */
+  .slab { position: absolute; left: 70px; top: 566px; width: 584px; height: 1080px; background: var(--ink); }
+  .shot { position: absolute; left: 56px; top: 552px; width: 584px; height: 1080px; overflow: hidden; background: #2A2A2A; z-index: 1; }
+  .shot img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; filter: brightness(0.96) contrast(1.05) saturate(0.94); }
+
+  /* 右侧信息列 */
+  .col { position: absolute; left: 676px; top: 552px; width: 348px; height: 1080px; }
+  .col .overline { font-family: 'Noto Sans SC', sans-serif; font-weight: 600; font-size: 20px; line-height: 28px; letter-spacing: .12em; color: var(--ink); white-space: nowrap; }
+  .col h2 { margin-top: 22px; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 44px; line-height: 56px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+
+  .benefits { margin-top: 42px; }
+  .benefit { display: flex; flex-direction: column; padding: 20px 0 18px; border-top: 1.5px solid color-mix(in srgb, var(--ink) 32%, transparent); }
+  .benefit:last-child { border-bottom: 1.5px solid color-mix(in srgb, var(--ink) 32%, transparent); }
+  .benefit .num { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 20px; line-height: 26px; letter-spacing: .08em; color: var(--ink); }
+  .benefit .hook { margin-top: 6px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 30px; line-height: 40px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 22px; line-height: 30px; color: var(--muted); white-space: nowrap; }
+
+  .bigno { margin-top: 46px; display: flex; align-items: baseline; gap: 8px; color: var(--ink); }
+  .bigno .n { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 26px; letter-spacing: .04em; }
+  .bigno .num { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 128px; line-height: 1; letter-spacing: .02em; }
+
+  .qr-row { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: 16px; }
+  .qr-box { width: 116px; height: 116px; position: relative; border: 1.5px solid var(--ink); background: #F7F2E4; flex: 0 0 auto; }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 18px; height: 18px; border: 0 solid var(--ink); }
+  .qr-box::before { top: 8px; left: 8px; border-width: 2px 0 0 2px; }
+  .qr-box::after { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; }
+  .qr-box .mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: 'Noto Sans SC', sans-serif; font-weight: 600; font-size: 18px; letter-spacing: .16em; color: #6F6A5C; }
+  .qr-text .e { font-family: 'Noto Sans SC', sans-serif; font-weight: 600; font-size: 15px; letter-spacing: .26em; color: var(--ink); }
+  .qr-text .c { margin-top: 7px; font-family: 'Noto Sans SC', sans-serif; font-weight: 600; font-size: 26px; line-height: 34px; letter-spacing: .04em; color: var(--ink); white-space: nowrap; }
+
+  /* 底部信息区 */
+  .rule3 { position: absolute; top: 1672px; left: 56px; right: 56px; height: 1.5px; background: var(--ink); }
+  .bottom { position: absolute; left: 56px; right: 56px; top: 1694px; display: flex; justify-content: space-between; align-items: flex-end; }
+  .bottom .look { font-family: 'Noto Sans SC', sans-serif; font-weight: 600; font-size: 20px; line-height: 26px; letter-spacing: .24em; color: var(--ink); }
+  .bottom .pn { margin-top: 8px; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 46px; line-height: 58px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+  .bottom .micro { text-align: right; }
+  .bottom .micro .a { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 17px; letter-spacing: .16em; color: var(--ink); white-space: nowrap; }
+  .bottom .micro .b { margin-top: 9px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 17px; letter-spacing: .12em; color: color-mix(in srgb, var(--ink) 72%, transparent); white-space: nowrap; }
+
+  /* 底部跑马灯条 */
+  .ticker { position: absolute; left: 0; right: 0; bottom: 0; height: 72px; background: var(--ink); display: flex; align-items: center; justify-content: center; gap: 16px; }
+  .ticker span.txt { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 19px; line-height: 1; letter-spacing: .24em; color: var(--paper); white-space: nowrap; }
+  .ticker .dm { width: 6px; height: 6px; background: var(--paper); transform: rotate(45deg); flex: 0 0 auto; }
+</style>
+</head>
+<body data-tpl="11-supertype">
+  <main class="poster">
+    <header class="masthead">
+      <div class="brand" data-slot="brand">ORIÈLE</div>
+      <div class="cat" data-slot="category">SKINCARE / 高定护肤</div>
+    </header>
+    <div class="masthead-rule"></div>
+
+    <h1 data-slot="headline"></h1>
+    <div class="rule2"></div>
+
+    <div class="slab"></div>
+    <figure class="shot"><img data-slot="image" src="../assets/serum.svg" alt=""></figure>
+
+    <section class="col">
+      <div class="overline" data-slot="overline">NEW SEASON / 琥珀修护系列</div>
+      <h2 data-slot="campaignHeadline">一滴精华，稳住整夜修护</h2>
+      <div class="benefits" data-slot="benefits"></div>
+      <div class="bigno"><span class="n">N°</span><span class="num">01</span></div>
+      <div class="qr-row">
+        <div class="qr-box"><span class="mark" data-slot="qrMark">QR</span></div>
+        <div class="qr-text">
+          <div class="e" data-slot="qrLabel">MORE INFO</div>
+          <div class="c" data-slot="qrCaption">扫码了解更多</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="rule3"></div>
+    <section class="bottom">
+      <div>
+        <div class="look">LOOK 01</div>
+        <div class="pn" data-slot="productName">琥珀修护精华液</div>
+      </div>
+      <div class="micro">
+        <div class="a"><span data-slot="brand"></span> — <span data-slot="category"></span></div>
+        <div class="b" data-slot="overline"></div>
+      </div>
+    </section>
+
+    <footer class="ticker">
+      <span class="txt" data-slot="brand"></span><span class="dm"></span>
+      <span class="txt" data-slot="category"></span><span class="dm"></span>
+      <span class="txt" data-slot="overline"></span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var d = new URLSearchParams(location.search).get('demo');
+      if (d) document.write('<script src="../configs/' + d + '.js"><\/script>');
+    })();
+  </script>
+  <script>
+    /* ===== 换产品只改这一段 ===== */
+    window.POSTER_CONFIG = window.POSTER_CONFIG || {
+      title: 'ORIÈLE · 琥珀修护精华液 · 荧光大字版',
+      image: '../assets/serum.svg',
+      brand: 'ORIÈLE',
+      category: 'SKINCARE / 高定护肤',
+      overline: 'NEW SEASON / 琥珀修护系列',
+      headline: ['把光，', [{ t: '养进' }, { t: '皮肤里', hl: true }]],
+      productName: '琥珀修护精华液',
+      campaignHeadline: ['一滴精华，', '稳住整夜修护'],
+      benefits: [
+        { hook: '吸收快，不黏不闷', support: '轻质油感，上脸即化' },
+        { hook: '修护屏障，换季不慌', support: '神经酰胺，稳住水油' },
+        { hook: '早晚两滴，妆前服帖', support: '一滴管设计，用量刚好' }
+      ],
+      qrLabel: 'MORE INFO',
+      qrCaption: '扫码了解更多',
+      qrMark: 'QR'
+    };
+  </script>
+  <script src="../configs/palettes.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>

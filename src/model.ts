@@ -2,7 +2,8 @@
 import {
     VERSION, COMPAT_VERSIONS, TYPES, FILL_MODES, LINE_STYLES, LINE_CAP_STYLES, TEXT_ALIGNS, STROKE_STYLES, STROKE_ALIGNS,
     BLEND_MODES, SHADOW_TYPES, TYPE_LABELS, MAX_CANVAS_SIDE, MAX_CURVE_NODES, CURVE_NODE_TYPES, DATA_IMAGE_RE,
-    VECTOR_SHAPE_TYPES, VECTOR_SHAPE_PRESETS, RIM_ARC_DEFAULT
+    VECTOR_SHAPE_TYPES, VECTOR_SHAPE_PRESETS, RIM_ARC_DEFAULT,
+    DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT
 } from './constants';
 import type {
     Fill, Stroke, StrokeGradient, Shadow, TextStyle, TextRun, LineSpec, Curve, CurveNode,
@@ -13,6 +14,10 @@ import { state, nodeMap } from './state';
 import { sanitizeShapeParams } from './shapes';
 import { clamp, deepCopy, finite, normalizeStops, validColor, round2, round3, uid } from './utils';
 import { makeImage } from './image-ref';
+import { migrateSharedElements, syncSharedFromActive } from './page-model';
+import { sanitizeTableSpec } from './table-core';
+import { makeDimensionSpec } from './dimension-core';
+import type { DimensionSpec, TableSpec } from './types';
 
 export { makeImage } from './image-ref';
 
@@ -39,6 +44,11 @@ export function makeFill(raw: unknown): Fill {
     };
     const groupStops = normalizeStops(o.groupStops);
     if (groupStops) fill.groupStops = groupStops;
+    const rx = finite(o.radialSizeX, NaN), ry = finite(o.radialSizeY, NaN);
+    if (Number.isFinite(rx) && Number.isFinite(ry) && rx > 0 && ry > 0) {
+        fill.radialSizeX = clamp(round2(rx), 1, 500);
+        fill.radialSizeY = clamp(round2(ry), 1, 500);
+    }
     return fill;
 }
 const LIGHT_KINDS: LightKind[] = ['point', 'spot', 'rays', 'rim', 'flare'];
@@ -155,7 +165,7 @@ export function makeText(raw: unknown): TextStyle {
         runs,
         fontSize: clamp(finite(o.fontSize, 30), 1, 500),
         fontFamily: typeof o.fontFamily === 'string' && o.fontFamily.length < 200 ? o.fontFamily : 'sans-serif',
-        fontWeight: enumOf<FontWeight>([100, 300, 400, 500, 700, 900], o.fontWeight, 400),
+        fontWeight: enumOf<FontWeight>([100, 300, 400, 500, 600, 700, 900], o.fontWeight, 400),
         lineHeight: clamp(finite(o.lineHeight, 1.2), 0.3, 5),
         lineSpacing: clamp(finite(o.lineSpacing, 0), 0, 100),
         letterSpacing: clamp(finite(o.letterSpacing, 0), -20, 100),
@@ -164,6 +174,14 @@ export function makeText(raw: unknown): TextStyle {
         align: enumOf(TEXT_ALIGNS, o.align, 'left'),
         sizeMode: enumOf<TextSizeMode>(['fixed', 'autoH', 'autoWH'], o.sizeMode, 'autoWH')
     };
+}
+export function makeTable(raw: unknown): TableSpec | null {
+    if (raw === undefined || raw === null) return null;
+    return sanitizeTableSpec(raw);
+}
+export function makeDimension(raw: unknown): DimensionSpec | null {
+    if (raw === undefined || raw === null) return null;
+    return makeDimensionSpec(raw);
 }
 export function makeLine(raw: unknown): LineSpec {
     const o = asRecord(raw);
@@ -174,7 +192,9 @@ export function makeLine(raw: unknown): LineSpec {
         wavyAmp: clamp(finite(o.wavyAmp, 5), 1, 20),
         dash: enumOf<StrokeStyle>(['solid', 'dashed', 'dotted'], o.dash, 'solid'),
         startCap: enumOf(LINE_CAP_STYLES, o.startCap, 'none'),
-        endCap: enumOf(LINE_CAP_STYLES, o.endCap, 'none')
+        endCap: enumOf(LINE_CAP_STYLES, o.endCap, 'none'),
+        wavyFreq: clamp(finite(o.wavyFreq, 1), 0.5, 3),
+        lineCap: enumOf<'round' | 'butt'>(['round', 'butt'], o.lineCap, 'round')
     };
 }
 /** 贝塞尔路径：节点以元素宽高的比例存储，缩放元素时路径随之缩放
@@ -195,12 +215,13 @@ export function makeCurveNode(raw: unknown): CurveNode {
 export function makeCurve(raw: unknown): Curve {
     const o = asRecord(raw);
     if (Array.isArray(o.nodes) && o.nodes.length >= 2) {
-        const subpaths = Array.isArray(o.subpaths) ? o.subpaths.slice(0, 200).map(rawPath => {
+        const subpaths = Array.isArray(o.subpaths) ? o.subpaths.slice(0, 2000).map(rawPath => {
             const path = asRecord(rawPath);
             return { nodes: Array.isArray(path.nodes) ? path.nodes.slice(0, MAX_CURVE_NODES).map(makeCurveNode) : [] };
         }).filter(path => path.nodes.length >= 3) : undefined;
+        const lineCap = o.lineCap === 'round' || o.lineCap === 'butt' ? o.lineCap : undefined;
         return { nodes: (o.nodes as unknown[]).slice(0, MAX_CURVE_NODES).map(makeCurveNode), closed: !!o.closed,
-            filled: !!o.filled, strokeOn: o.strokeOn !== false, subpaths };
+            filled: !!o.filled, strokeOn: o.strokeOn !== false, subpaths, ...(lineCap ? { lineCap } : {}) };
     }
     // 旧版单段贝塞尔（四点）→ 两节点路径，形状完全一致
     const pt = (v: unknown, d: number): number => clamp(round3(finite(v, d)), -3, 4);
@@ -433,6 +454,8 @@ export function validateElement(raw: unknown): CanvasElement {
         componentInstanceId: typeof r.componentInstanceId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(r.componentInstanceId) ? r.componentInstanceId : null,
         componentSourceId: typeof r.componentSourceId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(r.componentSourceId) ? r.componentSourceId : null
     };
+    if (type === 'table') el.table = makeTable(r.table);
+    if (type === 'dimension') el.dimension = makeDimension(r.dimension);
     if (r.svgEditable === true) el.svgEditable = true;
     if (r.legacyTextLayoutPreserved === true) el.legacyTextLayoutPreserved = true;
     if (typeof r.clipId === 'string' && /^[A-Za-z0-9_]{1,120}$/.test(r.clipId) && r.clipId !== el.id) {
@@ -539,8 +562,8 @@ export function validateProject(raw: unknown): Model {
     if (!COMPAT_VERSIONS.includes(r.version as number)) throw new Error('项目版本不匹配（需要 v' + VERSION + '）');
     const c = r.canvas as Record<string, unknown> | undefined;
     if (!c || typeof c !== 'object') throw new Error('缺少画布设置');
-    const w = clamp(finite(c.w, 800), 1, MAX_CANVAS_SIDE);
-    const h = clamp(finite(c.h, 800), 1, MAX_CANVAS_SIDE);
+    const w = clamp(finite(c.w, DEFAULT_CANVAS_WIDTH), 1, MAX_CANVAS_SIDE);
+    const h = clamp(finite(c.h, DEFAULT_CANVAS_HEIGHT), 1, MAX_CANVAS_SIDE);
     if (!Array.isArray(r.elements)) throw new Error('元素列表格式不正确');
     if (r.elements.length > 5000) throw new Error('元素数量超出上限');
     const legacy = finite(r.version, VERSION) < VERSION;
@@ -581,6 +604,9 @@ export function validateProject(raw: unknown): Model {
             components.push(component);
         });
     }
+    const sharedElements = Array.isArray(r.sharedElements)
+        ? r.sharedElements.map(e => validateElement(e))
+        : undefined;
     const model: Model = {
         version: VERSION,
         name: typeof r.name === 'string' ? r.name.slice(0, 80) : '未命名设计',
@@ -588,7 +614,8 @@ export function validateProject(raw: unknown): Model {
         elements,
         guides,
         components: components.length ? components : undefined,
-        assets: r.assets ? validateAssets(r.assets) : undefined
+        assets: r.assets ? validateAssets(r.assets) : undefined,
+        sharedElements: sharedElements?.length ? sharedElements : undefined
     };
     if (Array.isArray(r.pages) && r.pages.length) {
         if (r.pages.length > 100) throw new Error('页面数量超出上限');
@@ -598,11 +625,12 @@ export function validateProject(raw: unknown): Model {
             const id = typeof p.id === 'string' && p.id ? p.id.slice(0, 80) : uid('page');
             if (pageIds.has(id)) throw new Error('存在重复的页面 id');
             pageIds.add(id);
-            const page = validateProject({ ...r, pages: undefined, components: undefined, assets: undefined, canvas: p.canvas, elements: p.elements, guides: p.guides });
+            const page = validateProject({ ...r, pages: undefined, components: undefined, assets: undefined, sharedElements: undefined, canvas: p.canvas, elements: p.elements, guides: p.guides });
             return { id, name: typeof p.name === 'string' ? p.name.slice(0, 80) : `页面 ${index + 1}`, canvas: page.canvas, elements: page.elements, guides: page.guides };
         });
         model.activePageId = pageIds.has(String(r.activePageId)) ? String(r.activePageId) : model.pages[0].id;
     }
+    migrateSharedElements(model);
     return model;
 }
 export function defaultModel(): Model {
@@ -614,7 +642,7 @@ export function defaultModel(): Model {
     const model: Model = {
         version: VERSION,
         name: '未命名设计',
-        canvas: { w: 800, h: 800, lockedRatio: false, background: makeFill({ mode: 'solid', color: '#ffffff' }) },
+        canvas: { w: DEFAULT_CANVAS_WIDTH, h: DEFAULT_CANVAS_HEIGHT, lockedRatio: false, background: makeFill({ mode: 'solid', color: '#ffffff' }) },
         elements: [mk('el_1', 50, 50, '#ffcccb', 1), mk('el_2', 150, 150, '#add8e6', 2)],
         guides: []
     };
@@ -695,6 +723,7 @@ export function sortedElements(): CanvasElement[] {
 }
 /** 自动保存/历史只存结构，图片等大资源由 IndexedDB 按内容哈希单独存储，快照内只保留 ID 引用 */
 export function snapshotJSON(): string {
+    syncSharedFromActive(state.model);
     const pages = state.model.pages || [];
     const activePage = pages.find(page => page.id === state.model.activePageId);
     if (activePage) {
@@ -709,6 +738,7 @@ export function snapshotJSON(): string {
         elements: state.model.elements,
         guides: state.model.guides || [],
         components: state.model.components,
+        sharedElements: state.model.sharedElements,
         pages,
         activePageId: state.model.activePageId
     });
@@ -746,6 +776,16 @@ export function buildElement(type: ElementType, x: number, y: number): CanvasEle
     if (type === 'image') {
         base.w = 300; base.h = 200;
         base.fill = makeFill({ mode: 'solid', color: '#cccccc', enabled: false });
+    }
+    if (type === 'table') {
+        base.w = 480; base.h = 240;
+        base.table = makeTable({ rows: 4, cols: 5 });
+        base.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: true });
+    }
+    if (type === 'dimension') {
+        base.w = 120; base.h = 60;
+        base.dimension = makeDimension({ kind: 'linear', pts: [{ x: 0, y: 0 }, { x: 100, y: 0 }], offset: -30 });
+        base.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: false });
     }
     base.name = TYPE_LABELS[type] + ' ' + (state.model.elements.length + 1);
     return validateElement(base);

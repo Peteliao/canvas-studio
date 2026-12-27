@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Template 14 — 极简留白 Less</title>
+<style>
+  :root {
+    --paper: #F7F4ED;
+    --ink: #17150F;
+    --muted: #8C8576;
+    --line: rgba(23,21,15,.14);
+    --accent: #A9764A;
+    --accent-deep: #8E5F38;
+    --serif-d: 'Bodoni Bk BT', 'Bodoni 72', 'Didot', 'Bodoni MT', Georgia, 'Times New Roman', serif;
+    --sans-d: 'Futura Md BT', 'Futura', 'Century Gothic', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  /* 顶部细字 */
+  .top { position: absolute; top: 62px; left: 64px; right: 64px; display: flex; justify-content: space-between; align-items: baseline; }
+  .top .brand { font-family: var(--serif-d); font-weight: 400; font-size: 30px; line-height: 1; letter-spacing: .34em; color: var(--ink); }
+  .top .cat { font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 15px; line-height: 1; letter-spacing: .22em; color: var(--muted); }
+
+  /* 撑满版心的衬线大字 */
+  .bigword { position: absolute; top: 192px; left: 54px; right: 54px; display: flex; justify-content: space-between; font-family: var(--serif-d); font-weight: 400; font-size: 196px; line-height: .84; color: var(--ink); white-space: nowrap; }
+
+  .tagline { position: absolute; top: 418px; left: 0; right: 0; text-align: center; }
+  .tagline .bar { width: 44px; height: 2px; background: var(--accent); margin: 0 auto 24px; }
+  .tagline .ov { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 17px; letter-spacing: .36em; text-indent: .36em; color: var(--muted); }
+
+  /* 小幅主图，四周留白 */
+  .photo { position: absolute; left: 295px; top: 552px; width: 490px; height: 706px; overflow: hidden; background: #EEE9DD; }
+  .photo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; filter: saturate(.96) contrast(1.02); }
+
+  /* 图下文案 */
+  .caption { position: absolute; top: 1318px; left: 0; right: 0; text-align: center; }
+  .caption h2 { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 42px; line-height: 56px; letter-spacing: .04em; color: var(--ink); white-space: nowrap; }
+  .prod { margin-top: 22px; display: flex; justify-content: center; align-items: center; gap: 14px; }
+  .prod .pn { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 21px; letter-spacing: .16em; color: var(--ink); white-space: nowrap; }
+  .prod .dm { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
+  .prod .ps { font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 18px; letter-spacing: .12em; color: var(--muted); white-space: nowrap; }
+
+  /* 三栏极简卖点 */
+  .benefits { position: absolute; left: 64px; right: 64px; top: 1580px; display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 24px; border-top: 1px solid var(--line); padding-top: 28px; }
+  .benefit { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .benefit .num { font-family: var(--serif-d); font-weight: 400; font-size: 23px; line-height: 28px; letter-spacing: .06em; color: var(--accent); }
+  .benefit .hook { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 24px; line-height: 32px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 18px; line-height: 26px; letter-spacing: .01em; color: var(--muted); white-space: nowrap; }
+
+  /* 底部二维码与页码 */
+  .foot { position: absolute; left: 64px; right: 64px; top: 1786px; display: flex; justify-content: space-between; align-items: center; }
+  .qr-wrap { display: flex; align-items: center; gap: 16px; }
+  .qr-box { width: 84px; height: 84px; position: relative; border: 1.2px solid var(--ink); background: transparent; flex: 0 0 auto; }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 13px; height: 13px; border: 0 solid var(--accent); }
+  .qr-box::before { top: 6px; left: 6px; border-width: 2px 0 0 2px; }
+  .qr-box::after { bottom: 6px; right: 6px; border-width: 0 2px 2px 0; }
+  .qr-box .mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--sans-d); font-weight: 700; font-size: 14px; letter-spacing: .16em; color: var(--muted); }
+  .qr-text .e { font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .28em; color: var(--muted); }
+  .qr-text .c { margin-top: 7px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 21px; line-height: 28px; letter-spacing: .06em; color: var(--ink); white-space: nowrap; }
+  .foot .edition { text-align: right; font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .28em; color: var(--muted); white-space: nowrap; line-height: 2; }
+</style>
+</head>
+<body data-tpl="14-less">
+  <main class="poster">
+    <header class="top">
+      <div class="brand" data-slot="brand">AURELIA</div>
+      <div class="cat" data-slot="category">HOME FRAGRANCE / 家居香氛</div>
+    </header>
+
+    <div class="bigword" aria-hidden="true"><span>E</span><span>S</span><span>S</span><span>E</span><span>N</span><span>C</span><span>E</span></div>
+
+    <div class="tagline">
+      <div class="bar"></div>
+      <div class="ov" data-slot="overline">NEW SEASON / 雪松白茶系列</div>
+    </div>
+
+    <figure class="photo"><img data-slot="image" src="../assets/candle.svg" alt=""></figure>
+
+    <section class="caption">
+      <h2 data-slot="campaignHeadline">一盏烛光，安放整晚的松弛</h2>
+      <div class="prod">
+        <span class="pn" data-slot="productName">雪松白茶香氛蜡烛</span>
+        <span class="dm"></span>
+        <span class="ps" data-slot="productSub">雪松 · 白茶 · 大豆蜡</span>
+      </div>
+    </section>
+
+    <section class="benefits" data-slot="benefits"></section>
+
+    <footer class="foot">
+      <div class="qr-wrap">
+        <div class="qr-box"><span class="mark" data-slot="qrMark">QR</span></div>
+        <div class="qr-text">
+          <div class="e" data-slot="qrLabel">MORE INFO</div>
+          <div class="c" data-slot="qrCaption">扫码了解更多</div>
+        </div>
+      </div>
+      <div class="edition">N°01 — QUIET EDITION<br><span data-slot="sideNote">AURELIA — HOME FRAGRANCE</span></div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var d = new URLSearchParams(location.search).get('demo');
+      if (d) document.write('<script src="../configs/' + d + '.js"><\/script>');
+    })();
+  </script>
+  <script>
+    /* ===== 换产品只改这一段 ===== */
+    window.POSTER_CONFIG = window.POSTER_CONFIG || {
+      title: 'AURELIA · 雪松白茶香氛蜡烛 · 极简留白版',
+      image: '../assets/candle.svg',
+      brand: 'AURELIA',
+      category: 'HOME FRAGRANCE / 家居香氛',
+      overline: 'NEW SEASON / 雪松白茶系列',
+      productName: '雪松白茶香氛蜡烛',
+      productSub: '雪松 · 白茶 · 大豆蜡',
+      campaignHeadline: '一盏烛光，安放整晚的松弛',
+      sideNote: 'AURELIA — HOME FRAGRANCE',
+      benefits: [
+        { hook: '木质调，安静不甜腻', support: '雪松与白茶，越闻越干净' },
+        { hook: '大豆蜡，燃烧更干净', support: '无黑烟，卧室里也安心' },
+        { hook: '手工浇筑，只只不同', support: '哑光陶瓷杯，用完可收纳' }
+      ],
+      qrLabel: 'MORE INFO',
+      qrCaption: '扫码了解更多',
+      qrMark: 'QR'
+    };
+  </script>
+  <script src="../configs/palettes.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>

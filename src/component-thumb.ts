@@ -61,7 +61,16 @@ export function componentThumbSVG(elements: readonly CanvasElement[], size = 48)
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" aria-hidden="true">${body}</svg>`;
 }
 
+const thumbCache = new Map<string, string>();
+const THUMB_CACHE_LIMIT = 200;
+
 export function componentThumbDataURL(elements: readonly CanvasElement[], size = 48): string {
+    const key = size + '|' + JSON.stringify(elements);
+    const cached = thumbCache.get(key);
+    if (cached) return cached;
     const svg = componentThumbSVG(elements, size);
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    if (thumbCache.size >= THUMB_CACHE_LIMIT) thumbCache.clear();
+    thumbCache.set(key, url);
+    return url;
 }

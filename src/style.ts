@@ -1,19 +1,10 @@
 /* 样式计算：填充 CSS、描边/投影滤镜、波浪线几何 */
 import { HEX_RE, SVG_NS, STROKE_SVG_TYPES } from './constants';
 import { shapePoints } from './shapes';
-import type { CanvasElement, Fill, FillMode, GradientStop, LineSpec, StrokeAlign, StrokeGradient } from './types';
+import type { CanvasElement, Curve, Fill, FillMode, GradientStop, LineSpec, StrokeAlign, StrokeGradient, Point } from './types';
 import { clamp, finite, round2 } from './utils';
-
-/** 两色按比例混合（t=0 取 a，t=1 取 b），用于透明特效的高光/暗部派生 */
-export function mixHex(a: string, b: string, t: number): string {
-    if (!HEX_RE.test(a) || !HEX_RE.test(b)) return a;
-    const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
-    const f = (sh: number): number => {
-        const ca = (x >> sh) & 255, cb = (y >> sh) & 255;
-        return Math.round(ca + (cb - ca) * clamp(t, 0, 1));
-    };
-    return '#' + ((f(16) << 16) | (f(8) << 8) | f(0)).toString(16).padStart(6, '0');
-}
+import { mixHex } from './color-utils';
+export { mixHex } from './color-utils';
 export function effectTintColors(base: string, light: number): { start: string; end: string } {
     return { start: mixHex(base, '#ffffff', light), end: mixHex(base, '#000000', 0.1) };
 }
@@ -75,13 +66,17 @@ export function fillToCSS(f: Fill): string {
     if (!f.enabled) return 'transparent';
     const a = clamp(finite(f.alpha, 1), 0, 1);
     if (f.mode === 'linear') return `linear-gradient(${f.angle}deg, ${cssStopList(fillStops(f), a)})`;
-    if (f.mode === 'radial') return `radial-gradient(ellipse at ${f.posX}% ${f.posY}%, ${cssStopList(fillStops(f), a)})`;
+    if (f.mode === 'radial') {
+        const size = f.radialSizeX && f.radialSizeY ? `${round2(f.radialSizeX)}% ${round2(f.radialSizeY)}% ` : '';
+        return `radial-gradient(${size}at ${round2(f.posX)}% ${round2(f.posY)}%, ${cssStopList(fillStops(f), a)})`;
+    }
     if (f.mode === 'conic') return `conic-gradient(from ${f.angle}deg at ${f.posX}% ${f.posY}%, ${cssStopList(fillStops(f), a)})`;
     return hexToRgba(f.color, a);
 }
 /** 画布导出的渐变对象：与 fillToCSS 同一套角度/中心/色标 */
 export function canvasGradient(ctx: CanvasRenderingContext2D, mode: FillMode, angle: number, posX: number, posY: number,
-    stops: GradientStop[], alpha: number, w: number, h: number): CanvasGradient | null {
+    stops: GradientStop[], alpha: number, w: number, h: number,
+    radialSizeX?: number, radialSizeY?: number): CanvasGradient | null {
     const a = clamp(finite(alpha, 1), 0, 1);
     const add = (g: CanvasGradient): CanvasGradient => {
         clampGradientStops(stops).forEach(s => g.addColorStop(clamp(s.pos, 0, 100) / 100, hexToRgba(s.color, clamp(a * finite(s.alpha, 1), 0, 1))));
@@ -96,6 +91,23 @@ export function canvasGradient(ctx: CanvasRenderingContext2D, mode: FillMode, an
     }
     if (mode === 'radial') {
         const cx = w * posX / 100, cy = h * posY / 100;
+        if (radialSizeX && radialSizeY && typeof document !== 'undefined') {
+            // 显式椭圆半径：在离屏画布按椭圆缩放绘制后作为图案返回，与 CSS radial-gradient(rx% ry% at …) 一致
+            const off = document.createElement('canvas');
+            off.width = Math.max(1, Math.ceil(w)); off.height = Math.max(1, Math.ceil(h));
+            const octx = off.getContext('2d');
+            if (octx) {
+                const rx = w * radialSizeX / 100, ry = h * radialSizeY / 100;
+                octx.save();
+                octx.translate(cx, cy);
+                octx.scale(rx, ry);
+                const g = add(octx.createRadialGradient(0, 0, 0, 0, 0, 1));
+                octx.fillStyle = g;
+                octx.fillRect(-cx / rx, -cy / ry, w / rx, h / ry);
+                octx.restore();
+                return ctx.createPattern(off, 'no-repeat') as unknown as CanvasGradient;
+            }
+        }
         return add(ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.75));
     }
     if (mode === 'conic' && typeof ctx.createConicGradient === 'function') {
@@ -105,7 +117,7 @@ export function canvasGradient(ctx: CanvasRenderingContext2D, mode: FillMode, an
 }
 /** SVG <defs> 渐变（圆锥渐变以对角线性渐变近似，与现有导出策略一致） */
 export function gradientDefMarkup(id: string, mode: FillMode, angle: number, posX: number, posY: number,
-    stops: GradientStop[], alpha = 1): string {
+    stops: GradientStop[], alpha = 1, radialSizeX?: number, radialSizeY?: number): string {
     const list = clampGradientStops(stops).map(s => {
         const sa = clamp(alpha * finite(s.alpha, 1), 0, 1);
         return `<stop offset="${round2(clamp(s.pos, 0, 100))}%" stop-color="${s.color}"${sa < 1 ? ` stop-opacity="${round2(sa)}"` : ''}/>`;
@@ -114,7 +126,14 @@ export function gradientDefMarkup(id: string, mode: FillMode, angle: number, pos
         const rad = angle * Math.PI / 180, dx = Math.sin(rad) * 50, dy = -Math.cos(rad) * 50;
         return `<linearGradient id="${id}" x1="${round2(50 - dx)}%" y1="${round2(50 - dy)}%" x2="${round2(50 + dx)}%" y2="${round2(50 + dy)}%">${list}</linearGradient>`;
     }
-    if (mode === 'radial') return `<radialGradient id="${id}" cx="${round2(posX)}%" cy="${round2(posY)}%" r="75%">${list}</radialGradient>`;
+    if (mode === 'radial') {
+        if (radialSizeX && radialSizeY) {
+            const cx = posX / 100, cy = posY / 100, r = radialSizeX / 100;
+            const tf = `translate(${round2(cx)} ${round2(cy)}) scale(1 ${round2(radialSizeY / radialSizeX)}) translate(${round2(-cx)} ${round2(-cy)})`;
+            return `<radialGradient id="${id}" cx="${round2(cx)}" cy="${round2(cy)}" r="${round2(r)}" gradientTransform="${tf}">${list}</radialGradient>`;
+        }
+        return `<radialGradient id="${id}" cx="${round2(posX)}%" cy="${round2(posY)}%" r="75%">${list}</radialGradient>`;
+    }
     return `<linearGradient id="${id}" x1="0%" y1="0%" x2="100%" y2="100%">${list}</linearGradient>`;
 }
 export function strokeDefMarkup(id: string, g: StrokeGradient): string {
@@ -221,7 +240,8 @@ export function alignZoneMarkup(el: CanvasElement, align: StrokeAlign, w: number
 }
 export function wavyGeom(line: LineSpec): { amp: number; period: number } {
     const amp = line.width * 0.5 + line.wavyAmp * 1.5;
-    const period = Math.max(line.width * 2 + 10, 45 - line.wavyAmp * 1.5);
+    const base = Math.max(line.width * 2 + 10, 45 - line.wavyAmp * 1.5);
+    const period = base / clamp(finite(line.wavyFreq, 1), 0.5, 3);
     return { amp, period };
 }
 /** 一个波浪周期（两段二次贝塞尔）的弧长，采样计算 */
@@ -293,7 +313,7 @@ export function wavyGradientDataURI(line: LineSpec, g: StrokeGradient, w: number
     }
     const spec = wavyDashSpec(line);
     const dash = spec ? ` stroke-dasharray="${spec.dash}" stroke-dashoffset="${spec.offset}"` : '';
-    const cap = line.dash === 'dashed' ? 'butt' : 'round';
+    const cap = line.dash === 'dashed' ? 'butt' : (line.lineCap || 'round');
     const svg = `<svg xmlns="${SVG_NS}" width="${round2(Math.max(1, w))}" height="${round2(Math.max(1, h))}">`
         + `<defs>${strokeDefMarkup('lwg', g)}</defs>`
         + `<path d="${d}" fill="none" stroke="url(#lwg)" stroke-width="${stroke}" stroke-linecap="${cap}"${dash}/>`
@@ -306,7 +326,7 @@ export function wavyDataURI(line: LineSpec): string {
     const h = Math.max(stroke * 4, amp * 2 + stroke * 2);
     const cy = h / 2;
     const spec = wavyDashSpec(line);
-    const cap = line.dash === 'dashed' ? 'butt' : 'round';
+    const cap = line.dash === 'dashed' ? 'butt' : (line.lineCap || 'round');
     const dash = spec ? ` stroke-dasharray="${spec.dash}" stroke-dashoffset="${spec.offset}"` : '';
     const svg = `<svg xmlns="${SVG_NS}" width="${period}" height="${h}"><path d="M 0 ${cy} Q ${period / 4} ${cy - amp}, ${period / 2} ${cy} T ${period} ${cy}" fill="none" stroke="${line.color}" stroke-width="${stroke}" stroke-linecap="${cap}"${dash}/></svg>`;
     return 'data:image/svg+xml,' + encodeURIComponent(svg);
@@ -317,4 +337,44 @@ export function lineHeightFor(el: CanvasElement): number {
     return ln.style === 'wavy'
         ? Math.max(ln.width * 4, (ln.width * 0.5 + ln.wavyAmp * 1.5) * 2 + ln.width * 2)
         : Math.max(1, ln.width);
+}
+
+/** 画布背景偏暗时新插入线条默认用浅色，避免深底上的黑线看不见（参考 lighting.ts 的亮度公式） */
+export function defaultLineColor(bg: Fill): string {
+    const hex = bg.mode === 'solid' ? bg.color
+        : (bg.stops && bg.stops.length ? bg.stops[Math.floor(bg.stops.length / 2)].color : bg.color);
+    const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return '#000000';
+    const n = parseInt(m[1], 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.45 ? '#e2e8f0' : '#000000';
+}
+
+/** 开放曲线首尾锚点的切线角（度）：优先用出/入控制柄，退化时取相邻锚点方向。
+ *  返回起点 / 终点在元素本地像素坐标下的位置与朝向（指向路径外侧的切线方向）。 */
+export function curveEndTangents(c: Curve, w: number, h: number): {
+    start: { x: number; y: number; angle: number } | null;
+    end: { x: number; y: number; angle: number } | null;
+} {
+    const n = c.nodes;
+    if (!n || n.length < 2 || c.closed) return { start: null, end: null };
+    const first = n[0], last = n[n.length - 1];
+    const p = (x: number, y: number): Point => ({ x: x * w, y: y * h });
+    const s = p(first.x, first.y), e = p(last.x, last.y);
+    // 起点切线：从出柄指向锚点（即沿路径外侧方向）
+    let sdx = (first.x - first.ox) * w, sdy = (first.y - first.oy) * h;
+    if (Math.hypot(sdx, sdy) < 1e-4) {
+        sdx = s.x - p(n[1].x, n[1].y).x;
+        sdy = s.y - p(n[1].x, n[1].y).y;
+    }
+    // 终点切线：从入柄指向锚点（沿路径前进方向的外侧）
+    let edx = (last.x - last.ix) * w, edy = (last.y - last.iy) * h;
+    if (Math.hypot(edx, edy) < 1e-4) {
+        edx = e.x - p(n[n.length - 2].x, n[n.length - 2].y).x;
+        edy = e.y - p(n[n.length - 2].x, n[n.length - 2].y).y;
+    }
+    return {
+        start: Math.hypot(sdx, sdy) > 1e-4 ? { x: s.x, y: s.y, angle: Math.atan2(sdy, sdx) * 180 / Math.PI } : null,
+        end: Math.hypot(edx, edy) > 1e-4 ? { x: e.x, y: e.y, angle: Math.atan2(edy, edx) * 180 / Math.PI } : null
+    };
 }

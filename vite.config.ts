@@ -1,4 +1,6 @@
 import { defineConfig } from 'vite';
+import { readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // 每次构建生成新的 buildId，用于同源 version.json 与离线缓存版本检测
 const buildId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -22,23 +24,26 @@ function manifestSource(svgIcon: string, pngIcon: string): string {
 }
 
 function serviceWorkerSource(cacheName: string, precache: string[]): string {
-    return `/* 构建时生成：首次联网打开后缓存应用外壳与全部静态资源，离线可直接打开 */
+    return `/* 构建时生成：首次联网打开后缓存应用外壳与缩略图，字体/大图按需缓存 */
 const CACHE_PREFIX = 'canvas-studio-';
 const CACHE_NAME = ${JSON.stringify(cacheName)};
+const POSTER_CACHE = CACHE_NAME + '-poster';
+const POSTER_CACHE_MAX = 60;
 const PRECACHE = ${JSON.stringify(precache, null, 2)};
 
 self.addEventListener('install', event => {
+    // 首次安装无旧 SW 时会自动接管；更新包保持 waiting，等用户点击「立即更新」后发 SKIP_WAITING
     event.waitUntil(
         caches.open(CACHE_NAME).then(cache =>
             Promise.all(PRECACHE.map(url => cache.add(url).catch(() => undefined)))
-        ).then(() => self.skipWaiting())
+        )
     );
 });
 
 self.addEventListener('activate', event => {
     event.waitUntil((async () => {
         const keys = await caches.keys();
-        const stale = keys.filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).sort();
+        const stale = keys.filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME && !k.endsWith('-poster')).sort();
         // 保留上一版缓存，避免旧页面在更新瞬间懒加载资源失败
         await Promise.all(stale.slice(0, -1).map(k => caches.delete(k)));
         await self.clients.claim();
@@ -48,6 +53,14 @@ self.addEventListener('activate', event => {
 self.addEventListener('message', event => {
     if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
+
+async function trimCache(name, maxEntries) {
+    const cache = await caches.open(name);
+    const keys = await cache.keys();
+    if (keys.length > maxEntries) {
+        await Promise.all(keys.slice(0, keys.length - maxEntries).map(k => cache.delete(k)));
+    }
+}
 
 async function networkFirst(request, fallbackUrl) {
     try {
@@ -79,7 +92,22 @@ self.addEventListener('fetch', event => {
         event.respondWith(networkFirst(request, './version.json'));
         return;
     }
-    // 哈希资源与字体：缓存优先，未缓存时请求并写入缓存
+    // 模板高清大图：独立缓存 + 最多保留 60 张，避免长期浏览无限膨胀
+    if (url.pathname.includes('/templates/poster/')) {
+        event.respondWith((async () => {
+            const cache = await caches.open(POSTER_CACHE);
+            const cached = await cache.match(request, { ignoreVary: true });
+            if (cached) return cached;
+            const response = await fetch(request);
+            if (response.ok && response.type === 'basic') {
+                await cache.put(request, response.clone());
+                await trimCache(POSTER_CACHE, POSTER_CACHE_MAX);
+            }
+            return response;
+        })());
+        return;
+    }
+    // 哈希资源、缩略图与字体：缓存优先，未缓存时请求并写入缓存
     event.respondWith((async () => {
         const cached = await caches.match(request, { ignoreVary: true });
         if (cached) return cached;
@@ -128,9 +156,13 @@ export default defineConfig({
                 fileName: 'manifest.webmanifest',
                 source: manifestSource(svgIcon, pngIcon)
             });
+            // 字体文件与 ag-psd 懒加载 chunk 不首访预缓存（首次使用时由运行时缓存写入）；模板缩略图小且重要，离线可看
+            const thumbsDir = fileURLToPath(new URL('./public/templates/_thumbs', import.meta.url));
+            const thumbs = readdirSync(thumbsDir).filter(f => /\.webp$/i.test(f)).sort().map(f => `./templates/_thumbs/${f}`);
             const precache = [...new Set([
                 './', './index.html', './version.json', './manifest.webmanifest',
-                ...files.map(f => `./${f}`)
+                ...files.filter(f => !/\.(?:woff2?|ttf|otf)$/i.test(f) && !/^assets\/ag-psd-.*\.js$/i.test(f)).map(f => `./${f}`),
+                ...thumbs
             ])];
             this.emitFile({
                 type: 'asset',
@@ -139,8 +171,26 @@ export default defineConfig({
             });
         }
     }],
+    // 冷启动动态 import 的重模块图在并行跑全量单测时可能超过默认 5s
+    test: { testTimeout: 15000 },
+    // ORT 的 .wasm 由 public/ort/ 在运行时按路径加载，禁止预打包内联进 JS
+    optimizeDeps: {
+        exclude: ['onnxruntime-web', 'onnxruntime-web/wasm']
+    },
+    worker: {
+        format: 'es'
+    },
     build: {
         outDir: 'dist',
-        target: 'es2020'
+        emptyOutDir: false,
+        target: 'es2020',
+        rollupOptions: {
+            output: {
+                manualChunks(id) {
+                    if (id.includes('node_modules/ag-psd')) return 'ag-psd';
+                    return undefined;
+                }
+            }
+        }
     }
 });

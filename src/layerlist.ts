@@ -11,6 +11,7 @@ import { setInspectorFolded, switchTab } from './tools';
 import { matchesLayerFilter, rangeIds, type LayerTypeFilter } from './layer-filter';
 import { clipMaskIdSet } from './clip-mask';
 import type { CanvasElement } from './types';
+import { ungroupSvgImage } from './svg-ungroup';
 
 function layerIcon(el: CanvasElement): SVGElement { return el.groupId ? iconEl('group') : elementIconEl(el.type); }
 
@@ -34,7 +35,7 @@ export function renderLayerList(): void {
     filtered.forEach(el => {
         const row = document.createElement('div');
         row.className = 'layer-row' + (sel.has(el.id) ? ' selected' : '') + (el.visible ? '' : ' hidden-layer');
-        row.dataset.id = el.id; row.draggable = true;
+        row.dataset.id = el.id; row.draggable = !el.locked;
         row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(sel.has(el.id)));
         row.tabIndex = 0;
         if (el.groupId) {
@@ -83,7 +84,7 @@ export function renderLayerList(): void {
         row.addEventListener('keydown', e => {
             if (e.target !== row) { e.stopPropagation(); return; }
             if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); row.click(); }
-            else if (e.key === 'Delete') { e.preventDefault(); e.stopPropagation(); deleteLayer(el.id); }
+            else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); deleteLayer(el.id); }
         });
         row.addEventListener('dragstart', e => {
             e.dataTransfer!.setData('text/plain', el.id);
@@ -146,6 +147,7 @@ function deleteLayer(id: string): void {
     sanitizeClipLinks(state.model.elements);
     sanitizeLightBindings(state.model.elements);
     state.selection = state.selection.filter(x => !unit.has(x));
+    if (layerAnchorId && unit.has(layerAnchorId)) layerAnchorId = null;
     renderAll(); updateUI(); commit();
 }
 
@@ -169,15 +171,42 @@ export function groupSelected(): void {
 }
 
 export function ungroupSelected(): void {
-    const els = selectedEls().filter(e => !!e.groupId);
-    if (!els.length) { toast('选中的元素不在组合中', 'error'); return; }
+    const sel = selectedEls();
+    // SVG 图片解组：直接展开为原生可编辑矢量元素（无需先成组，一次 Ctrl+Shift+G 即可）
+    const svgEls = sel.filter(e => {
+        if (e.type !== 'image' || !e.image) return false;
+        const src = state.assets[e.image.originalAssetId] || state.assets[e.image.assetId] || '';
+        return !!e.svgEditable || /^data:image\/svg\+xml[;,]/i.test(src);
+    });
+    const els = sel.filter(e => !!e.groupId);
+    if (!svgEls.length && !els.length) { toast('选中的元素不在组合中', 'error'); return; }
     if (els.some(el => !!el.componentId)) { toast('组件实例请使用「脱离组件」，不要直接解组', 'error'); return; }
-    els.forEach(e => { e.groupId = null; syncElement(e.id); });
+    const removedSvgIds = new Set<string>();
+    const expandedIds: string[] = [];
+    for (const imgEl of svgEls) {
+        const native = ungroupSvgImage(imgEl);
+        if (!native || !native.length) continue;
+        const idx = state.model.elements.findIndex(e => e.id === imgEl.id);
+        if (idx < 0) continue;
+        state.model.elements.splice(idx, 1, ...native);
+        removedSvgIds.add(imgEl.id);
+        native.forEach(e => expandedIds.push(e.id));
+    }
+    els.forEach(e => { if (!removedSvgIds.has(e.id)) { e.groupId = null; syncElement(e.id); } });
+    if (removedSvgIds.size) {
+        sanitizeClipLinks(state.model.elements);
+        sanitizeLightBindings(state.model.elements);
+        layerAnchorId = null;
+    }
+    if (expandedIds.length) {
+        state.selection = state.selection.filter(id => !removedSvgIds.has(id)).concat(expandedIds);
+    }
     renderAll(); applySelectionClasses(); commit();
-    toast(`已解组 ${els.length} 个元素`, 'success');
+    if (expandedIds.length) toast(`SVG 已解组为 ${expandedIds.length} 个原生矢量元素`, 'success');
+    else toast(`已解组 ${els.length} 个元素`, 'success');
 }
 
-export function collapseAllGroups(): void {
+export function expandAllGroups(): void {
     const ids = expandGroupIds(state.selection.length ? state.selection : state.model.elements.map(e => e.id));
     setSelection(ids); setInspectorFolded(false); switchTab('layers');
     toast('已展开全部组合', 'success');

@@ -88,7 +88,7 @@ const MIME_EXT: Record<string, string> = {
 
 export function assetExtension(dataURLOrMime: string): string {
     const mime = dataURLOrMime.startsWith('data:')
-        ? (BASE64_RE.exec(dataURLOrMime)?.[1] || 'application/octet-stream')
+        ? (BASE64_RE.exec(dataURLOrMime)?.[1] || PLAIN_RE.exec(dataURLOrMime)?.[1] || 'application/octet-stream')
         : dataURLOrMime;
     return MIME_EXT[mime.toLowerCase()] || 'bin';
 }

@@ -59,7 +59,7 @@ describe('段落文本行间距调整功能', () => {
     it('检查器提供行间距输入并接入样式更新', () => {
         expect(read('../index.html')).toContain('id="lineSpacingInput"');
         expect(read('../src/actions.ts')).toContain("lineSpacingInput: () => updateTextStyle('lineSpacing'),");
-        expect(read('../src/panel.ts')).toContain("$<HTMLInputElement>('lineSpacingInput').value = String(t.lineSpacing);");
+        expect(read('../src/panel.ts')).toContain("setInputValue('lineSpacingInput', String(t.lineSpacing));");
         const richtext = read('../src/richtext.ts');
         expect(richtext).toContain("prop === 'lineSpacing'");
         expect(richtext).toContain("t.lineSpacing = clamp(finite($<HTMLInputElement>('lineSpacingInput').value, t.lineSpacing), 0, 100);");

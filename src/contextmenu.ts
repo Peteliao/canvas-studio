@@ -4,6 +4,7 @@ import { iconEl } from './utils';
 import { selectedEls } from './model';
 import { setSelection } from './selection';
 import { canConvertToCurve } from './convert-curve';
+import { linkCompatibility } from './linked';
 import type { CanvasElement } from './types';
 
 interface MenuItem {
@@ -101,6 +102,7 @@ function menuItems(): MenuItem[] {
     if (!els.length) return canvasMenuItems();
     const allLocked = els.every(e => e.locked);
     const hasText = els.some(e => e.type === 'text');
+    const singleImage = els.length === 1 && els[0].type === 'image' && !!els[0].image;
     const curve = els.length === 1 && els[0].type === 'curve' ? els[0] : null;
     const selectedIds = new Set(els.map(e => e.id));
     const canReleaseClip = els.some(e => !!e.clipId) ||
@@ -125,7 +127,8 @@ function menuItems(): MenuItem[] {
         { label: '置底', act: 'layer', arg: 'bottom', icon: 'layer-bottom' },
         { label: '', sep: true },
         { label: '复制', act: 'copyClipboard', icon: 'copy' },
-        { label: '粘贴', act: 'pasteClipboard', icon: 'download' },
+        { label: '粘贴', act: 'pasteClipboard', icon: 'clipboard' },
+        { label: '原位粘贴', act: 'pasteInPlace', icon: 'clipboard' },
         { label: '', sep: true },
         { label: '等分参考线…', act: 'openDivide', icon: 'ruler' },
         { label: '建立剪切蒙版', act: 'createClipMask', icon: 'clip-mask' },
@@ -135,10 +138,21 @@ function menuItems(): MenuItem[] {
         { label: '', sep: true },
         { label: '删除', act: 'deleteSelected', icon: 'trash', danger: true }
     ];
+    if (linkCompatibility().ok) {
+        const at = items.findIndex(i => i.act === 'createClipMask');
+        items.splice(at, 0,
+            { label: '关联副本', act: 'linkSelected', icon: 'link' },
+            { label: '创建组件', act: 'createComponent', icon: 'layers' });
+    }
     if (els.length < 2) items.splice(items.findIndex(i => i.act === 'createClipMask'), 1);
     if (!canReleaseClip) items.splice(items.findIndex(i => i.act === 'releaseClipMask'), 1);
     if (!els.some(e => !e.locked && canConvertToCurve(e))) items.splice(items.findIndex(i => i.act === 'convertToCurve'), 1);
     if (!curve) items.splice(items.findIndex(i => i.act === 'curveOp'), 1);
+    if (singleImage) {
+        items.splice(items.findIndex(i => i.act === 'deleteSelected'), 0,
+            { label: '', sep: true },
+            { label: 'OCR 识别文字…', act: 'ocrFromSelected', icon: 'ocr' });
+    }
     if (hasText) {
         items.push(
             { label: '', sep: true },

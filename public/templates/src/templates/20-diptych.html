@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Template 20 — 双帧叠影 Diptych</title>
+<style>
+  :root {
+    --paper: #F3EFE6;
+    --ink: #1A1814;
+    --muted: #6E685C;
+    --line: #D2CABC;
+    --accent: #9E2B3E;
+    --accent-deep: #7E1F30;
+    --on-block: #FBF7EE;
+    --serif-d: 'Bodoni Bd BT', 'Bodoni 72', 'Didot', 'Bodoni MT', Georgia, 'Times New Roman', serif;
+    --sans-d: 'Futura Md BT', 'Futura', 'Century Gothic', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  /* 顶部刊头 */
+  .masthead { position: absolute; top: 66px; left: 72px; right: 72px; display: flex; justify-content: space-between; align-items: baseline; }
+  .masthead .brand { font-family: var(--serif-d); font-weight: 700; font-size: 76px; line-height: 1; letter-spacing: .05em; color: var(--ink); text-transform: uppercase; }
+  .masthead .cat { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 15px; letter-spacing: .2em; color: var(--muted); }
+  .rule1 { position: absolute; top: 168px; left: 72px; right: 72px; height: 1px; background: var(--ink); }
+  .overline { position: absolute; top: 192px; left: 72px; font-family: var(--sans-d); font-weight: 700; font-size: 13px; letter-spacing: .28em; color: var(--accent-deep); }
+
+  /* 衬线大标题 */
+  h1 { position: absolute; top: 232px; left: 72px; right: 72px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 92px; line-height: 118px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+  h1 em { font-style: normal; color: var(--accent); }
+
+  /* 双帧叠影：大幅主图 + 左下叠压特写小框 */
+  .main-frame { position: absolute; top: 470px; left: 300px; width: 708px; height: 960px; border: 1px solid var(--line); background: #E7E0D2; overflow: hidden; }
+  .main-frame img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 46%; display: block; }
+  .main-frame .tag { position: absolute; top: 0; right: 0; padding: 12px 18px; background: var(--paper); font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .22em; color: var(--ink); }
+
+  .inset { position: absolute; top: 1030px; left: 72px; width: 372px; height: 400px; background: var(--paper); border: 1px solid var(--accent); padding: 12px; box-shadow: 0 22px 50px color-mix(in srgb, var(--ink) 16%, transparent); }
+  .inset .win { position: relative; width: 100%; height: 100%; overflow: hidden; background: #E7E0D2; }
+  .inset img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 34%; display: block; transform: scale(2.1); }
+  .inset .cap { position: absolute; left: 0; bottom: 0; right: 0; padding: 8px 12px; background: var(--accent); font-family: var(--sans-d); font-weight: 700; font-size: 11px; letter-spacing: .22em; color: var(--on-block); }
+
+  .vlabel { position: absolute; top: 486px; left: 84px; writing-mode: vertical-rl; font-family: var(--sans-d); font-weight: 700; font-size: 13px; letter-spacing: .26em; color: var(--muted); }
+  .accent-bar { position: absolute; top: 470px; left: 300px; width: 132px; height: 6px; background: var(--accent); }
+
+  /* 金句 + 品名 */
+  .caption { position: absolute; top: 1484px; left: 72px; right: 72px; }
+  .caption h2 { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 42px; line-height: 54px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+  .caption .prod { margin-top: 12px; display: flex; align-items: center; gap: 12px; }
+  .caption .pn { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 19px; letter-spacing: .18em; color: var(--accent); }
+  .caption .dm { width: 5px; height: 5px; background: var(--accent); transform: rotate(45deg); }
+  .caption .en { font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .22em; color: var(--muted); }
+
+  /* 三栏卖点 */
+  .rule2 { position: absolute; top: 1604px; left: 72px; right: 72px; height: 1px; background: var(--line); }
+  .benefits { position: absolute; left: 72px; right: 72px; top: 1634px; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .benefit { display: flex; flex-direction: column; padding-right: 12px; }
+  .benefit + .benefit { border-left: 1px solid var(--line); padding-left: 20px; }
+  .benefit .num { font-family: var(--serif-d); font-weight: 700; font-size: 20px; letter-spacing: .1em; color: var(--accent); }
+  .benefit .hook { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 22px; line-height: 30px; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 15px; line-height: 22px; color: var(--muted); white-space: nowrap; }
+
+  /* 底部 */
+  .rule3 { position: absolute; top: 1784px; left: 72px; right: 72px; height: 1px; background: var(--ink); }
+  .foot { position: absolute; top: 1804px; left: 72px; right: 72px; display: flex; justify-content: space-between; align-items: center; }
+  .qr-wrap { display: flex; align-items: center; gap: 16px; }
+  .qr-box { width: 78px; height: 78px; position: relative; border: 1.5px solid var(--ink); display: grid; place-items: center; flex: 0 0 auto; }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 12px; height: 12px; border: 0 solid var(--accent); }
+  .qr-box::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+  .qr-box::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+  .qr-box .mark { font-family: var(--sans-d); font-weight: 700; font-size: 13px; letter-spacing: .16em; color: var(--ink); }
+  .qr-text .e { font-family: var(--sans-d); font-weight: 700; font-size: 12px; letter-spacing: .26em; color: var(--accent); }
+  .qr-text .c { margin-top: 6px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 20px; letter-spacing: .06em; color: var(--ink); }
+  .foot .edition { text-align: right; }
+  .foot .edition .a { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 14px; letter-spacing: .2em; color: var(--ink); }
+  .foot .edition .b { margin-top: 8px; font-family: var(--sans-d); font-weight: 700; font-size: 11px; letter-spacing: .24em; color: var(--muted); }
+</style>
+</head>
+<body data-tpl="20-diptych">
+  <main class="poster">
+    <header class="masthead">
+      <div class="brand" data-slot="brand">AURELIA</div>
+      <div class="cat" data-slot="category">HOME FRAGRANCE / 家居香氛</div>
+    </header>
+    <div class="rule1"></div>
+    <div class="overline" data-slot="overline">NEW SEASON / 雪松白茶系列</div>
+
+    <h1 data-slot="headline"></h1>
+
+    <div class="accent-bar"></div>
+    <div class="vlabel" data-slot="sideNote">AURELIA — HOME FRAGRANCE</div>
+
+    <div class="main-frame">
+      <img data-slot="image" src="../assets/candle.svg" alt="">
+      <div class="tag">LOOK 01 — FULL VIEW</div>
+    </div>
+
+    <div class="inset">
+      <div class="win">
+        <img data-slot="image" src="../assets/candle.svg" alt="">
+        <div class="cap" data-slot="productName">雪松白茶香氛蜡烛</div>
+      </div>
+    </div>
+
+    <section class="caption">
+      <h2 data-slot="campaignHeadline">一盏烛光，安放整晚的松弛</h2>
+      <div class="prod">
+        <span class="pn" data-slot="sideNote">AURELIA — HOME FRAGRANCE</span>
+        <span class="dm"></span>
+        <span class="en">N°01 — DIPTYCH EDITION</span>
+      </div>
+    </section>
+
+    <div class="rule2"></div>
+    <section class="benefits" data-slot="benefits"></section>
+
+    <div class="rule3"></div>
+    <footer class="foot">
+      <div class="qr-wrap">
+        <div class="qr-box"><span class="mark" data-slot="qrMark">QR</span></div>
+        <div class="qr-text">
+          <div class="e" data-slot="qrLabel">MORE INFO</div>
+          <div class="c" data-slot="qrCaption">扫码了解更多</div>
+        </div>
+      </div>
+      <div class="edition">
+        <div class="a" data-slot="productName">雪松白茶香氛蜡烛</div>
+        <div class="b">AURELIA — HOME FRAGRANCE</div>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var d = new URLSearchParams(location.search).get('demo');
+      if (d) document.write('<script src="../configs/' + d + '.js"><\/script>');
+    })();
+  </script>
+  <script>
+    /* ===== 换产品只改这一段 ===== */
+    window.POSTER_CONFIG = window.POSTER_CONFIG || {
+      title: 'AURELIA · 雪松白茶香氛蜡烛 · 双帧叠影版',
+      image: '../assets/candle.svg',
+      brand: 'AURELIA',
+      category: 'HOME FRAGRANCE / 家居香氛',
+      overline: 'NEW SEASON / 雪松白茶系列',
+      headline: ['把黄昏，', [{ t: '留在' }, { t: '房间里', hl: true }]],
+      productName: '雪松白茶香氛蜡烛',
+      campaignHeadline: '一盏烛光，安放整晚的松弛',
+      sideNote: 'AURELIA — HOME FRAGRANCE',
+      benefits: [
+        { hook: '木质调，安静不甜腻', support: '雪松与白茶，越闻越干净' },
+        { hook: '大豆蜡，燃烧更干净', support: '无黑烟，卧室里也安心' },
+        { hook: '手工浇筑，只只不同', support: '哑光陶瓷杯，用完可收纳' }
+      ],
+      qrLabel: 'MORE INFO',
+      qrCaption: '扫码了解更多',
+      qrMark: 'QR'
+    };
+  </script>
+  <script src="../configs/palettes.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>

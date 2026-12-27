@@ -66,6 +66,7 @@ export function syncLightPanel(): void {
     $('lightBlendRows').querySelectorAll<HTMLElement>('.light-blend-btn').forEach(b => {
         b.classList.toggle('active', b.dataset.blend === el.blendMode);
     });
+    $<HTMLSelectElement>('blendMode').value = el.blendMode || 'normal';
     $('lightMoodRows').querySelectorAll<HTMLElement>('.light-mood-chip').forEach(b => {
         b.classList.toggle('active', b.dataset.mood === sp.mood);
     });
@@ -87,6 +88,7 @@ export function bindLightPanelControls(): void {
         const btn = (e.target as HTMLElement).closest<HTMLElement>('.light-blend-btn');
         if (!btn || !btn.dataset.blend) return;
         updateSelectedLights({ blendMode: btn.dataset.blend as BlendMode }, true);
+        $<HTMLSelectElement>('blendMode').value = btn.dataset.blend;
         syncLightPanel();
     });
     $('lightMoodRows').addEventListener('click', e => {

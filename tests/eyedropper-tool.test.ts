@@ -133,7 +133,18 @@ describe('吸管工具：取色期间保留画布缩放', () => {
     it('吸管模式可用 I 进入、Esc 退出', () => {
         const shortcuts = read('../src/shortcuts.ts');
         expect(shortcuts).toContain("setTool('eyedropper')");
-        expect(shortcuts).toContain("else if (state.tool === 'eyedropper') setTool('select')");
+        expect(shortcuts).toContain("if (state.tool === 'eyedropper') setTool('select')");
+    });
+
+    it('吸管取色后进入颜料桶上色流程，右键或 Esc 可直接结束返回选择工具', () => {
+        const eyedropper = read('../src/eyedropper.ts');
+        const interaction = read('../src/interaction.ts');
+        const tools = read('../src/tools.ts');
+        const shortcuts = read('../src/shortcuts.ts');
+        expect(eyedropper).toMatch(/state\.bucketFromEyedropper = true;\s*setTool\('bucket'\);/);
+        expect(tools).toContain("if (name !== 'bucket') state.bucketFromEyedropper = false;");
+        expect(interaction).toMatch(/function confirmCurrentCommand\(\)[\s\S]{0,260}state\.tool === 'bucket' && state\.bucketFromEyedropper[\s\S]{0,160}setTool\('select'\)/);
+        expect(shortcuts).toContain("else if (state.tool === 'bucket' && state.bucketFromEyedropper) setTool('select');");
     });
 
     it('吸管光标与取色预览样式存在', () => {

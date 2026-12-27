@@ -11,6 +11,8 @@ import { finishTextEdit } from './richtext';
 import { endRelLayer } from './layers';
 import { expandGroupIds } from './layerlist';
 import { syncBucketFromSelection } from './bucket';
+import { clearTableSel, finishTableCellEdit } from './table';
+import { renderDimensionHandles, finishDimensionTextEdit } from './dimension';
 import { syncSelectionTools, refreshMeasure } from './selectiontools';
 
 function groupUnitIds(id: string): string[] {
@@ -36,12 +38,18 @@ export function setSelection(ids: string[]): void {
     state.selection = expandAtomicUnits(expandGroupIds(valid));
     state.transformMode = false;
     refreshGeoRatio();
+    if (state.tableCellSel && !state.selection.includes(state.tableCellSel.elId)) clearTableSel();
+    if (state.dimensionEditing) finishDimensionTextEdit(true);
+    renderDimensionHandles();
     applySelectionClasses();
     updateUI();
     syncBucketFromSelection();
 }
 export function deselectAll(): void {
-    if (state.isTextEditing) finishTextEdit();
+    if (state.isTextEditing) (finishTableCellEdit(), finishTextEdit());
+    if (state.dimensionEditing) finishDimensionTextEdit(true);
+    clearTableSel();
+    renderDimensionHandles();
     state.selection = [];
     state.guideSel = null;
     state.transformMode = false;
@@ -66,6 +74,9 @@ export function toggleSelection(id: string, additive: boolean): void {
     }
     state.transformMode = false;
     refreshGeoRatio();
+    if (state.tableCellSel && !state.selection.includes(state.tableCellSel.elId)) clearTableSel();
+    if (state.dimensionEditing) finishDimensionTextEdit(true);
+    renderDimensionHandles();
     applySelectionClasses();
     updateUI();
     syncBucketFromSelection();

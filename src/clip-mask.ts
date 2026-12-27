@@ -1,6 +1,7 @@
 /* 剪切蒙版几何：把蒙版轮廓换算到目标元素的本地坐标，供 DOM / PNG / SVG 共用 */
 import type { CanvasElement } from './types';
 import { shapePoints } from './shapes';
+import { curveSegPts, cubicAt } from './model';
 import { lineHeightFor } from './style';
 import { round2 } from './utils';
 
@@ -65,6 +66,25 @@ function roundedRectPoints(w: number, h: number, radius: number): ClipPoint[] {
     return pts;
 }
 
+/** 闭合路径采样为多边形点集（贝塞尔细分，供 DOM / PNG / SVG 剪切蒙版共用） */
+function curveOutlinePoints(el: CanvasElement, w: number, h: number): ClipPoint[] {
+    const c = el.curve;
+    if (!c || !c.closed) return [];
+    const rings = [c.nodes, ...(c.subpaths || []).map(p => p.nodes)].filter(r => r && r.length >= 2);
+    const out: ClipPoint[] = [];
+    rings.forEach(nodes => {
+        const n = nodes.length;
+        for (let i = 0; i < n; i++) {
+            const cp = curveSegPts(nodes, i, (i + 1) % n, w, h);
+            for (let s = 0; s < 16; s++) {
+                const p = cubicAt(cp[0], cp[1], cp[2], cp[3], s / 16);
+                out.push({ x: round2(p.x), y: round2(p.y) });
+            }
+        }
+    });
+    return out;
+}
+
 /** 蒙版轮廓（蒙版自身本地坐标，未包含元素变换与镜像） */
 export function maskOutline(el: CanvasElement, boxH = elementBoxH(el)): ClipPoint[] {
     const w = el.w, h = boxH;
@@ -72,6 +92,10 @@ export function maskOutline(el: CanvasElement, boxH = elementBoxH(el)): ClipPoin
     if (dyn) return dyn.map(([x, y]) => ({ x: x * w / 100, y: y * h / 100 }));
     if (el.type === 'circle') return ellipsePoints(w, h);
     if (el.type === 'rect') return roundedRectPoints(w, h, el.borderRadius);
+    if (el.type === 'curve' && el.curve?.closed) {
+        const pts = curveOutlinePoints(el, w, h);
+        if (pts.length >= 3) return pts;
+    }
     return [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
 }
 

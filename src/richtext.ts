@@ -9,7 +9,7 @@ import { syncGeoInputs } from './interaction';
 import { isWholeTextBold, isWholeTextItalic, isWholeTextUnderline } from './text-baseline';
 import type { CanvasElement, FontWeight, TextAlign, TextRun, TextSizeMode } from './types';
 
-const WEIGHTS: readonly number[] = [100, 300, 400, 500, 700, 900];
+const WEIGHTS: readonly number[] = [100, 300, 400, 500, 600, 700, 900];
 // 进入编辑时的内容与尺寸快照：未改内容直接退出时不写回模型、不重算尺寸
 let editStartRuns = '';
 let editStartFit: { w: number; h: number; mode: TextSizeMode } | null = null;
@@ -543,7 +543,8 @@ export function updateTextStyle(prop: string, explicitValue?: string): void {
             const parts = raw.split('|');
             t.fontFamily = parts[0] || 'sans-serif';
             const w = Number(parts[1]);
-            t.fontWeight = WEIGHTS.includes(w) ? w as FontWeight : 400;
+            // 切换字体时保留已选字重（内置字体选项默认 |400），避免先选粗体再换字体导致加粗丢失
+            if (WEIGHTS.includes(w) && w !== 400) t.fontWeight = w as FontWeight;
         } else if (prop === 'size') t.fontSize = clamp(finite(explicitValue !== undefined ? explicitValue : $<HTMLInputElement>('fontSizeInput').value, t.fontSize), 1, 500);
         else if (prop === 'lineHeight') t.lineHeight = clamp(finite($<HTMLInputElement>('lineHeightInput').value, t.lineHeight), 0.3, 5);
         else if (prop === 'lineSpacing') t.lineSpacing = clamp(finite($<HTMLInputElement>('lineSpacingInput').value, t.lineSpacing), 0, 100);
@@ -578,6 +579,7 @@ export function updateTextStyle(prop: string, explicitValue?: string): void {
         if (prop === 'font' || prop === 'weight' || prop === 'bold') refitTextAfterFonts(e);
     });
     if (els.length === 1) updatePropPanel(els[0]);
+    else if (els.length > 1 && els.every(e => e.type === 'text')) updateUI();
     if (state.isTextEditing) syncInlineStyleButtons();
     scheduleCommit();
 }
@@ -586,6 +588,7 @@ export function updateTextAlign(align: TextAlign): void {
     const els = selectedEls().filter(e => !e.locked && e.type === 'text');
     els.forEach(e => { delete e.legacyTextLayoutPreserved; e.text!.align = align; syncElement(e.id); });
     if (els.length === 1) updatePropPanel(els[0]);
+    else if (els.length > 1 && els.every(e => e.type === 'text')) updateUI();
     if (state.isTextEditing) syncInlineStyleButtons();
     scheduleCommit();
 }

@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>海报模板 · 12 款版式总览</title>
+<style>
+
+  :root {
+    --bg: #E9E4D8;
+    --paper: #FAF7F0;
+    --ink: #1E1B18;
+    --muted: #6B655B;
+    --line: #D5CEC0;
+    --accent: #C9DC4E;
+    --accent-deep: #6F7D18;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: 'Noto Sans SC', sans-serif; -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 56px 40px 80px; }
+
+  header.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 28px; border-bottom: 1.5px solid var(--ink); }
+  .brand { font-weight: 700; font-size: 20px; letter-spacing: .26em; }
+  .brand span { color: var(--accent-deep); }
+  h1 { margin-top: 14px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 44px; line-height: 1.25; letter-spacing: .01em; }
+  .sub { margin-top: 10px; font-size: 15px; color: var(--muted); letter-spacing: .04em; }
+  .count { flex: 0 0 auto; text-align: right; font-size: 14px; color: var(--muted); line-height: 1.8; }
+  .count b { display: block; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 56px; line-height: 1; color: var(--ink); }
+
+  .grid { margin-top: 36px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 20px; display: flex; flex-direction: column; transition: transform .2s ease, box-shadow .2s ease; }
+  .card:hover { transform: translateY(-4px); box-shadow: 0 18px 40px rgba(30,27,24,.12); }
+  .thumb { position: relative; border-radius: 8px; overflow: hidden; background: #DDD6C7; aspect-ratio: 1080 / 1920; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .meta { padding: 16px 6px 0; display: flex; flex-direction: column; flex: 1; }
+  .name { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .name .no { width: 38px; height: 38px; flex: 0 0 auto; display: grid; place-items: center; background: var(--accent); color: var(--ink); border-radius: 8px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 19px; }
+  .name .orig-tag { padding: 6px 10px; background: var(--ink); color: #FFFDF8; border-radius: 6px; font-size: 12px; letter-spacing: .08em; }
+  .name .tpl-tag { padding: 4px 9px; border: 1px solid var(--accent-deep); color: var(--accent-deep); border-radius: 999px; font-size: 11px; letter-spacing: .08em; }
+  .name h2 { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 24px; letter-spacing: .02em; }
+  .name em { font-style: normal; font-size: 11px; letter-spacing: .16em; color: var(--muted); text-transform: uppercase; }
+  .desc { margin-top: 10px; font-size: 14px; line-height: 1.75; color: var(--muted); flex: 1; }
+  .tags { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags span { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+  .links { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; gap: 18px; font-size: 13px; }
+  .links a { color: var(--ink); text-decoration: none; border-bottom: 1.5px solid var(--accent); padding-bottom: 2px; letter-spacing: .04em; }
+  .links a:hover { color: var(--accent-deep); }
+
+  .section-head { margin-top: 60px; padding-top: 30px; border-top: 1.5px solid var(--ink); display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  .section-head h2 { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 32px; letter-spacing: .02em; }
+  .section-head p { font-size: 14px; color: var(--muted); letter-spacing: .03em; }
+  .grid.demos { margin-top: 24px; }
+  .card.demo { background: #F3EFE5; }
+  .card.demo .desc b { color: var(--ink); font-weight: 500; }
+
+  /* 整体配色切换器：每行 3 套，每格 = 三色色板 + 配色名 */
+  .card .thumb img { transition: opacity .22s ease; }
+  .card .thumb img.is-loading { opacity: .35; }
+  .products { margin-top: 14px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
+  .prod-label { grid-column: 1 / -1; font-size: 11px; letter-spacing: .18em; color: var(--muted); margin-bottom: 1px; }
+  .pb { position: relative; display: flex; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: none; cursor: pointer; text-align: left; min-width: 0; transition: background .18s ease, border-color .18s ease; }
+  .pb .dot { width: 10px; height: 10px; flex: 0 0 auto; border-radius: 50%; background: var(--accent-deep); }
+  .pb .pb-name { font-size: 12.5px; color: var(--muted); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pb:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .pb:focus-visible { outline: 2px solid var(--accent-deep); outline-offset: 2px; }
+  .pb.is-active { border-color: var(--accent-deep); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .pb.is-active .pb-name { color: var(--ink); font-weight: 600; }
+  .palettes { margin-top: 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .pal-label { grid-column: 1 / -1; font-size: 11px; letter-spacing: .18em; color: var(--muted); margin-bottom: 1px; }
+  .sw { position: relative; display: flex; align-items: center; gap: 7px; padding: 5px 7px; border: 1px solid transparent; border-radius: 7px; background: none; cursor: pointer; text-align: left; min-width: 0; transition: background .18s ease, border-color .18s ease; }
+  .sw i { position: relative; width: 22px; height: 22px; flex: 0 0 auto; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(30,27,24,.16), 0 1px 2px rgba(30,27,24,.12); display: block; }
+  .sw .sw-name { font-size: 12px; color: var(--muted); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sw:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .sw:focus-visible { outline: 2px solid var(--accent-deep); outline-offset: 2px; }
+  .sw.is-active { border-color: var(--accent-deep); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .sw.is-active .sw-name { color: var(--ink); font-weight: 600; }
+  .sw.is-active i::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid var(--ink); }
+
+  .howto { margin-top: 44px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 28px 32px 26px; }
+  .howto h3 { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 24px; letter-spacing: .02em; }
+  .howto ol { margin-top: 16px; padding-left: 20px; display: grid; gap: 10px; }
+  .howto li { font-size: 14px; line-height: 1.85; color: var(--muted); }
+  .howto li b { color: var(--ink); font-weight: 500; }
+  .howto code { font-family: Consolas, 'Courier New', monospace; font-size: 12.5px; background: #EAE4D6; color: #4B4436; padding: 2px 6px; border-radius: 4px; }
+
+  footer.note { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); line-height: 1.9; }
+  footer.note b { color: var(--ink); font-weight: 500; }
+
+  @media (max-width: 1020px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 640px) { .wrap { padding: 32px 18px 56px; } .grid { grid-template-columns: 1fr; } header.top { flex-direction: column; align-items: flex-start; } .count { text-align: left; } h1 { font-size: 32px; } }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div>
+        <div class="brand">AURELIA <span>·</span> KINETIC <span>·</span> ORIÈLE</div>
+        <h1>一张海报，二十一种排版</h1>
+        <div class="sub">三组虚构产品的文案与自绘主图，同一套字体与版式语言 · 1080 × 1920 · 全部示例内容与真实产品无关 · 06–21 为可换产品模板（每张可切 2 款产品 × 6 套配色）· 21 款版式全部支持整体配色切换</div>
+      </div>
+      <div class="count"><b>21</b>款版式 / 含 16 款可换产品模板</div>
+    </header>
+
+    <main class="grid">
+      <article class="card" data-tpl="00-editorial-panel" data-key="00-editorial-panel" data-open="./index.html">
+        <div class="thumb">
+          <img src="../poster/00-editorial-panel.webp" alt="原有版式：上图上文">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="orig-tag">原有版式</span><h2>上图上文 · 信息面板</h2></div>
+          <p class="desc">主图占上方约四分之三，底部纸感面板承载卖点；左侧编号列表 + 右侧二维码竖栏，信息完整、稳妥耐看，适合作为常规投放主版。</p>
+          <div class="tags"><span>稳重</span><span>信息完整</span><span>纸感</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./index.html" target="_blank">打开 HTML</a><a data-png href="../poster/00-editorial-panel.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="01-cover" data-key="01-cover" data-open="./layouts/01-cover.html">
+        <div class="thumb">
+          <img src="../poster/01-cover.webp" alt="杂志封面版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">01</span><h2>杂志封面</h2><em>Full-bleed Cover</em></div>
+          <p class="desc">主图整幅出血，衬线大标题压在画面下方，荧光绿点亮“皮肤里”；二维码像“本期推荐”悬浮在右侧暗部，底部三栏导读收尾，气场最足。</p>
+          <div class="tags"><span>大气</span><span>视觉冲击</span><span>全出血</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./layouts/01-cover.html" target="_blank">打开 HTML</a><a data-png href="../poster/01-cover.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="02-split" data-key="02-split" data-open="./layouts/02-split.html">
+        <div class="thumb">
+          <img src="../poster/02-split.webp" alt="左右分栏版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">02</span><h2>左右分栏</h2><em>Split Rail</em></div>
+          <p class="desc">左侧 400px 纸感竖栏承载全部文字，右侧主图贯通到底；标题三行错落有节奏，卖点用细线分隔，栏目感强，适合多款连排成系列。</p>
+          <div class="tags"><span>编辑感</span><span>系列化</span><span>竖栏</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./layouts/02-split.html" target="_blank">打开 HTML</a><a data-png href="../poster/02-split.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="03-grid" data-key="03-grid" data-open="./layouts/03-grid.html">
+        <div class="thumb">
+          <img src="../poster/03-grid.webp" alt="色块网格版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">03</span><h2>色块网格</h2><em>Swiss Block Grid</em></div>
+          <p class="desc">圆角主图 + 荧光绿标题色块叠压 + 圆形 LOOK 贴纸；下半部三栏网格，底部深色“票根条”收口，年轻、利落，最像新消费品牌的种草图。</p>
+          <div class="tags"><span>年轻</span><span>色块</span><span>强识别</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./layouts/03-grid.html" target="_blank">打开 HTML</a><a data-png href="../poster/03-grid.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="04-arch" data-key="04-arch" data-open="./layouts/04-arch.html">
+        <div class="thumb">
+          <img src="../poster/04-arch.webp" alt="拱窗画廊版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">04</span><h2>拱窗画廊</h2><em>Gallery Arch</em></div>
+          <p class="desc">居中对称构图，拱形画框配双线描边，两侧竖排展签像美术馆标签；标题与说明居中，底部三栏极简卖点，克制、高级，适合品牌形象款。</p>
+          <div class="tags"><span>高级</span><span>留白</span><span>对称</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./layouts/04-arch.html" target="_blank">打开 HTML</a><a data-png href="../poster/04-arch.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+
+      <article class="card" data-tpl="06-atelier" data-key="06-atelier" data-open="./templates/06-atelier.html" data-base-name="奶油青柠" data-base-en="Cream & Lime" data-base-swatch="#F2EDE3,#C9DC4E,#1C1A17" data-prod-name="轻量运动水壶" data-demo="candle" data-demo-key="demo-06-candle" data-demo-name="雪松白茶香氛蜡烛">
+        <div class="thumb">
+          <img src="../poster/06-atelier.webp" alt="高定画册版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">06</span><h2>高定画册</h2><em>Atelier</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">双细线画框围合版面，竖排品名 + 要点清单立在左侧，错位色块衬在主图背后；大量留白配衬线大字，像高定画册内页，二维码居中收尾，安静而贵气。</p>
+          <div class="tags"><span>留白</span><span>画册感</span><span>竖排品名</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/06-atelier.html" target="_blank">打开 HTML</a><a data-png href="../poster/06-atelier.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="07-monument" data-key="07-monument" data-open="./templates/07-monument.html" data-prod-name="雪松白茶香氛蜡烛" data-demo="bottle" data-demo-key="demo-07-bottle" data-demo-name="轻量运动水壶">
+        <div class="thumb">
+          <img src="../poster/07-monument.webp" alt="跨版巨幅版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">07</span><h2>跨版巨幅</h2><em>Monument</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">上半幅深色大色块托起巨幅标题与 N° 编号，主图从深色区跨进纸色区，打破分界；左右窄栏分别放竖排品牌字与二维码，三栏卖点压底，气场最足、最适合做主视觉。</p>
+          <div class="tags"><span>大字</span><span>跨色块</span><span>有气势</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/07-monument.html" target="_blank">打开 HTML</a><a data-png href="../poster/07-monument.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="08-maison" data-key="08-maison" data-open="./templates/08-maison.html" data-prod-name="雪松白茶香氛蜡烛" data-demo="serum" data-demo-key="demo-08-serum" data-demo-name="琥珀修护精华液">
+        <div class="thumb">
+          <img src="../poster/08-maison.webp" alt="墨绿殿堂版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">08</span><h2>墨绿殿堂</h2><em>Maison</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">墨绿底配香槟金，居中对称、双线金框、菱形饰点；主图嵌在留白衬边的细框里，两侧竖排小字像展签，卖点以细金线分栏，礼盒般的高级质感，适合高客单产品。</p>
+          <div class="tags"><span>墨绿金</span><span>对称</span><span>高客单</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/08-maison.html" target="_blank">打开 HTML</a><a data-png href="../poster/08-maison.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="09-orient" data-key="09-orient" data-open="./templates/09-orient.html" data-prod-name="轻量运动水壶" data-demo="candle-orient" data-demo-key="demo-09-candle" data-demo-name="雪松白茶香氛蜡烛">
+        <div class="thumb">
+          <img src="../poster/09-orient.webp" alt="东方竖排版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">09</span><h2>东方竖排</h2><em>Orient</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">竖排衬线大字立在右侧，朱砂印章与竖排品名点题；左侧窄长主图配错位细线框，底部横排说明与二维码收口。东方留白的气韵，适合茶、香氛、文创与护肤。</p>
+          <div class="tags"><span>竖排</span><span>朱砂印章</span><span>东方留白</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/09-orient.html" target="_blank">打开 HTML</a><a data-png href="../poster/09-orient.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="10-cinematic" data-key="10-cinematic" data-open="./templates/10-cinematic.html" data-base-name="黑底荧光" data-base-en="Neon on Black" data-base-swatch="#100F0D,#C9DC4E,#F4EFE3" data-prod-name="雪松白茶香氛蜡烛" data-demo="serum-cinema" data-demo-key="demo-10-serum" data-demo-name="琥珀修护精华液">
+        <div class="thumb">
+          <img src="../poster/10-cinematic.webp" alt="电影宽银幕版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">10</span><h2>电影宽银幕</h2><em>Cinematic</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">深黑底配居中片名式大标题，主图以宽银幕画幅横贯全幅、上下渐隐入黑；卖点像片尾字幕居中三栏，二维码与品牌字压轴。仪式感最强，适合品牌大片与上新主角。</p>
+          <div class="tags"><span>宽幅主图</span><span>居中对称</span><span>电影感</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/10-cinematic.html" target="_blank">打开 HTML</a><a data-png href="../poster/10-cinematic.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="11-supertype" data-key="11-supertype" data-open="./templates/11-supertype.html" data-prod-name="琥珀修护精华液" data-demo="bottle-super" data-demo-key="demo-11-bottle" data-demo-name="轻量运动水壶">
+        <div class="thumb">
+          <img src="../poster/11-supertype.webp" alt="荧光大字版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">11</span><h2>荧光大字</h2><em>Supertype</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">整版荧光色铺底，152px 巨幅标题中关键词做镂空描边；左侧主图带硬投影色块，右侧竖列卖点与大号 N°01，底部黑色跑马灯条收口。张扬、醒目，适合年轻品牌主推款。</p>
+          <div class="tags"><span>超级大字</span><span>镂空描边</span><span>撞色</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/11-supertype.html" target="_blank">打开 HTML</a><a data-png href="../poster/11-supertype.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="12-grand-cover" data-key="12-grand-cover" data-open="./templates/12-grand-cover.html" data-base-name="绯红象牙" data-base-en="Scarlet & Ivory" data-base-swatch="#F4F0E7,#D8352A,#15140F" data-prod-name="琥珀修护精华液" data-demo="candle-grand" data-demo-key="demo-12-candle" data-demo-name="雪松白茶香氛蜡烛">
+        <div class="thumb">
+          <img src="../poster/12-grand-cover.webp" alt="国际大刊版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">12</span><h2>国际大刊</h2><em>Grand Cover</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">象牙纸底托起整幅 Didone 大刊头，左侧竖排封面导读，右侧主图叠压一块错位色板；底部条码、刊号与竖排版权小字收口，像一本国际时尚杂志的创刊号封面，干净、锋利、气场全开。</p>
+          <div class="tags"><span>国际范</span><span>Didone 刊头</span><span>错位色板</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/12-grand-cover.html" target="_blank">打开 HTML</a><a data-png href="../poster/12-grand-cover.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="13-swiss-bold" data-key="13-swiss-bold" data-open="./templates/13-swiss-bold.html" data-base-name="克莱因蓝" data-base-en="Klein Blue" data-base-swatch="#1C36D6,#F5F1E4,#0B0D1A" data-exclude="cobalt" data-prod-name="轻量运动水壶" data-demo="serum-swiss" data-demo-key="demo-13-serum" data-demo-name="琥珀修护精华液">
+        <div class="thumb">
+          <img src="../poster/13-swiss-bold.webp" alt="瑞士宣言版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">13</span><h2>瑞士宣言</h2><em>Swiss Bold</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">高饱和钴蓝铺底，无衬线巨幅标题里关键词反白成色块；主图嵌进奶油色窗口并压一块硬投影，右栏 N°01、卖点与二维码严格对齐网格，底部反色条收口。国际主义平面风格，简洁、强硬、过目不忘。</p>
+          <div class="tags"><span>瑞士国际</span><span>高饱和撞色</span><span>反白色块</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/13-swiss-bold.html" target="_blank">打开 HTML</a><a data-png href="../poster/13-swiss-bold.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="14-less" data-key="14-less" data-open="./templates/14-less.html" data-base-name="奶油焦糖" data-base-en="Caramel Cream" data-base-swatch="#F7F4ED,#A9764A,#17150F" data-exclude="caramel" data-prod-name="雪松白茶香氛蜡烛" data-demo="bottle-less" data-demo-key="demo-14-bottle" data-demo-name="轻量运动水壶">
+        <div class="thumb">
+          <img src="../poster/14-less.webp" alt="极简留白版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">14</span><h2>极简留白</h2><em>Less</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">衬线大字 ESSENCE 撑满版心，四周大量留白，小幅主图安静居中；图下只留一行衬线标题、品名与三栏轻卖点，底部小二维码与页码收尾。留白即奢侈，安静却有力量。</p>
+          <div class="tags"><span>留白</span><span>安静高级</span><span>撑满大字</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/14-less.html" target="_blank">打开 HTML</a><a data-png href="../poster/14-less.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="15-noir" data-key="15-noir" data-open="./templates/15-noir.html" data-prod-name="琥珀修护精华液" data-demo="candle-noir" data-demo-key="demo-15-candle" data-demo-name="雪松白茶香氛蜡烛">
+        <div class="thumb">
+          <img src="../poster/15-noir.webp" alt="黑场剧场版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">15</span><h2>黑场剧场</h2><em>Noir</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">纯黑底上巨幅 Didone 刊头近乎顶边，香槟金细环围出一枚圆形画框，主图如聚光灯下的展品；衬线标题、金色品名与三栏卖点克制收束。黑金配色 + 圆形徽章构图，最像国际奢侈品牌的 campaign。</p>
+          <div class="tags"><span>黑金</span><span>圆形画框</span><span>奢侈感</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/15-noir.html" target="_blank">打开 HTML</a><a data-png href="../poster/15-noir.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="16-construct" data-key="16-construct" data-open="./templates/16-construct.html" data-prod-name="轻量运动水壶" data-demo="candle-construct" data-demo-key="demo-16-candle" data-demo-name="雪松白茶香氛蜡烛">
+        <div class="thumb">
+          <img src="../poster/16-construct.webp" alt="构成主义版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">16</span><h2>构成主义</h2><em>Construct</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">包豪斯式非对称网格，粗黑线把版面一刀切成左右两半：左侧高饱和巨幅色块上顶出出血的「01」与竖排系列字，右侧主图贯通到底、压一条深色品名带；下方无衬线大标题与三栏卖点利落收口。色块与线条的张力，最有当代艺术展海报的锋利感。</p>
+          <div class="tags"><span>包豪斯</span><span>巨幅色块</span><span>出血数字</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/16-construct.html" target="_blank">打开 HTML</a><a data-png href="../poster/16-construct.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="17-vertical" data-key="17-vertical" data-open="./templates/17-vertical.html" data-prod-name="琥珀修护精华液" data-demo="bottle-vertical" data-demo-key="demo-17-bottle" data-demo-name="轻量运动水壶">
+        <div class="thumb">
+          <img src="../poster/17-vertical.webp" alt="竖栏版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">17</span><h2>竖栏</h2><em>Vertical</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">象牙纸底上，左侧带细框的主图与衬线标题、三栏卖点安静排布；右侧一整条高饱和竖栏里，竖排中文大标题自上而下倾泻，关键词反白成章。横竖对照、东西合璧，留白与色栏的体量对峙，简洁却极具东方现代主义气场。</p>
+          <div class="tags"><span>竖排大字</span><span>色栏对峙</span><span>东方现代</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/17-vertical.html" target="_blank">打开 HTML</a><a data-png href="../poster/17-vertical.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="18-montage" data-key="18-montage" data-open="./templates/18-montage.html" data-prod-name="雪松白茶香氛蜡烛" data-demo="serum-montage" data-demo-key="demo-18-serum" data-demo-name="琥珀修护精华液">
+        <div class="thumb">
+          <img src="../poster/18-montage.webp" alt="蒙太奇版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">18</span><h2>蒙太奇</h2><em>Montage</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">上下两条平行斜切色带，把整幅出血主图夹成一道斜向的纯影像带：赤陶色上带托起衬线大标题与下划线，纸色下带收束品名、卖点与二维码。斜切统一、影像呼吸，像一本当代艺术杂志的跨页 montage。</p>
+          <div class="tags"><span>平行斜切</span><span>全出血</span><span>影像带</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/18-montage.html" target="_blank">打开 HTML</a><a data-png href="../poster/18-montage.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="19-film" data-key="19-film" data-open="./templates/19-film.html" data-prod-name="轻量运动水壶" data-demo="candle-film" data-demo-key="demo-19-candle" data-demo-name="雪松白茶香氛蜡烛">
+        <div class="thumb">
+          <img src="../poster/19-film.webp" alt="胶片帧版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">19</span><h2>胶片帧</h2><em>Contact</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">35mm 胶片接触印相：深色胶片带配齿孔、帧号与竖排参数，中央一格完整呈现产品、勾荧光绿细框，完整不裁切；下方衬线大标题与三栏卖点利落收尾。摄影编辑感十足，让产品自己讲故事。</p>
+          <div class="tags"><span>胶片齿孔</span><span>完整单帧</span><span>帧号</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/19-film.html" target="_blank">打开 HTML</a><a data-png href="../poster/19-film.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="20-diptych" data-key="20-diptych" data-open="./templates/20-diptych.html" data-prod-name="雪松白茶香氛蜡烛" data-demo="serum-diptych" data-demo-key="demo-20-serum" data-demo-name="琥珀修护精华液">
+        <div class="thumb">
+          <img src="../poster/20-diptych.webp" alt="双帧叠影版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">20</span><h2>双帧叠影</h2><em>Diptych</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">暖象牙纸上，Didone 刊头与衬线大标题先定调；右侧竖长主图展全貌，左下叠压一枚酒红描边小框放局部特写，画中画层次让产品既可远观又可近赏；竖排标签、金句与三栏卖点从容收尾。大气、有纵深，兼具画册的克制与时尚大片的气场。</p>
+          <div class="tags"><span>画中画</span><span>叠压双帧</span><span>局部特写</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/20-diptych.html" target="_blank">打开 HTML</a><a data-png href="../poster/20-diptych.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-tpl="21-interlude" data-key="21-interlude" data-open="./templates/21-interlude.html" data-prod-name="琥珀修护精华液" data-demo="bottle-interlude" data-demo-key="demo-21-bottle" data-demo-name="轻量运动水壶">
+        <div class="thumb">
+          <img src="../poster/21-interlude.webp" alt="幕间版式">
+        </div>
+        <div class="meta">
+          <div class="name"><span class="no">21</span><h2>幕间</h2><em>Interlude</em><span class="tpl-tag">可换产品</span></div>
+          <p class="desc">居中巨幅刊头与细线引出三段横幕：全出血横幅影像带把产品置于光影中央，纸色衬条托起衬线大标题恰好压在影像带下沿，形成「幕间」的停顿与张力；下方金句、三栏卖点与二维码一气呵成。横向秩序、大留白，最像国际奢侈品牌的季度画册。</p>
+          <div class="tags"><span>三段横幕</span><span>标题压缝</span><span>居中刊头</span><span>可换主色</span></div>
+          <div class="products"><span class="prod-label">产品</span></div>
+          <div class="palettes"><span class="pal-label">配色</span></div>
+          <div class="links"><a data-open href="./templates/21-interlude.html" target="_blank">打开 HTML</a><a data-png href="../poster/21-interlude.webp" target="_blank">查看大图</a></div>
+        </div>
+      </article>
+    </main>
+
+    <section class="howto">
+      <h3>06–21 模板怎么套到别的产品上</h3>
+      <ol>
+        <li><b>准备产品图</b>：竖图最佳（约 2:3），放进 <code>assets/</code> 目录，或在配置里直接写已有图片的相对路径。</li>
+        <li><b>改一份配置</b>：复制 <code>configs/candle.js</code> 为新产品配置，修改 <code>image / imagePosition / brand / category / overline / headline / productName / productSub / seal / benefits / campaignHeadline / theme</code> 等字段（金句可写成数组实现两行）；也可以直接改模板 HTML 底部那段 <code>POSTER_CONFIG</code>。</li>
+        <li><b>预览与导出</b>：浏览器打开 <code>templates/06-atelier.html?demo=你的配置名</code> 即可预览（07–21 同理）；确认后把对应行加进 <code>render.sh</code>，运行 <code>bash render.sh</code> 导出 1080×1920 PNG。</li>
+        <li><b>换产品与配色</b>：06–21 每张模板卡片可切换 2 款产品（默认产品 / configs 里的示例产品）× 6 套整体配色（每行 3 套、共 2 行），缩略图与「打开 HTML / 查看大图」同步指向所选产品与配色；配色集中登记在 <code>configs/palettes.js</code>，任意页面 URL 加上 <code>?palette=配色id</code>（已有参数用 <code>&amp;palette=</code>）即可预览与导出，如 <code>layouts/01-cover.html?palette=wine</code>、<code>templates/13-swiss-bold.html?demo=serum-swiss&amp;palette=forest</code>。</li>
+      </ol>
+    </section>
+
+    <footer class="note">
+      <b>文件说明：</b>00–04 为定稿版式，直接编辑各自 HTML 中的文字即可（<code>index.html</code>、<code>layouts/01-cover.html</code> … <code>04-arch.html</code>），它们与 06–19 模板一样引入 <code>configs/palettes.js</code> 与 <code>templates/engine.js</code>，因此同样支持 <code>?palette=</code> 换配色；06–21 为配置化模板，位于 <code>templates/</code>，由 <code>engine.js</code> 把 <code>POSTER_CONFIG</code> 填入版式，换产品无需改 CSS。<br>
+      <b>示例内容：</b>21 款版式及 16 张模板的换产品示例统一使用自绘 SVG 产品图（<code>assets/candle.svg</code>、<code>bottle.svg</code>、<code>serum.svg</code>），品牌与文案（AURELIA 香氛蜡烛、KINETIC 运动水壶、ORIÈLE 修护精华）均为虚构示例，与任何真实产品无关；实际使用时替换为真实产品图与文案即可。<br>
+      <b>导出 PNG：</b>在 <code>poster-template</code> 目录运行 <code>bash render.sh</code>，会重新生成 <code>exports/</code> 下的全部 222 张图片（21 款版式主图 + 16 款示例产品主图 + <code>exports/palettes/</code> 下 185 张产品×配色变体）。<br>
+      <b>字体说明：</b>00–11 使用随包字体 Noto Sans SC / Noto Serif SC；12–15 的展示字体优先调用系统里的 Bodoni（Didone 衬线）与 Futura（几何无衬线），缺失时自动回退到 Georgia / Arial，版式与网格不受影响。
+    </footer>
+  </div>
+
+  <script src="./configs/palettes.js"></script>
+  <script>
+    (function () {
+      var P = window.POSTER_PALETTES || {};
+      function paletteSrc(key, id) {
+        return id === 'base' ? '../poster/' + key + '.webp' : '../poster/palettes/' + key + '-' + id + '.webp';
+      }
+      document.querySelectorAll('.card[data-tpl]').forEach(function (card) {
+        var tpl = card.getAttribute('data-tpl');
+        var key = card.getAttribute('data-key');
+        var openBase = card.getAttribute('data-open') || ('./templates/' + tpl + '.html');
+        var demo = card.getAttribute('data-demo');
+        var exclude = (card.getAttribute('data-exclude') || '').split(',');
+        var list = (P[tpl] || []).filter(function (p) { return exclude.indexOf(p.id) === -1; }).map(function (p) {
+          if (p.id === 'base' && card.getAttribute('data-base-name')) {
+            return {
+              id: 'base',
+              name: card.getAttribute('data-base-name'),
+              en: card.getAttribute('data-base-en') || '',
+              swatch: (card.getAttribute('data-base-swatch') || '').split(',')
+            };
+          }
+          return p;
+        });
+        if (!list.length) return;
+
+        /* 产品维度：默认产品 + 示例产品（仅 06–19 配置化模板有第 2 款） */
+        var products = [{ key: key, name: card.getAttribute('data-prod-name') || '默认产品', open: openBase }];
+        if (demo) {
+          products.push({
+            key: card.getAttribute('data-demo-key'),
+            name: card.getAttribute('data-demo-name') || '示例产品',
+            open: './templates/' + tpl + '.html?demo=' + demo
+          });
+        }
+        var pbox = card.querySelector('.products');
+        var prodBtns = {};
+        if (pbox) {
+          products.forEach(function (pr, idx) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'pb' + (idx === 0 ? ' is-active' : '');
+            b.title = pr.name;
+            var dot = document.createElement('span');
+            dot.className = 'dot';
+            var nm = document.createElement('span');
+            nm.className = 'pb-name';
+            nm.textContent = pr.name;
+            b.appendChild(dot);
+            b.appendChild(nm);
+            b.addEventListener('click', function () { curProd = idx; render(); });
+            prodBtns[idx] = b;
+            pbox.appendChild(b);
+          });
+        }
+
+        /* 配色维度 */
+        var box = card.querySelector('.palettes');
+        var img = card.querySelector('.thumb img');
+        var openA = card.querySelector('.links a[data-open]');
+        var pngA = card.querySelector('.links a[data-png]');
+        var palBtns = {};
+        list.forEach(function (p) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'sw' + (p.id === 'base' ? ' is-active' : '');
+          b.title = p.name + ' · ' + p.en;
+          b.setAttribute('aria-label', '切换配色：' + p.name);
+          var i = document.createElement('i');
+          i.style.background = 'linear-gradient(135deg, ' + p.swatch[0] + ' 0 33.4%, ' + p.swatch[1] + ' 33.4% 66.7%, ' + p.swatch[2] + ' 66.7% 100%)';
+          b.appendChild(i);
+          var nm = document.createElement('span');
+          nm.className = 'sw-name';
+          nm.textContent = p.name;
+          b.appendChild(nm);
+          b.addEventListener('click', function () { curPal = p; render(); });
+          palBtns[p.id] = b;
+          box.appendChild(b);
+        });
+
+        var curProd = 0, curPal = list[0];
+        function render() {
+          Object.keys(prodBtns).forEach(function (k) { prodBtns[k].classList.toggle('is-active', Number(k) === curProd); });
+          Object.keys(palBtns).forEach(function (k) { palBtns[k].classList.toggle('is-active', k === curPal.id); });
+          var pr = products[curProd];
+          var src = paletteSrc(pr.key, curPal.id);
+          if (img.getAttribute('src') !== src) {
+            img.classList.add('is-loading');
+            var pre = new Image();
+            pre.onload = function () { img.src = src; img.classList.remove('is-loading'); };
+            pre.src = src;
+          }
+          openA.href = pr.open + (curPal.id === 'base' ? '' : (pr.open.indexOf('?') > -1 ? '&' : '?') + 'palette=' + curPal.id);
+          pngA.href = src;
+        }
+        render();
+        window.setTimeout(function () {
+          products.forEach(function (pr) {
+            list.forEach(function (p) { if (p.id !== 'base') { var im = new Image(); im.src = paletteSrc(pr.key, p.id); } });
+          });
+        }, 600);
+      });
+    })();
+  </script>
+</body>
+</html>

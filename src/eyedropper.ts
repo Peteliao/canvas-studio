@@ -298,6 +298,7 @@ export async function pickEyedropperAt(e: PointerEvent): Promise<void> {
     // 只写入当前激活色槽，保留另一侧用户预设的“无描边”或配色方案
     setBucketColor(slot, hex);
     const copied = await copyHexColor(hex);
+    state.bucketFromEyedropper = true;
     setTool('bucket');
-    toast(`已吸取 ${hex}（写入${slot === 'stroke' ? '描边' : '填充'}色槽）${copied ? '，色值已复制' : ''}`, 'success');
+    toast(`已吸取 ${hex}（写入${slot === 'stroke' ? '描边' : '填充'}色槽）${copied ? '，色值已复制' : ''}；点物件上色，右键结束并返回选择工具`, 'success');
 }

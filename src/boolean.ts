@@ -1,11 +1,11 @@
 import { state } from './state';
 import { shapePoints } from './shapes';
-import { deepCopy, toast } from './utils';
-import { buildElement, nextZIndex, selectedEls } from './model';
+import { toast } from './utils';
+import { buildElement, sanitizeClipLinks, sanitizeLightBindings, selectedEls } from './model';
 import { renderAll } from './render';
 import { commit } from './history';
-import { updateUI } from './panel';
-import { combineVectorShapes } from './vector-boolean';
+import { combineVectorShapes, validateBooleanElements } from './vector-boolean';
+import { setSelection } from './selection';
 import type { CanvasElement } from './types';
 
 export function shapePath(ctx: CanvasRenderingContext2D, el: CanvasElement, w: number, h: number): void {
@@ -23,31 +23,32 @@ export function shapePath(ctx: CanvasRenderingContext2D, el: CanvasElement, w: n
 
 export function performBoolean(op: string): void {
     const els = selectedEls();
-    if (els.length < 2) { toast('请至少选择两个元素进行布尔运算', 'error'); return; }
-    if (els.some(e => e.locked)) { toast('选中了锁定元素，无法进行布尔运算', 'error'); return; }
-    if (els.some(e => e.type === 'curve' && !e.curve?.closed)) {
-        toast('开放曲线不能参与布尔运算，请先闭合路径', 'error'); return;
-    }
-    if (els.some(e => ['text', 'image', 'line', 'boolean'].includes(e.type))) {
-        toast('矢量布尔目前只支持闭合形状和曲线，文本、图片、线条及旧布尔对象暂不支持', 'error'); return;
-    }
+    const sorted = els.slice().sort((a, b) => a.zIndex - b.zIndex);
+    const err = validateBooleanElements(sorted);
+    if (err) { toast(err, 'error'); return; }
     try {
-        const sorted = els.slice().sort((a,b)=>a.zIndex-b.zIndex);
         const results = combineVectorShapes(op, sorted);
         if (!results.length) { toast('这些形状没有可见的布尔结果', 'error'); return; }
-        const base = sorted[0];
-        const result = buildElement('curve', results[0].x, results[0].y);
-        Object.assign(result, results[0]);
-        result.fill = deepCopy(base.fill); result.fill.enabled = true;
-        result.stroke.width = 0; result.curve!.strokeOn = false;
-        result.zIndex = nextZIndex(); result.name = '矢量布尔结果';
-        const ids = new Set(els.map(e=>e.id));
-        state.model.elements = state.model.elements.filter(e=>!ids.has(e.id));
-        state.model.elements.push(result); state.selection=[result.id]; state.nodeSel={id:result.id,i:0,indices:[0]};
-        renderAll(); updateUI(); commit(); toast('矢量布尔运算完成，可继续编辑节点', 'success');
-        return;
+        const maxZ = sorted[sorted.length - 1].zIndex;
+        const created: CanvasElement[] = results.map(r => {
+            const result = buildElement('curve', r.x, r.y);
+            Object.assign(result, r);
+            result.zIndex = maxZ;
+            return result;
+        });
+        const ids = new Set(els.map(e => e.id));
+        const insertAt = state.model.elements.findIndex(e => e.zIndex > maxZ);
+        state.model.elements = state.model.elements.filter(e => !ids.has(e.id));
+        state.model.elements.splice(insertAt < 0 ? state.model.elements.length : insertAt, 0, ...created);
+        sanitizeClipLinks(state.model.elements);
+        sanitizeLightBindings(state.model.elements);
+        setSelection(created.map(e => e.id));
+        state.nodeSel = created.length === 1 ? { id: created[0].id, i: 0, indices: [0] } : null;
+        renderAll(); commit();
+        toast(created.length > 1
+            ? `矢量布尔运算完成，生成 ${created.length} 个独立可编辑图形`
+            : '矢量布尔运算完成，可继续编辑节点', 'success');
     } catch (error) {
         toast((error as Error).message || '矢量布尔运算失败，原图形已保留', 'error');
-        return;
     }
 }

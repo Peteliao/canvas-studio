@@ -4,7 +4,7 @@ import { finite, round2 } from './utils';
 import { curveFillOn, curvePathD, curveStrokeOn } from './model';
 import { fillStops, gradientDefMarkup, hexToRgba, lineHeightFor, strokeDefMarkup, wavyDashSpec, wavyGeom } from './style';
 import { lightBlurPx } from './light-blur';
-import { capShaftInset, lineCapPaint, lineCapsMarkup } from './linecaps';
+import { capShaftInset, curveCapsMarkup, lineCapPaint, lineCapsMarkup } from './linecaps';
 import { canvasTextWidth, textInkFit, textMeasureCtx } from './render';
 import { layoutText } from './exporter';
 import { textLineHeight } from './text-baseline';
@@ -15,6 +15,10 @@ import { transparencyMaskStops, supportsTransparency, lightArcMaskPaths } from '
 import { clipMaskIdSet, clipPathD, clipPointsForTarget } from './clip-mask';
 export { buildPDF, buildPDFDocument } from './pdf-core';
 import { imageFitOf } from './image-fit';
+import { computeTableLayout, tableDashArray } from './table-core';
+import { dimensionSvgMarkup } from './dimension-render';
+import { tableCellTextLayout } from './render';
+import { textLineBaseline } from './text-baseline';
 
 function xmlEscape(s: string): string {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -24,7 +28,8 @@ function xmlEscape(s: string): string {
 export function fillDefs(id: string, f: Fill): { def: string; ref: string } {
     if (!f.enabled) return { def: '', ref: 'none' };
     if (f.mode === 'solid') return { def: '', ref: hexToRgba(f.color, finite(f.alpha, 1)) };
-    const def = gradientDefMarkup(id, f.mode, f.angle, f.posX, f.posY, fillStops(f), finite(f.alpha, 1));
+    const def = gradientDefMarkup(id, f.mode, f.angle, f.posX, f.posY, fillStops(f), finite(f.alpha, 1),
+        f.radialSizeX, f.radialSizeY);
     return { def, ref: `url(#${id})` };
 }
 
@@ -55,6 +60,64 @@ function shapeSVG(el: CanvasElement, ref: string, strokeRef: string, idx: number
     return paint(ref) + `<g mask="url(#sm${idx})">${paint('none', strokeAttr + ' stroke-linejoin="round"')}</g>`;
 }
 
+/** 原生表格纯矢量导出：clipPath(圆角) + rect(底色) + line(边框) + text(文本行) */
+function tableSVG(el: CanvasElement, idx: number, defs: string[]): string {
+    const spec = el.table!;
+    const layout = computeTableLayout(spec, el.w, el.h);
+    const cid = 'tblclip' + idx;
+    const r = Math.min(el.borderRadius || 0, el.w / 2, el.h / 2);
+    defs.push(`<clipPath id="${cid}" clipPathUnits="userSpaceOnUse"><rect x="0" y="0" width="${round2(el.w)}" height="${round2(el.h)}" rx="${round2(r)}"/></clipPath>`);
+    const out: string[] = [];
+    const f = fillDefs('tblbg' + idx, el.fill);
+    if (f.def) defs.push(f.def);
+    if (f.ref !== 'none') out.push(`<rect x="0" y="0" width="${round2(el.w)}" height="${round2(el.h)}" fill="${f.ref}"/>`);
+    const ctx = textMeasureCtx();
+    for (const cell of layout.cells) {
+        if (cell.bgColor && cell.bgColor !== 'transparent') {
+            out.push(`<rect x="${round2(cell.x)}" y="${round2(cell.y)}" width="${round2(cell.w)}" height="${round2(cell.h)}" fill="${cell.bgColor}"/>`);
+        }
+        if (!cell.runs.some(run => run.text)) continue;
+        const l = tableCellTextLayout(cell, ctx);
+        const availW = Math.max(1, cell.w - cell.padding * 2);
+        const availH = Math.max(0, cell.h - cell.padTop - cell.padding);
+        const blockH = l.lines.length * l.lh;
+        const vFactor = cell.vAlign === 'top' ? 0 : cell.vAlign === 'bottom' ? 1 : 0.5;
+        let y = cell.y + cell.padTop + Math.max(0, availH - blockH) * vFactor;
+        ctx.font = `${cell.fontWeight} ${cell.fontSize}px ${cell.fontFamily}`;
+        const m = ctx.measureText('中文Hg');
+        const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || cell.fontSize * 0.85;
+        const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || cell.fontSize * 0.15;
+        const baselineOff = textLineBaseline(cell.fontSize, l.style.lineHeight, ascent, descent);
+        const spans: string[] = [];
+        l.lines.forEach((tokens, li) => {
+            const width = l.widths[li] || 0;
+            const hFactor = cell.align === 'center' ? 0.5 : cell.align === 'right' ? 1 : 0;
+            let x = cell.x + cell.padding + Math.max(0, availW - width) * hFactor;
+            const baseline = round2(y + baselineOff);
+            tokens.forEach(tok => {
+                const rr = tok.run;
+                const attrs = [`x="${round2(x)}"`, `y="${baseline}"`];
+                attrs.push(`font-weight="${rr.bold ? 700 : cell.fontWeight}"`);
+                if (rr.italic) attrs.push('font-style="italic"');
+                if (rr.underline) attrs.push('text-decoration="underline"');
+                if (rr.color || cell.textColor) attrs.push(`fill="${rr.color || cell.textColor}"`);
+                spans.push(`<tspan ${attrs.join(' ')}>${xmlEscape(tok.text)}</tspan>`);
+                x += tok.w;
+            });
+            y += l.lh;
+        });
+        if (spans.length) {
+            out.push(`<text font-family="${xmlEscape(cell.fontFamily)}" font-size="${round2(cell.fontSize)}" font-weight="${cell.fontWeight}" dominant-baseline="alphabetic">${spans.join('')}</text>`);
+        }
+    }
+    for (const b of layout.borders) {
+        const dash = tableDashArray(b.width, b.style);
+        out.push(`<line x1="${round2(b.x1)}" y1="${round2(b.y1)}" x2="${round2(b.x2)}" y2="${round2(b.y2)}" `
+            + `stroke="${b.color}" stroke-width="${round2(b.width)}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`);
+    }
+    return `<g clip-path="url(#${cid})">${out.join('')}</g>`;
+}
+
 export interface SVGExportOpts { bounds: ExportBounds; elements: CanvasElement[]; transparent?: boolean; }
 
 export function buildSVG(opts: SVGExportOpts): string {
@@ -66,7 +129,7 @@ export function buildSVG(opts: SVGExportOpts): string {
         defs.push(bg.def);
         body.push(`<rect x="0" y="0" width="${b.w}" height="${b.h}" fill="${bg.ref}"/>`);
     }
-    const maskIds = clipMaskIdSet(state.model.elements);
+    const maskIds = clipMaskIdSet(els);
     els.forEach((el, i) => {
         if (maskIds.has(el.id) || !el.exportVisible || !el.visible) return;
         const h = el.type === 'line' ? lineHeightFor(el) : el.h;
@@ -96,7 +159,11 @@ export function buildSVG(opts: SVGExportOpts): string {
         if (filterMarkup) defs.push(filterMarkup);
         const filter = filterMarkup ? ` filter="url(#sh${i})"` : '';
         let inner = '';
-        if (el.type === 'text') {
+        if (el.type === 'table' && el.table) {
+            inner = tableSVG(el, i, defs);
+        } else if (el.type === 'dimension' && el.dimension) {
+            inner = dimensionSvgMarkup(el.dimension, el.x, el.y);
+        } else if (el.type === 'text') {
             const t = el.text!;
             const ctx = textMeasureCtx();
             const lines = layoutText(el, el.w, (run, text) => canvasTextWidth(ctx, t, run, text));
@@ -178,15 +245,18 @@ export function buildSVG(opts: SVGExportOpts): string {
                     d += ` Q ${round2(x + period / 4)} ${round2(y + (Math.floor(x / (period / 2)) % 2 ? amp : -amp))} ${round2(x + period / 2)} ${round2(y)}`;
                 }
                 const dash = spec ? ` stroke-dasharray="${spec.dash}" stroke-dashoffset="${spec.offset}"` : '';
-                const cap = ln.dash === 'dashed' ? 'butt' : 'round';
+                const cap = ln.dash === 'dashed' ? 'butt' : (ln.lineCap || 'round');
                 // 与编辑器/PNG 一致：波形超出元素宽度的部分裁掉
                 defs.push(`<clipPath id="lc${i}"><rect x="0" y="0" width="${el.w}" height="${h}"/></clipPath>`);
                 inner = `<g clip-path="url(#lc${i})"><path d="${d}" fill="none" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="${cap}"${dash}/></g>${capsMarkup}`;
             } else {
                 const dash = ln.style === 'dashed' ? ' stroke-dasharray="10 6"' : ln.style === 'dotted' ? ' stroke-dasharray="2 4"' : '';
-                const x0 = capShaftInset(ln.startCap, ln);
-                const x1 = Math.max(x0, el.w - capShaftInset(ln.endCap, ln));
-                inner = `<line x1="${round2(x0)}" y1="${y}" x2="${round2(x1)}" y2="${y}" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="round"${dash}/>${capsMarkup}`;
+                // 与画布 CSS / PNG 导出一致：round 端帽多伸出半个线宽，线身中心需再内缩 ln.width/2
+                const capMode = ln.lineCap || 'round';
+                const capExt = capMode === 'round' ? ln.width / 2 : 0;
+                const x0 = capShaftInset(ln.startCap, ln) + capExt;
+                const x1 = Math.max(x0, el.w - capShaftInset(ln.endCap, ln) - capExt);
+                inner = `<line x1="${round2(x0)}" y1="${y}" x2="${round2(x1)}" y2="${y}" stroke="${linePaint}" stroke-width="${ln.width}" stroke-linecap="${capMode}"${dash}/>${capsMarkup}`;
             }
         } else if (el.type === 'curve') {
             const ln = el.line!;
@@ -199,8 +269,24 @@ export function buildSVG(opts: SVGExportOpts): string {
                 defs.push(strokeDefMarkup('cs' + i, el.stroke.gradient));
                 strokeRef = `url(#cs${i})`;
             }
-            const linecap = el.curve?.closed ? 'round' : 'butt';
-            inner = `<path d="${curvePathD(el.curve, el.w, el.h)}" fill="${fd ? fd.ref : 'none'}" fill-rule="${el.curve?.subpaths?.length ? 'evenodd' : 'nonzero'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="${linecap}" stroke-linejoin="round"${dash}/>`;
+            const linecap = el.curve?.closed || el.curve?.lineCap === 'round' ? 'round' : 'butt';
+            const sg = curveStrokeOn(el) ? el.stroke?.gradient : null;
+            const capsMarkup = el.curve && !el.curve.closed
+                ? curveCapsMarkup(ln, el.curve, el.w, el.h, lineCapPaint(ln, sg, 'start'), lineCapPaint(ln, sg, 'end'))
+                : '';
+            const d = curvePathD(el.curve, el.w, el.h);
+            const imgURL = el.curve?.closed && el.image && state.assets[el.image.assetId]
+                ? (el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId])
+                : null;
+            let imageMarkup = '';
+            if (imgURL) {
+                const fit = imageFitOf(el.image!);
+                const par = fit === 'fill' ? 'none' : fit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
+                const cid = 'cim' + i;
+                defs.push(`<clipPath id="${cid}" clipPathUnits="userSpaceOnUse"><path d="${d}" fill-rule="${el.curve?.subpaths?.length ? 'evenodd' : 'nonzero'}"/></clipPath>`);
+                imageMarkup = `<image x="0" y="0" width="${el.w}" height="${el.h}" preserveAspectRatio="${par}" clip-path="url(#${cid})" href="${xmlEscape(svgAssetURL(el, imgURL))}"/>`;
+            }
+            inner = `${imageMarkup}<path d="${d}" fill="${imgURL ? 'none' : (fd ? fd.ref : 'none')}" fill-rule="${el.curve?.subpaths?.length ? 'evenodd' : 'nonzero'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="${linecap}" stroke-linejoin="round"${dash}/>${capsMarkup}`;
         } else if (el.image && state.assets[el.image.assetId]) {
             const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
             const fit = imageFitOf(el.image);
@@ -234,7 +320,7 @@ export function buildSVG(opts: SVGExportOpts): string {
             maskAttr = ` mask="url(#${mid})"`;
         }
         // 剪切蒙版：轮廓位于元素本地坐标，随外层 transform 一起变换
-        const clipMask = el.clipId ? state.model.elements.find(e => e.id === el.clipId) : null;
+        const clipMask = el.clipId ? els.find(e => e.id === el.clipId) : null;
         if (clipMask) {
             const d = clipPathD(clipPointsForTarget(el, clipMask, h));
             if (d) {

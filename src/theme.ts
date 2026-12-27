@@ -9,6 +9,12 @@ export function applyTheme(): void {
     document.body.dataset.theme = s.theme;
     document.body.dataset.contrast = s.contrast;
     setIcon($('btnTheme'), s.theme === 'dark' ? 'sun' : 'moon');
+    const cb = $opt('btnContrast');
+    if (cb) {
+        const on = s.contrast === 'high';
+        cb.classList.toggle('on', on);
+        cb.setAttribute('aria-checked', String(on));
+    }
     onViewChanged();
 }
 
@@ -16,6 +22,20 @@ export function toggleTheme(): void {
     state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
     saveSettings(); applyTheme();
     toast(state.settings.theme === 'dark' ? '已切换到深色主题' : '已切换到浅色主题', 'success');
+}
+
+export function toggleContrast(): void {
+    state.settings.contrast = state.settings.contrast === 'high' ? 'normal' : 'high';
+    saveSettings(); applyTheme();
+    toast(state.settings.contrast === 'high' ? '已开启高对比度模式' : '已关闭高对比度模式', 'success');
+}
+
+export function toggleHudMode(): void {
+    state.settings.hudMode = state.settings.hudMode === 'precise' ? 'simple' : 'precise';
+    saveSettings(); applyViewSettings();
+    toast(state.settings.hudMode === 'precise'
+        ? '标注已切换为精准：间距、对齐差与辅助线距离全部常显'
+        : '标注已切换为简洁：仅显示尺寸与边距，按住 Alt 临时查看全部', 'success');
 }
 
 export function setToggleButton(id: string, on: boolean): void {
@@ -71,6 +91,16 @@ export function applyViewSettings(): void {
     }
     state.alignBase = s.alignBase || 'selection';
     const ab = $opt<HTMLSelectElement>('alignBase'); if (ab) ab.value = state.alignBase;
+    const hudBtn = $opt('statusHudMode');
+    if (hudBtn) {
+        const precise = s.hudMode === 'precise';
+        hudBtn.textContent = precise ? '精准' : '简洁';
+        hudBtn.classList.toggle('on', precise);
+        hudBtn.setAttribute('aria-pressed', String(precise));
+        hudBtn.title = precise
+            ? '标注档位：精准（间距、对齐差与辅助线距离全部常显）· 点击切换为简洁'
+            : '标注档位：简洁（仅显示尺寸与边距；间距/对齐差在近处或按住 Alt 时展开）· 点击切换为精准';
+    }
     updateGrid();
     onViewChanged();
 }

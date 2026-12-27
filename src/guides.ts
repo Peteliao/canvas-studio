@@ -1,4 +1,5 @@
 import { state } from './state';
+import { formatLengthEdit, lengthInputToPx } from './constants';
 import { $, $opt, clamp, finite, iconEl, round2 } from './utils';
 import { getEl } from './model';
 import { getAABB, selectionAABB } from './geometry';
@@ -208,7 +209,7 @@ function drawGuideCtrl(): void {
         const posInp = document.createElement('input');
         posInp.type = 'number'; posInp.step = '1'; posInp.className = 'gc-pos';
         posInp.setAttribute('aria-label', '辅助线位置坐标');
-        const px = document.createElement('span'); px.className = 'gc-label'; px.textContent = 'px';
+        const unitBadge = document.createElement('span'); unitBadge.className = 'gc-label gc-unit';
         // 归正按钮：角度吸附到最近的 0° / 90°
         const ortho = document.createElement('button');
         ortho.type = 'button'; ortho.className = 'gc-ortho gc-btn'; ortho.textContent = '归正';
@@ -217,7 +218,7 @@ function drawGuideCtrl(): void {
         const del = document.createElement('button');
         del.className = 'gc-del'; del.title = '删除辅助线 (Delete)';
         del.appendChild(iconEl('trash'));
-        ctrl.append(lab, inp, deg, posLab, posInp, px, ortho, del);
+        ctrl.append(lab, inp, deg, posLab, posInp, unitBadge, ortho, del);
         inp.addEventListener('input', () => {
             const gd = currentGuide();
             const v = finite(inp.value, NaN);
@@ -227,9 +228,9 @@ function drawGuideCtrl(): void {
         });
         posInp.addEventListener('input', () => {
             const gd = currentGuide();
-            const v = finite(posInp.value, NaN);
-            if (!gd || Number.isNaN(v)) return;
-            applyGuidePosition(gd, v);
+            const px = lengthInputToPx(posInp.value, NaN, state.moveStepUnit || 'px');
+            if (!gd || Number.isNaN(px)) return;
+            applyGuidePosition(gd, px);
         });
         ortho.addEventListener('click', e => {
             e.stopPropagation();
@@ -252,10 +253,14 @@ function drawGuideCtrl(): void {
     const posLab = ctrl.querySelector<HTMLElement>('.gc-pos-label')!;
     posLab.textContent = axis === 'v' ? 'X' : 'Y';
     const posInp = ctrl.querySelector<HTMLInputElement>('.gc-pos')!;
+    const unit = state.moveStepUnit || 'px';
+    posInp.step = unit === 'px' ? '1' : unit === 'in' ? '0.05' : '0.1';
     if (document.activeElement !== posInp) {
         const pv = axis === 'v' ? g.x : g.y;
-        posInp.value = String(round2(pv));
+        posInp.value = formatLengthEdit(pv, unit);
     }
+    const unitBadge = ctrl.querySelector<HTMLElement>('.gc-unit');
+    if (unitBadge) unitBadge.textContent = unit;
     const ortho = ctrl.querySelector<HTMLElement>('.gc-ortho')!;
     ortho.title = `归正到 ${orthoAngle(g.angle)}°（当前 ${round2(g.angle)}°）`;
     const vp = $('viewport');

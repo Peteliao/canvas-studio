@@ -11,12 +11,13 @@ import { currentLineStyle, currentWavyDash } from './interaction';
 import { applyInlineStyle } from './richtext';
 import { drawMeasure } from './measure';
 import { syncPaintStrokeWidth } from './railstroke';
+import { elCanFill } from './capabilities';
 import type { AABB, CanvasElement, FillMode, GradientStop } from './types';
 
 interface FillUnit { members: CanvasElement[]; fillable: CanvasElement[]; box: AABB }
 function isFillableShape(el: CanvasElement): boolean {
-    // 文字的 fill 即字形填充，同样支持纯色 / 渐变
-    return !el.locked && el.type !== 'line' && el.type !== 'curve';
+    // 文字的 fill 即字形填充，同样支持纯色 / 渐变；其余类型统一复用能力表判定
+    return !el.locked && (el.type === 'text' || elCanFill(el));
 }
 function fillUnits(els: readonly CanvasElement[]): FillUnit[] {
     const groups = new Map<string, CanvasElement[]>();
@@ -99,11 +100,19 @@ export function updateCanvasBg(source?: string): void {
     $('bgPosRow').style.display = (mode === 'radial' || mode === 'conic') ? 'flex' : 'none';
     if (source === 'slider') $<HTMLInputElement>('gradAngleInput').value = $<HTMLInputElement>('gradAngle').value;
     if (source === 'number') $<HTMLInputElement>('gradAngle').value = $<HTMLInputElement>('gradAngleInput').value;
+    const start = $<HTMLInputElement>('gradStart').value;
+    const end = $<HTMLInputElement>('gradEnd').value;
+    const prevStops = c.background.stops;
+    // 保留画布背景已有的多色标，仅同步首尾色，避免改色/切模式时丢掉中间色标
+    const stops = prevStops && prevStops.length >= 2
+        ? prevStops.map((s, i) => i === 0 ? { ...s, color: start } : i === prevStops.length - 1 ? { ...s, color: end } : { ...s })
+        : undefined;
     c.background = makeFill({
         mode,
         color: $<HTMLInputElement>('bgColorPicker').value,
-        start: $<HTMLInputElement>('gradStart').value,
-        end: $<HTMLInputElement>('gradEnd').value,
+        start,
+        end,
+        stops,
         angle: $<HTMLInputElement>('gradAngle').value,
         posX: $<HTMLInputElement>('gradPosX').value,
         posY: $<HTMLInputElement>('gradPosY').value
@@ -172,10 +181,19 @@ export function updateElementColor(): void {
             e.fill.mode = 'solid';
             e.fill.color = v;
             e.text!.runs.forEach(r => { r.color = ''; });
-        } else if (e.type === 'line' || e.type === 'curve') {
+        } else if (e.type === 'line') {
             e.line!.color = v;
             // 给渐变线条涂纯色时回到实色，避免颜色输入框看似无效
-            if (e.type === 'line' && e.stroke) e.stroke.gradient = null;
+            if (e.stroke) e.stroke.gradient = null;
+        } else if (e.type === 'curve') {
+            const c = e.curve;
+            if (c && c.closed && c.filled && e.fill.enabled) {
+                // 闭合填充曲线（如二维码连通块）：主色输入框改填充色
+                e.fill.mode = 'solid';
+                e.fill.color = v;
+            } else {
+                e.line!.color = v;
+            }
         } else {
             e.fill.enabled = true;
             if (!applyLightColor(e, v) && !applyEffectTint(e, v)) e.fill.color = v;
@@ -190,19 +208,25 @@ export function updateLineStyle(source?: string): void {
     if (source === 'number') $<HTMLInputElement>('lineWidthRange').value = $<HTMLInputElement>('lineWidthInput').value;
     if (source === 'wavySlider') $<HTMLInputElement>('wavyAmpInput').value = $<HTMLInputElement>('wavyAmpRange').value;
     if (source === 'wavyNumber') $<HTMLInputElement>('wavyAmpRange').value = $<HTMLInputElement>('wavyAmpInput').value;
+    if (source === 'wavyFreqSlider') $<HTMLInputElement>('wavyFreqInput').value = $<HTMLInputElement>('wavyFreqRange').value;
+    if (source === 'wavyFreqNumber') $<HTMLInputElement>('wavyFreqRange').value = $<HTMLInputElement>('wavyFreqInput').value;
     const style = currentLineStyle();
     $('wavyControlRow').style.display = style === 'wavy' ? 'flex' : 'none';
+    $('wavyFreqRow').style.display = style === 'wavy' ? 'flex' : 'none';
     $('wavyDashRow').style.display = style === 'wavy' ? 'flex' : 'none';
     const sample = selectedEls().find(e => !e.locked && (e.type === 'line' || e.type === 'curve'));
     const ln = makeLine({
         style, width: $<HTMLInputElement>('lineWidthInput').value,
         color: sample ? sample.line!.color : $<HTMLInputElement>('elColorInput').value,
         wavyAmp: $<HTMLInputElement>('wavyAmpInput').value,
+        wavyFreq: $<HTMLInputElement>('wavyFreqInput').value,
+        lineCap: currentLineCapMode(),
         dash: currentWavyDash()
     });
     selectedEls().filter(e => !e.locked && (e.type === 'line' || e.type === 'curve')).forEach(e => {
         const next = Object.assign({}, ln, { startCap: e.line!.startCap, endCap: e.line!.endCap });
         if (e.type === 'curve' && next.style === 'wavy') next.style = 'solid';
+        if (e.type === 'curve' && e.curve) e.curve.lineCap = currentLineCapMode();
         e.line = next;
         syncElement(e.id);
         if (e.type === 'line') $<HTMLInputElement>('geoH').value = String(Math.round(lineHeightFor(e)));
@@ -212,16 +236,26 @@ export function updateLineStyle(source?: string): void {
     scheduleCommit();
 }
 
-export function updateElementOpacity(): void {
-    const v = clamp(finite($<HTMLInputElement>('opacityInput').value, 100), 0, 100);
-    $('opacityVal').textContent = String(v);
-    selectedEls().filter(e => !e.locked).forEach(e => { e.opacity = v / 100; syncElement(e.id); });
-    scheduleCommit();
+export function currentLineCapMode(): 'round' | 'butt' {
+    const b = document.querySelector('#lineCapModeSeg .line-style-btn.active');
+    return (b ? b.getAttribute('data-arg') : 'round') === 'butt' ? 'butt' : 'round';
+}
+export function syncLineCapModeSeg(mode: 'round' | 'butt'): void {
+    document.querySelectorAll('#lineCapModeSeg .line-style-btn').forEach(b => {
+        const on = b.getAttribute('data-arg') === mode;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-checked', String(on));
+    });
+}
+export function setLineCapMode(mode: string): void {
+    if (mode !== 'round' && mode !== 'butt') return;
+    syncLineCapModeSeg(mode);
+    updateLineStyle();
 }
 
-export function updateElementRadius(): void {
-    const v = clamp(finite($<HTMLInputElement>('borderRadiusInput').value, 0), 0, 10000);
-    $('radiusVal').textContent = String(v);
-    selectedEls().filter(e => !e.locked).forEach(e => { e.borderRadius = v; syncElement(e.id); });
+export function updateElementOpacity(): void {
+    const v = clamp(finite($<HTMLInputElement>('opacityInput').value, 100), 0, 100);
+    $('opacityVal').textContent = v + '%';
+    selectedEls().filter(e => !e.locked).forEach(e => { e.opacity = v / 100; syncElement(e.id); });
     scheduleCommit();
 }

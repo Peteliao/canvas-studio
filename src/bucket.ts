@@ -362,7 +362,7 @@ export function bucketDetectTarget(el: CanvasElement | null, x: number, y: numbe
     const edgePx = 8 / Math.max(0.05, state.zoom || 1);   // 边缘命中带按屏幕像素换算到元素局部坐标
     if (el.type === 'curve') {
         const d = nodeMap.get(el.id);
-        const path = d && d.querySelector<SVGPathElement>('.curve-svg path');
+        const path = d && d.querySelector<SVGPathElement>('.curve-svg > path.curve-path');
         if (path && typeof path.isPointInStroke === 'function' && typeof DOMPoint === 'function') {
             const old = path.getAttribute('stroke-width');
             try {

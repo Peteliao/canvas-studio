@@ -3,7 +3,7 @@ import type { TextResizeBase } from './text-resize';
 
 export type ElementType = 'rect' | 'circle' | 'triangle' | 'star' | 'arrow' | 'line' | 'curve' | 'text' | 'image' | 'boolean'
     | 'hexagon' | 'pentagon' | 'diamond' | 'trapezoid' | 'parallelogram' | 'cross'
-    | 'semicircle' | 'heart' | 'cloud' | 'moon' | 'speech' | 'drop' | 'blob' | 'wave' | 'splash';
+    | 'semicircle' | 'heart' | 'cloud' | 'moon' | 'speech' | 'drop' | 'blob' | 'wave' | 'splash' | 'table' | 'dimension';
 export type FillMode = 'solid' | 'linear' | 'radial' | 'conic';
 export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'wavy';
 export type LineCapStyle = 'none' | 'arrow' | 'arrowSolid' | 'arrowWide' | 'chevronDouble'
@@ -16,9 +16,11 @@ export type ShadowType = 'drop' | 'glow';
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
 export type TextSizeMode = 'fixed' | 'autoH' | 'autoWH';
 export type BlendMode = 'normal' | 'multiply' | 'screen' | 'soft-light' | 'overlay' | 'darken' | 'lighten' | 'difference';
+export type LengthUnit = 'px' | 'mm' | 'cm' | 'in';
 export type CurveNodeType = 'smooth' | 'cusp';
-export type FontWeight = 100 | 300 | 400 | 500 | 700 | 900;
-export type ToolName = 'select' | 'pan' | 'text' | 'paragraphText' | 'pen' | 'bucket' | 'transparency' | 'eyedropper';
+export type FontWeight = 100 | 300 | 400 | 500 | 600 | 700 | 900;
+export type ToolName = 'select' | 'pan' | 'text' | 'paragraphText' | 'pen' | 'line' | 'arrowLine' | 'bucket' | 'transparency' | 'eyedropper'
+    | 'dimLinear' | 'dimAligned' | 'dimAngle' | 'dimRadius' | 'dimDiameter' | 'dimLeader';
 export type LightKind = 'point' | 'spot' | 'rays' | 'rim' | 'flare';
 export type LightRole = 'core' | 'coreSharp' | 'cone' | 'lamp' | 'ray' | 'rim' | 'rimInner' | 'streak' | 'bokeh' | 'halo' | 'flare';
 /** 光照物件参数：多色标衰减 + 真实高斯模糊，复用全部渲染/导出链路 */
@@ -64,6 +66,9 @@ export interface Fill {
     angle: number;
     posX: number;
     posY: number;
+    /** 径向渐变显式椭圆半径（相对元素宽/高的百分比），用于还原 CSS radial-gradient(120% 72% at …) */
+    radialSizeX?: number;
+    radialSizeY?: number;
     alpha: number;
     /** 组合整体渐变的原始组级色标；成员 stops 为映射后的本地色标 */
     groupStops?: GradientStop[];
@@ -117,6 +122,104 @@ export interface LineSpec {
     /** 起点 / 终点装饰样式，none = 无装饰 */
     startCap: LineCapStyle;
     endCap: LineCapStyle;
+    /** 波浪疏密（周期倍率的倒数，默认 1 = 兼容旧存档） */
+    wavyFreq?: number;
+    /** 线端圆头 / 平头，默认 round（兼容旧存档） */
+    lineCap?: 'round' | 'butt';
+}
+
+/* 原生表格：结构化单元格 + 归一化行列尺寸，四端渲染共用 table-core 的几何结果 */
+export type TablePreset = 'grid' | 'threeLine' | 'card' | 'minimal';
+export type TableAlign = 'left' | 'center' | 'right';
+export type TableVAlign = 'top' | 'middle' | 'bottom';
+export interface TableCell {
+    runs: TextRun[];
+    rowSpan: number;
+    colSpan: number;
+    /** 被合并覆盖的单元格指向左上角锚点坐标；锚点自身为 null */
+    mergedBy?: [number, number] | null;
+    /** 单元格局部覆盖样式（优先于表格全局与表头样式） */
+    bgColor?: string | null;
+    textColor?: string | null;
+    align?: TableAlign | null;
+    vAlign?: TableVAlign | null;
+    bold?: boolean | null;
+    fontWeight?: FontWeight | null;
+    fontSize?: number | null;
+    /** 单元格顶部内边距（独立于左右 padding，用于精确对齐模板基线） */
+    padTop?: number | null;
+}
+/* CAD 专业标注：结构化几何 + 单位比例尺 + 关联绑定，四端共用 dimension-core 布局 */
+export type DimensionKind = 'linear' | 'aligned' | 'angle' | 'radius' | 'diameter' | 'leader';
+export type DimensionAxis = 'auto' | 'h' | 'v';
+export type DimensionCap = 'arrow' | 'arrowOpen' | 'tick' | 'dot';
+export type DimensionTextPos = 'break' | 'above' | 'outside';
+export type DimensionUnit = 'px' | 'mm' | 'cm' | 'm' | 'in' | 'pt';
+export interface DimensionBinding {
+    elId: string;
+    /** 相对目标元素左上角的内容局部坐标（未旋转） */
+    localX: number;
+    localY: number;
+    /** 圆/圆角半径绑定标记 */
+    radius?: boolean;
+}
+export interface DimensionSpec {
+    kind: DimensionKind;
+    axis?: DimensionAxis;
+    /** 世界坐标关键点：linear/aligned [p1,p2]；angle [vertex,p1,p2]；radius/diameter [center,boundary]；leader [target,elbow,shoulderEnd] */
+    pts: Point[];
+    /** 尺寸线相对基准线的垂直偏移（带符号） */
+    offset: number;
+    /** 与 pts 等长的关联绑定（null = 自由点） */
+    bindings?: (DimensionBinding | null)[];
+    unit: DimensionUnit;
+    /** 图纸上 1 unit 对应的像素数（如 10px = 1mm） */
+    pxPerUnit: number;
+    /** 图纸比例尺分母（如 50 = 1:50） */
+    scaleRatio: number;
+    precision: number;
+    showUnit: boolean;
+    prefix: string;
+    suffix: string;
+    /** 自定义文案（支持 {val} 占位；leader 为多行说明） */
+    customText: string;
+    capStyle: DimensionCap;
+    textPos: DimensionTextPos;
+    extGap: number;
+    extOvershoot: number;
+    lineWidth: number;
+    color: string;
+    fontSize: number;
+    fontFamily: string;
+    centerMark: boolean;
+}
+
+export interface TableSpec {
+    rows: number;
+    cols: number;
+    /** 列宽占比，归一化之和 = 1 */
+    colWidths: number[];
+    /** 行高占比，归一化之和 = 1 */
+    rowHeights: number[];
+    /** cells[r][c] 为原始网格位置；合并后非锚点格 mergedBy 指向锚点 */
+    cells: TableCell[][];
+    presetStyle: TablePreset;
+    headerRows: number;
+    headerCols: number;
+    zebra: boolean;
+    headerBg: string;
+    headerTextColor: string;
+    evenBg: string;
+    oddBg: string;
+    borderColor: string;
+    borderWidth: number;
+    borderStyle: StrokeStyle;
+    cellPadding: number;
+    fontFamily: string;
+    fontSize: number;
+    textColor: string;
+    /** 单元格行高倍数（默认 1.35，模板可指定 1.25 等以匹配原版式） */
+    lineHeight?: number;
 }
 /** 贝塞尔节点：锚点 + 入/出控制柄（元素宽高的比例坐标） */
 export interface CurveNode {
@@ -129,7 +232,7 @@ export interface CurveNode {
     /** Corner treatment used when radius is greater than zero. */
     cornerMode?: 'fillet' | 'scallop' | 'chamfer';
 }
-export interface Curve { nodes: CurveNode[]; closed: boolean; filled: boolean; strokeOn: boolean; subpaths?: { nodes: CurveNode[] }[]; }
+export interface Curve { nodes: CurveNode[]; closed: boolean; filled: boolean; strokeOn: boolean; subpaths?: { nodes: CurveNode[] }[]; /** 开放路径端点样式：缺省沿用钢笔的 butt，'round' 用于弯曲胶囊 / 圆弧描边 */ lineCap?: 'round' | 'butt'; }
 export interface CropRect { x: number; y: number; w: number; h: number; }
 /** 图片填充方式：fill = 拉伸铺满（默认），contain = 完整显示，cover = 裁切铺满 */
 export type ImageFit = 'fill' | 'contain' | 'cover';
@@ -160,6 +263,10 @@ export interface CanvasElement {
     line: LineSpec | null;
     curve: Curve | null;
     image: ImageRef | null;
+    /** 原生表格数据；仅 type === 'table' 时有效 */
+    table?: TableSpec | null;
+    /** CAD 标注数据；仅 type === 'dimension' 时有效 */
+    dimension?: DimensionSpec | null;
     /** SVG 保留矢量源，填充与描边应用到实际路径 */
     svgEditable?: boolean;
     maskAssetId: string | null;
@@ -204,12 +311,15 @@ export interface Model {
     assets?: Record<string, string>;
     pages?: DocumentPage[];
     activePageId?: string;
+    /** 完全位于画布之外的跨页共享物件，切换页面时始终保留并可直接操作 */
+    sharedElements?: CanvasElement[];
 }
 export interface DocumentPage { id: string; name: string; canvas: CanvasConfig; elements: CanvasElement[]; guides: Guide[]; }
 
 export interface Settings {
     theme: 'light' | 'dark';
-    contrast: string;
+    contrast: 'normal' | 'high';
+    hudMode: 'simple' | 'precise';
     snap: boolean;
     grid: boolean;
     rulers: boolean;
@@ -231,6 +341,13 @@ export interface Settings {
     projectName: string;
     bucketFillColor: string;
     bucketStrokeColor: string;
+    hotkeyProfile: 'photoshop' | 'illustrator';
+    hotkeyOverrides: Record<string, string>;
+    /** 文档默认标注单位 / 比例尺 / 换算 */
+    dimUnit: DimensionUnit;
+    dimPxPerUnit: number;
+    dimScaleRatio: number;
+    dimContinuous: boolean;
 }
 
 /* -------------------- 交互状态 -------------------- */
@@ -260,13 +377,20 @@ export type Interaction =
     | { kind: 'guidemove'; id: string; start: Point; ox: number; oy: number; deleteHint: boolean }
     | { kind: 'bucketpaint'; painted: Set<string> }
     | { kind: 'pendrag'; i: number; sx: number; sy: number }
-    | { kind: 'mirroraxis'; start: Point; current: Point; active: boolean; copy: boolean; snap: SnapPoint | null; items: MirrorItem[] }
+    | { kind: 'linedrag'; start: Point; current: Point; arrow: boolean; anchor?: SnapPoint | null }
+    | { kind: 'mirroraxis'; start: Point; current: Point; active: boolean; copy: boolean; snap: SnapPoint | null; items: MirrorItem[]; phase: 'start' | 'end' }
     | { kind: 'cnode'; id: string; i: number; start: Point; ox: number; oy: number; nodes?: { i: number; ox: number; oy: number }[] }
     | { kind: 'cctrl'; id: string; i: number; h: HandleSide }
     | { kind: 'transparencydrag'; id: string; start: Point; current: Point; hadTransparency?: boolean; active?: boolean }
     | { kind: 'transparencyguide'; id: string; handle: 'start' | 'end' | 'angle' | 'step' | 'center' | 'radius'; start: Point }
     | { kind: 'lightrig'; id: string; handle: 'origin' | 'target' }
-    | { kind: 'crop'; mode: 'move' | 'resize'; dir: string | null; startX: number; startY: number; rect: CropRect };
+    | { kind: 'crop'; mode: 'move' | 'resize'; dir: string | null; startX: number; startY: number; rect: CropRect }
+    | { kind: 'tablesel'; id: string; anchor: { r: number; c: number } }
+    | { kind: 'tablesize'; id: string; axis: 'col' | 'row'; index: number }
+    | { kind: 'tablebucket'; id: string; painted: Set<string> }
+    | { kind: 'dimdraw'; tool: DimensionKind; pts: Point[]; bindings: (DimensionBinding | null)[]; current: Point; snap: SnapPoint | null; phase?: 'points' | 'place' }
+    | { kind: 'dimoffset'; id: string; start: Point; originalOffset: number }
+    | { kind: 'dimpoint'; id: string; index: number };
 
 /** 钢笔草稿：节点为世界坐标 */
 export interface PenDraft {
@@ -301,7 +425,9 @@ export interface AppState {
     geoRatio: number;
     canvasRatioLocked: boolean;
     canvasRatio: number;
+    /** 方向键等微调的像素位移；物理单位输入统一换算为 px 存储 */
     moveStep: number;
+    moveStepUnit: LengthUnit;
     isTextEditing: boolean;
     editingId: string | null;
     layerPick: { type: 'under' | 'above'; id: string } | null;
@@ -311,6 +437,8 @@ export interface AppState {
     hiddenAssetsDirty: Set<string>;
     tool: ToolName;
     bucketSlot: BucketSlot;
+    /** 吸管取色后自动进入颜料桶上色的流程标记：右键 / Esc 可直接结束并返回选择工具 */
+    bucketFromEyedropper: boolean;
     /** 二次点击选中物件后的旋转 / 倾斜变换模式 */
     transformMode: boolean;
     nodeSel: CurveNodeSelection | null;
@@ -333,6 +461,12 @@ export interface AppState {
     pinch: PinchState | null;
     clipboardSerial: string;
     guideTipShown?: boolean;
+    /** 原生表格：当前单元格选区（r1,c1 → r2,c2） */
+    tableCellSel?: { elId: string; r1: number; c1: number; r2: number; c2: number } | null;
+    /** 原生表格：内联编辑中的单元格坐标 */
+    tableEditingCell?: { elId: string; r: number; c: number } | null;
+    /** CAD 标注：内联编辑中的标注文字 */
+    dimensionEditing?: { elId: string; lineIndex: number } | null;
 }
 
 /* 渲染层在 DOM 节点上挂载的临时状态 */

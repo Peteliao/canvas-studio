@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Template 07 — 跨版巨幅 Monument</title>
+<style>
+  :root {
+    --paper: #F2EDE2;
+    --ink: #1C1A17;
+    --muted: #6E675C;
+    --line: #CFC7B8;
+    --accent: #C9DC4E;
+    --accent-deep: #6F7D18;
+    --block: #171612;
+    --on-block: #F7F2E7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  /* 上半部深色大色块 */
+  .block { position: absolute; left: 0; right: 0; top: 0; height: 1040px; background: var(--block); overflow: hidden; }
+  .block::after { content: ''; position: absolute; right: -160px; top: -120px; width: 640px; height: 640px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 10%, transparent) 0%, transparent 68%); pointer-events: none; }
+
+  .masthead { position: absolute; top: 56px; left: 64px; right: 64px; display: flex; justify-content: space-between; align-items: flex-start; }
+  .brand { font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 38px; line-height: 1; letter-spacing: .22em; color: var(--on-block); }
+  .cat { font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 21px; line-height: 38px; letter-spacing: .1em; color: color-mix(in srgb, var(--on-block) 72%, transparent); }
+  .masthead-rule { position: absolute; top: 118px; left: 64px; right: 64px; height: 1px; background: color-mix(in srgb, var(--on-block) 20%, transparent); }
+
+  .issue { position: absolute; top: 152px; right: 64px; text-align: right; }
+  .issue .no { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 20px; letter-spacing: .24em; color: var(--accent); }
+  .issue .num { margin-top: 2px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 120px; line-height: 1.05; letter-spacing: .02em; color: var(--accent); }
+
+  .overline { position: absolute; top: 162px; left: 64px; display: flex; align-items: center; gap: 14px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 23px; letter-spacing: .14em; color: var(--accent); }
+  .overline::before { content: ''; width: 28px; height: 2px; background: var(--accent); }
+
+  h1 { position: absolute; top: 206px; left: 60px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 116px; line-height: 132px; letter-spacing: .01em; color: var(--on-block); text-shadow: 0 4px 30px rgba(0,0,0,.35); }
+  h1 em { font-style: normal; color: var(--accent); }
+
+  .accent-bar { position: absolute; top: 500px; left: 64px; width: 88px; height: 4px; background: var(--accent); }
+  .look-line { position: absolute; top: 522px; left: 64px; display: flex; align-items: center; gap: 16px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 28px; letter-spacing: .04em; color: var(--on-block); }
+  .look-line .idx { font-weight: 400; font-size: 22px; letter-spacing: .22em; color: var(--accent); padding-right: 16px; border-right: 1px solid color-mix(in srgb, var(--on-block) 30%, transparent); line-height: 1.2; }
+
+  /* 主图跨过深浅分界线 */
+  .shot { position: absolute; left: 220px; top: 600px; width: 640px; height: 980px; overflow: hidden; background: #2A2A2A; z-index: 2; box-shadow: 0 28px 64px rgba(0,0,0,.30); }
+  .shot img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; filter: brightness(0.97) contrast(1.04) saturate(0.94); }
+
+  /* 主图两侧的窄栏 */
+  .side-note { position: absolute; left: 58px; top: 1120px; writing-mode: vertical-rl; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 19px; letter-spacing: .3em; color: var(--muted); white-space: nowrap; }
+
+  .qr-float { position: absolute; right: 50px; top: 1216px; width: 132px; display: flex; flex-direction: column; align-items: center; }
+  .qr-float .l { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 15px; letter-spacing: .22em; color: var(--accent-deep); }
+  .qr-box { margin-top: 10px; width: 120px; height: 120px; position: relative; border: 1.5px solid var(--ink); background: #FBF8F1; }
+  .qr-box::before, .qr-box::after { content: ''; position: absolute; width: 16px; height: 16px; border: 0 solid var(--accent-deep); }
+  .qr-box::before { top: 8px; left: 8px; border-width: 2px 0 0 2px; }
+  .qr-box::after { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; }
+  .qr-box .mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 17px; letter-spacing: .16em; color: #8A8478; }
+  .qr-float .c { margin-top: 12px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 19px; letter-spacing: .02em; color: var(--ink); white-space: nowrap; }
+
+  /* 底部信息区 */
+  .caption { position: absolute; left: 64px; right: 64px; top: 1618px; display: flex; justify-content: space-between; align-items: baseline; }
+  .caption h2 { font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 46px; line-height: 58px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+  .caption .lbl { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 18px; letter-spacing: .08em; color: var(--muted); white-space: nowrap; }
+
+  .benefits { position: absolute; left: 64px; right: 64px; top: 1696px; display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 24px; padding-top: 20px; border-top: 1.5px solid var(--ink); }
+  .benefit { display: flex; flex-direction: column; }
+  .benefit .num { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 24px; line-height: 30px; letter-spacing: .04em; color: var(--accent-deep); }
+  .benefit .hook { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 28px; line-height: 36px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 400; font-size: 22px; line-height: 30px; color: var(--muted); white-space: nowrap; }
+</style>
+</head>
+<body data-tpl="07-monument">
+  <main class="poster">
+    <div class="block"></div>
+
+    <header class="masthead">
+      <div class="brand" data-slot="brand">AURELIA</div>
+      <div class="cat" data-slot="category">HOME FRAGRANCE / 家居香氛</div>
+    </header>
+    <div class="masthead-rule"></div>
+
+    <div class="issue">
+      <div class="no">N°</div>
+      <div class="num">01</div>
+    </div>
+    <div class="overline" data-slot="overline">NEW SEASON / 雪松白茶系列</div>
+    <h1 data-slot="headline"></h1>
+    <div class="accent-bar"></div>
+    <div class="look-line"><span class="idx">LOOK 01</span><span data-slot="productName">雪松白茶香氛蜡烛</span></div>
+
+    <figure class="shot"><img data-slot="image" src="../assets/candle.svg" alt=""></figure>
+
+    <div class="side-note" data-slot="sideNote">AURELIA — HOME FRAGRANCE</div>
+    <aside class="qr-float">
+      <div class="l" data-slot="qrLabel">MORE INFO</div>
+      <div class="qr-box"><span class="mark" data-slot="qrMark">QR</span></div>
+      <div class="c" data-slot="qrCaption">扫码了解更多</div>
+    </aside>
+
+    <section class="caption">
+      <h2 data-slot="campaignHeadline">一盏烛光，安放整晚的松弛</h2>
+      <div class="lbl" data-slot="campaignLabel">WHY YOU'LL LOVE IT / 家居香氛</div>
+    </section>
+    <section class="benefits" data-slot="benefits"></section>
+  </main>
+
+  <script>
+    (function () {
+      var d = new URLSearchParams(location.search).get('demo');
+      if (d) document.write('<script src="../configs/' + d + '.js"><\/script>');
+    })();
+  </script>
+  <script>
+    /* ===== 换产品只改这一段 ===== */
+    window.POSTER_CONFIG = window.POSTER_CONFIG || {
+      title: 'AURELIA · 雪松白茶香氛蜡烛 · 跨版巨幅版',
+      image: '../assets/candle.svg',
+      brand: 'AURELIA',
+      category: 'HOME FRAGRANCE / 家居香氛',
+      overline: 'NEW SEASON / 雪松白茶系列',
+      headline: ['把黄昏，', [{ t: '留在' }, { t: '房间里', hl: true }]],
+      productName: '雪松白茶香氛蜡烛',
+      campaignHeadline: '一盏烛光，安放整晚的松弛',
+      campaignLabel: "WHY YOU'LL LOVE IT / 家居香氛",
+      sideNote: 'AURELIA — HOME FRAGRANCE',
+      benefits: [
+        { hook: '木质调，安静不甜腻', support: '雪松与白茶，越闻越干净' },
+        { hook: '大豆蜡，燃烧更干净', support: '无黑烟，卧室里也安心' },
+        { hook: '手工浇筑，只只不同', support: '哑光陶瓷杯，用完可收纳' }
+      ],
+      qrLabel: 'MORE INFO',
+      qrCaption: '扫码了解更多',
+      qrMark: 'QR'
+    };
+  </script>
+  <script src="../configs/palettes.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>

@@ -6,6 +6,7 @@ import { elementWorldToLocal, elementLocalToWorld, lineCenterEnds, pointSegDista
 import { shapePoints } from './shapes';
 import { fillStops, lineHeightFor } from './style';
 import { clamp, finite } from './utils';
+import { dimensionHit } from './dimension-core';
 import type { AABB, CanvasElement, Fill, Point } from './types';
 
 /** 屏幕恒定容差（世界坐标）：保证 1–2px 细描边缩放时也能轻松点中 */
@@ -29,12 +30,18 @@ export function fillHasVisiblePaint(fill: Fill): boolean {
     return stopAlpha(fill.color, 1) > 0.001;
 }
 
+/** 闭合曲线是否置入了可显示的图片 */
+export function curveImageOn(el: CanvasElement): string | null {
+    if (el.type !== 'curve' || !el.curve?.closed || !el.image) return null;
+    return state.assets[el.image.assetId] || state.assets[el.image.originalAssetId] || null;
+}
+
 /** 元素内部是否有可见主体（决定点击内部是否命中或穿透） */
 export function elementHasBody(el: CanvasElement): boolean {
     if (el.type === 'line') return false;
     // 例外保护：图片、文字、光照物件始终以整体可点选
-    if (el.type === 'image' || el.type === 'text' || el.light || el.maskAssetId) return true;
-    if (el.type === 'curve') return curveFillOn(el) && fillHasVisiblePaint(el.fill);
+    if (el.type === 'image' || el.type === 'text' || el.type === 'table' || el.light || el.maskAssetId) return true;
+    if (el.type === 'curve') return (curveFillOn(el) && fillHasVisiblePaint(el.fill)) || !!curveImageOn(el);
     return fillHasVisiblePaint(el.fill);
 }
 
@@ -165,7 +172,7 @@ function curveHit(el: CanvasElement, loc: Point, tol: number): boolean {
             }
         }
     }
-    return inside && curveFillOn(el) && fillHasVisiblePaint(el.fill);
+    return inside && ((curveFillOn(el) && fillHasVisiblePaint(el.fill)) || !!curveImageOn(el));
 }
 
 /** 单个元素在世界坐标下是否被指针命中 */
@@ -182,7 +189,8 @@ export function elementHitAt(el: CanvasElement, world: Point, tol = hitTolerance
 
     const loc = elementWorldToLocal(el, world);
     const h = el.h;
-    if (el.type === 'text' || el.type === 'image' || el.light || el.maskAssetId) {
+    if (el.type === 'dimension' && el.dimension) return dimensionHit(el.dimension, loc.x, loc.y, tol, el.x, el.y);
+    if (el.type === 'text' || el.type === 'image' || el.type === 'table' || el.light || el.maskAssetId) {
         const pad = tol;
         return loc.x >= -pad && loc.y >= -pad && loc.x <= el.w + pad && loc.y <= h + pad;
     }

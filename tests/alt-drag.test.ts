@@ -39,7 +39,8 @@ describe('移动工具已移除', () => {
         expect(tools).not.toContain("name === 'move'");
         expect(read('../src/shortcuts.ts')).not.toContain("setTool('move')");
         expect(read('../style.css')).not.toContain('.viewport.tool-move');
-        expect(read('../src/constants.ts')).toContain("['选择工具：Alt+拖动', '复制物件']");
+        expect(read('../src/constants.ts')).not.toContain('export const SHORTCUTS');
+        expect(read('../README.md')).toContain('Alt + 拖动');
     });
 
     it('指针逻辑不再有移动工具分支', () => {

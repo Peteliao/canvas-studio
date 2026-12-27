@@ -25,9 +25,9 @@ export function queueProjectSave(): void {
     projectSaveTimer = window.setTimeout(() => { void persistCurrentProject(); }, 700);
 }
 /** 页面卸载前取消排队中的延迟保存并立即落盘 */
-export function flushProjectSave(): void {
+export function flushProjectSave(): Promise<boolean> {
     clearTimeout(projectSaveTimer);
-    void persistCurrentProject();
+    return persistCurrentProject();
 }
 export async function persistCurrentProject(): Promise<boolean> {
     if (!state.projectId || !state.model) return false;
@@ -127,6 +127,28 @@ function renderVersionList(): void {
         });
     });
 }
+/** 切换/新建项目时复位所有与旧文档绑定的临时交互状态 */
+export function resetTransientUIState(): void {
+    state.selection = [];
+    state.guideSel = null;
+    state.nodeSel = null;
+    state.pen = null;
+    state.transformMode = false;
+    state.isolating = false;
+    state.stylePickSource = null;
+    state.mirrorPending = false;
+    state.mirrorCopy = false;
+    state.bucketFromEyedropper = false;
+    state.interaction = null;
+    state.isTextEditing = false;
+    state.editingId = null;
+    state.layerPick = null;
+    state.boxCache = null;
+    state.snapLines = [];
+    state.pinch = null;
+    state.touchPoints.clear();
+}
+
 export async function newProject(): Promise<void> {
     const name = await appPrompt('新项目名称：', '未命名设计', { title: '新建项目' });
     if (!name) return;
@@ -137,7 +159,7 @@ export async function newProject(): Promise<void> {
     if (!saveSettings(settings)) { toast('项目归属设置保存失败，请检查浏览器存储权限', 'error'); return; }
     state.projectId = projectId; state.projectName = projectName; state.settings = settings;
     state.model = defaultModel(); state.model.name = state.projectName;
-    state.selection = [];
+    resetTransientUIState();
     renderAll(); syncCanvasSize(); syncBackgroundControls(); renderPageStrip(); resetView(); updateUI();
     resetHistoryWithSave();
     if (!await persistCurrentProject()) { await renderProjectPanels(); return; }
@@ -154,10 +176,11 @@ export async function switchProject(id: string): Promise<void> {
     if (!p) { toast('项目不存在', 'error'); return; }
     try { validateProject(JSON.parse(p.data)); }
     catch { toast('项目数据已损坏，无法打开', 'error'); return; }
+    resetTransientUIState();
+    if (!applySnapshot(p.data)) return;
     const settings: Settings = { ...state.settings, projectId: p.id, projectName: p.name };
     if (!saveSettings(settings)) { toast('项目归属设置保存失败，请检查浏览器存储权限', 'error'); return; }
     state.projectId = p.id; state.projectName = p.name; state.settings = settings;
-    applySnapshot(p.data);
     resetHistoryWithSave();
     await renderProjectPanels(); toast('已切换到：' + p.name, 'success');
 }

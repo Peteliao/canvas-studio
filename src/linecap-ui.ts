@@ -1,6 +1,6 @@
 /* 线条端点选择：属性面板的两个预览按钮 + 浮层样式网格 */
 import { LINE_CAP_LABELS, LINE_CAP_STYLES } from './constants';
-import { $opt, clamp } from './utils';
+import { $opt, clamp, toast } from './utils';
 import { makeLine, selectedEls } from './model';
 import { syncElement } from './render';
 import { scheduleCommit } from './history';
@@ -25,10 +25,15 @@ function buttonMarkup(style: LineCapStyle, side: LineCapSide): string {
     return `<svg class="line-cap-preview" viewBox="0 0 64 28" aria-hidden="true">${capPreviewMarkup(style, side)}</svg>`;
 }
 
-/** 面板回填：线条显示端点选择，曲线 / 未选中时收起 */
+/** 线条与开放曲线都可显示端点选择；闭合曲线 / 未选中时收起 */
+function isCapable(el: CanvasElement | null): el is CanvasElement {
+    return !!el && (el.type === 'line' || (el.type === 'curve' && !el.curve?.closed));
+}
+
+/** 面板回填：线条 / 开放曲线显示端点选择，其余收起 */
 export function syncLineCapControls(el: CanvasElement | null): void {
     const row = $opt('lineCapRow');
-    const lineEl = el && el.type === 'line' ? el : null;
+    const lineEl = isCapable(el) ? el : null;
     if (row) row.style.display = lineEl ? 'flex' : 'none';
     capButtons().forEach(({ side, btn }) => {
         if (!btn) return;
@@ -39,6 +44,8 @@ export function syncLineCapControls(el: CanvasElement | null): void {
         btn.setAttribute('aria-label', `${label}样式：${LINE_CAP_LABELS[style]}，点击选择`);
         btn.disabled = !lineEl;
     });
+    const swap = $opt<HTMLButtonElement>('lineCapSwapBtn');
+    if (swap) swap.disabled = !lineEl;
     if (!lineEl) closeLineCapPicker();
     else if (pickAnchor) syncActiveOption(lineEl);
 }
@@ -89,7 +96,7 @@ export function closeLineCapPicker(): void {
 
 export function openLineCapPicker(side: LineCapSide, btn: HTMLButtonElement): void {
     const pop = $opt('lineCapPopover');
-    const el = selectedEls().find(e => e.type === 'line' && !e.locked);
+    const el = selectedEls().find(e => isCapable(e) && !e.locked);
     if (!pop || !el) return;
     const same = !pop.hidden && pickSide === side && pickAnchor === btn;
     if (same) { closeLineCapPicker(); return; }
@@ -114,7 +121,7 @@ export function openLineCapPicker(side: LineCapSide, btn: HTMLButtonElement): vo
 }
 
 export function applyLineCapToSelection(style: LineCapStyle, side: LineCapSide = pickSide): void {
-    const els = selectedEls().filter(e => !e.locked && e.type === 'line');
+    const els = selectedEls().filter(e => !e.locked && isCapable(e));
     if (!els.length) return;
     els.forEach(e => {
         e.line = makeLine(Object.assign({}, e.line, side === 'start' ? { startCap: style } : { endCap: style }));
@@ -122,6 +129,20 @@ export function applyLineCapToSelection(style: LineCapStyle, side: LineCapSide =
     });
     scheduleCommit();
     syncLineCapControls(els[0]);
+}
+
+/** 一键交换起终点方向：支持多选批量操作，并写入历史撤销栈 */
+export function swapLineCapForSelection(): void {
+    const els = selectedEls().filter(e => !e.locked && isCapable(e));
+    if (!els.length) return;
+    els.forEach(e => {
+        const ln = e.line!;
+        e.line = makeLine(Object.assign({}, ln, { startCap: ln.endCap, endCap: ln.startCap }));
+        syncElement(e.id);
+    });
+    scheduleCommit();
+    syncLineCapControls(els[0]);
+    toast('已交换起终点方向', 'success');
 }
 
 export function bindLineCapControls(): void {

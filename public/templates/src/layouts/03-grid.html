@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Layout 03 — 色块网格 / Swiss Block Grid</title>
+<style>
+  :root {
+    --paper: #F4EFE5;
+    --ink: #1E1B18;
+    --muted: #6B655B;
+    --line: #CFC7BA;
+    --accent: #C9DC4E;
+    --accent-deep: #6F7D18;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+
+  .poster { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--paper); }
+
+  .masthead { position: absolute; top: 52px; left: 64px; right: 64px; display: flex; justify-content: space-between; align-items: center; }
+  .brand { font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 38px; line-height: 1; letter-spacing: .18em; color: var(--ink); }
+  .cat { font-family: 'Noto Sans SC', sans-serif; font-size: 22px; letter-spacing: .08em; color: var(--muted); }
+  .masthead-rule { position: absolute; top: 112px; left: 64px; right: 64px; height: 1px; background: color-mix(in srgb, var(--ink) 22%, transparent); }
+
+  /* 主图：整齐的圆角矩形，像一张贴在网格上的照片 */
+  .shot { position: absolute; left: 64px; top: 148px; width: 952px; height: 1100px; border-radius: 8px; overflow: hidden; background: #2A2A2A; }
+  .shot img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%; display: block; filter: brightness(0.95) contrast(1.05) saturate(0.92); }
+  .shot .tag { position: absolute; top: 26px; left: 26px; display: inline-flex; align-items: center; gap: 10px; padding: 10px 18px 10px 14px; background: var(--paper); border-radius: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 22px; letter-spacing: .06em; color: var(--ink); white-space: nowrap; }
+  .shot .tag::before { content: ''; width: 9px; height: 9px; background: var(--accent); }
+  .shot .shot-index { position: absolute; right: 26px; top: 26px; padding: 8px 16px 8px 18px; background: rgba(18,17,14,.62); border-radius: 4px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 21px; line-height: 28px; letter-spacing: .18em; color: #FFFDF8; }
+
+  /* 叠压在主图底部的荧光绿标题色块 */
+  .headline-block { position: absolute; left: 64px; top: 1074px; padding: 34px 46px 38px; background: var(--accent); border-radius: 6px; box-shadow: 0 18px 40px color-mix(in srgb, var(--ink) 16%, transparent); }
+  .headline-block h1 { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 70px; line-height: 86px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+
+  .stamp { position: absolute; left: 606px; top: 1112px; width: 122px; height: 122px; border-radius: 50%; background: var(--ink); color: var(--accent); display: flex; flex-direction: column; align-items: center; justify-content: center; transform: rotate(-9deg); box-shadow: 0 0 0 5px var(--paper); }
+  .stamp .a { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 16px; letter-spacing: .2em; line-height: 1; }
+  .stamp .b { margin-top: 8px; font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 34px; line-height: 1; letter-spacing: .04em; }
+
+  /* 下半部信息区 */
+  .section { position: absolute; left: 64px; right: 64px; top: 1352px; }
+  .overline { display: flex; align-items: center; gap: 12px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 21px; letter-spacing: .1em; color: var(--muted); }
+  .overline::before { content: ''; width: 12px; height: 12px; background: var(--accent); }
+  .section h2 { margin-top: 8px; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 52px; line-height: 66px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+
+  .benefits { position: absolute; left: 64px; right: 64px; top: 1494px; display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 24px; border-top: 1.5px solid var(--ink); }
+  .benefit { padding-top: 20px; }
+  .benefit .num { font-family: 'Noto Serif SC', serif; font-weight: 700; font-size: 38px; line-height: 44px; color: var(--accent-deep); }
+  .benefit .hook { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 31px; line-height: 42px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; }
+  .benefit .sup { margin-top: 8px; font-family: 'Noto Sans SC', sans-serif; font-size: 22px; line-height: 30px; color: var(--muted); white-space: nowrap; }
+
+  /* 底部深色票根条 */
+  .ticket { position: absolute; left: 0; right: 0; bottom: 0; height: 180px; background: var(--ink); display: flex; align-items: center; padding: 0 64px; }
+  .ticket .tb { flex: 0 0 auto; }
+  .ticket .tb .b { font-family: 'Noto Sans SC', sans-serif; font-weight: 700; font-size: 34px; line-height: 1; letter-spacing: .2em; color: var(--accent); }
+  .ticket .tb .c { margin-top: 12px; font-family: 'Noto Sans SC', sans-serif; font-size: 18px; letter-spacing: .12em; color: color-mix(in srgb, var(--paper) 62%, transparent); }
+  .ticket .dots { flex: 1; margin: 0 34px; border-top: 1.5px dashed color-mix(in srgb, var(--paper) 26%, transparent); }
+  .ticket .qr-box { width: 118px; height: 118px; position: relative; background: #FBF8F1; border-radius: 3px; flex: 0 0 auto; }
+  .ticket .qr-box::before, .ticket .qr-box::after { content: ''; position: absolute; width: 18px; height: 18px; border: 0 solid var(--accent-deep); }
+  .ticket .qr-box::before { top: 9px; left: 9px; border-width: 2.5px 0 0 2.5px; }
+  .ticket .qr-box::after { bottom: 9px; right: 9px; border-width: 0 2.5px 2.5px 0; }
+  .ticket .qr-mark { position: absolute; inset: 0; display: grid; place-items: center; font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 18px; letter-spacing: .16em; color: #8A8478; }
+  .ticket .tr { margin-left: 24px; }
+  .ticket .tr .c { font-family: 'Noto Sans SC', sans-serif; font-weight: 500; font-size: 30px; line-height: 38px; color: var(--paper); white-space: nowrap; }
+  .ticket .tr .e { margin-top: 6px; font-family: 'Noto Sans SC', sans-serif; font-size: 16px; letter-spacing: .24em; color: var(--accent); white-space: nowrap; }
+</style>
+</head>
+<body data-tpl="03-grid">
+  <main class="poster">
+    <header class="masthead">
+      <div class="brand">KINETIC</div>
+      <div class="cat">PERFORMANCE / 运动装备</div>
+    </header>
+    <div class="masthead-rule"></div>
+
+    <section class="shot">
+      <img src="../assets/bottle.svg" alt="KINETIC 轻量运动水壶">
+      <div class="tag">NEW SEASON / 轻量补水系列</div>
+      <div class="shot-index">LOOK 01</div>
+    </section>
+
+    <section class="headline-block">
+      <h1>轻一点，<br>才能跑得更远</h1>
+    </section>
+    <div class="stamp">
+      <div class="a">LOOK</div>
+      <div class="b">01</div>
+    </div>
+
+    <section class="section">
+      <div class="overline">WHY YOU'LL LOVE IT / 运动装备</div>
+      <h2>一只水壶，接住每次出发</h2>
+    </section>
+
+    <section class="benefits">
+      <div class="benefit">
+        <div class="num">01</div>
+        <div class="hook">单手开盖，<br>跑着也能喝</div>
+        <div class="sup">按压弹盖，一按即开</div>
+      </div>
+      <div class="benefit">
+        <div class="num">02</div>
+        <div class="hook">保温保冷，<br>一整天在线</div>
+        <div class="sup">双层真空，冰水不挂汗</div>
+      </div>
+      <div class="benefit">
+        <div class="num">03</div>
+        <div class="hook">轻量瓶身，<br>通勤也能带</div>
+        <div class="sup">磨砂涂层，握感更稳</div>
+      </div>
+    </section>
+
+    <footer class="ticket">
+      <div class="tb">
+        <div class="b">KINETIC</div>
+        <div class="c">PERFORMANCE / 运动装备</div>
+      </div>
+      <div class="dots"></div>
+      <div class="qr-box"><div class="qr-mark">QR</div></div>
+      <div class="tr">
+        <div class="c">扫码了解更多</div>
+        <div class="e">MORE INFO</div>
+      </div>
+    </footer>
+  </main>
+  <script src="../configs/palettes.js"></script>
+  <script src="../templates/engine.js"></script>
+</body>
+</html>

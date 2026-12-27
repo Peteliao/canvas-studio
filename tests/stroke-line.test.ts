@@ -36,7 +36,7 @@ describe('描边粗细：滑块右侧数值框', () => {
         expect(utils).toContain('export const round1 = (v: number): number => Math.round(v * 10) / 10;');
         const swatches = read('../src/swatches.ts');
         expect(swatches).toContain('const v = round1(clamp(finite(raw, 0), 0, 30));');
-        expect(swatches).toContain('if (document.activeElement !== widthInput) widthInput.value = String(st.width);');
+        expect(swatches).toContain('if (document.activeElement !== widthInput) widthInput.value = String(strokeWidth);');
         const railstroke = read('../src/railstroke.ts');
         expect(railstroke).toContain('const v = round1(clamp(finite(raw, 0), 0, 30));');
         expect(railstroke).toContain('const v = el ? round1(elementWidth(el)) : 0;');
@@ -102,8 +102,8 @@ describe('线条渐变填充', () => {
         const vector = read('../src/vector-export.ts');
         expect(vector).toContain("strokeDefMarkup('lg' + i, sg)");
         const panel = read('../src/panel.ts');
-        expect(panel).toContain("$<HTMLSelectElement>('strokePaintMode').disabled = isCurve;");
+        expect(panel).toContain("$<HTMLSelectElement>('strokePaintMode').disabled = !cap.canStrokeGradient;");
         const swatches = read('../src/swatches.ts');
-        expect(swatches).toContain("if (e.type === 'line') {");
+        expect(swatches).toMatch(/if \(e\.type === 'line'\)\s*\{?\s*e\.stroke = Object\.assign/);
     });
 });

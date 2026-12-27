@@ -4,6 +4,7 @@ import { state } from './state';
 import { $, toast, uid } from './utils';
 import { syncModelComponents } from './component-core';
 import { validateProject, snapshotJSON, normalizeZ } from './model';
+import { allModelElements } from './page-model';
 import { renderPageStrip } from './pages';
 import { loadAllAssets, putAsset } from './db';
 import { renderAll, syncCanvasSize, syncElement, repairTextFit, refitAllTextAfterFonts } from './render';
@@ -20,7 +21,7 @@ let assetFlushWarningShown = false;
 
 /** 外部数据建模后立即修复欠高文本框，避免旧尺寸进入历史快照 */
 function repairLoadedTextFit(tighten = false): void {
-    repairTextFit([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)], tighten);
+    repairTextFit(allModelElements(state.model), tighten);
 }
 
 /** 当前历史指针快照是否包含指定元素（新建文字取消退出时判断是否需要写入删除记录） */
@@ -114,7 +115,7 @@ export function applySnapshot(json: string, tightenText = true): boolean {
     if (commitTimer) { clearTimeout(commitTimer); commitTimer = undefined; }
     resetLinkSnapshots();
     renderAll();
-    refitAllTextAfterFonts([...state.model.elements, ...(state.model.components || []).flatMap(c => c.elements)]);
+    refitAllTextAfterFonts(allModelElements(state.model));
     syncCanvasSize();
     syncBackgroundControls();
     updateUI();

@@ -2,7 +2,7 @@ import { HEX_RE, PRESET_COLORS, SHAPE_PRESETS, SHADOW_PRESETS, TEXT_PRESETS, VEC
 import type { ShapePreset, TextPreset } from './constants';
 import { state } from './state';
 import { $, clamp, cloneStops, elementIconEl, finite, round1, round2, toast } from './utils';
-import { copyHexColor } from './copy-color';
+import { pickScreenHex } from './screen-picker';
 import { buildElement, makeFill, makeLine, makeShadow, makeStroke, makeText, selectedEls } from './model';
 import { applyEffectTint, fillStops, mixHex } from './style';
 import { applyLightColor } from './lighting';
@@ -17,7 +17,8 @@ import { updateCanvasBg } from './styles';
 import { syncPaintStrokeWidth, syncStrokeAlignControls, endStrokeAlignPreview } from './railstroke';
 import { flashAlignHighlight } from './alignguide';
 import { startTextEdit } from './richtext';
-import type { BlendMode, GradientStop, ShadowType, StrokeAlign, StrokeGradient } from './types';
+import { setTool } from './tools';
+import type { BlendMode, GradientStop, ShadowType, Stroke, StrokeAlign, StrokeGradient } from './types';
 
 interface EyeDropperResult { sRGBHex: string; }
 declare global {
@@ -58,9 +59,10 @@ export function syncStyleControls(): void {
     const isLine = el.type === 'line';
     const strokeColor = isLine ? el.line!.color : st.color;
     const strokeWidth = round1(isLine ? el.line!.width : st.width);
-    $<HTMLInputElement>('strokeColor').value = strokeColor;
+    syncColorField('strokeColor', 'strokeColorHex', strokeColor);
     $<HTMLInputElement>('strokeWidth').value = String(strokeWidth);
-    $<HTMLInputElement>('strokeWidthInput').value = String(strokeWidth);
+    const widthInput = $<HTMLInputElement>('strokeWidthInput');
+    if (document.activeElement !== widthInput) widthInput.value = String(strokeWidth);
     $<HTMLSelectElement>('strokeStyle').value = st.style;
     $<HTMLSelectElement>('strokePaintMode').value = st.gradient ? st.gradient.mode : 'solid';
     $('strokeGradientControls').style.display = st.gradient ? 'block' : 'none';
@@ -72,7 +74,8 @@ export function syncStyleControls(): void {
     setStrokeGradientStops(g ? g.stops : defaultStrokeStops(strokeColor));
     $<HTMLSelectElement>('blendMode').value = el.blendMode || 'normal';
     syncStrokeAlignControls();
-    $<HTMLInputElement>('shadowEnabled').checked = !!sh.enabled; $<HTMLInputElement>('shadowColor').value = sh.color;
+    $<HTMLInputElement>('shadowEnabled').checked = !!sh.enabled;
+    syncColorField('shadowColor', 'shadowColorHex', sh.color);
     $<HTMLSelectElement>('shadowType').value = sh.type;
     $<HTMLInputElement>('shadowX').value = String(sh.x); $('shadowXVal').textContent = String(sh.x);
     $<HTMLInputElement>('shadowY').value = String(sh.y); $('shadowYVal').textContent = String(sh.y);
@@ -80,54 +83,71 @@ export function syncStyleControls(): void {
     $<HTMLInputElement>('shadowOpacity').value = String(Math.round(sh.opacity * 100)); $('shadowOpacityVal').textContent = Math.round(sh.opacity * 100) + '%';
     syncShadowPolar(sh.x, sh.y);
     syncShadowOffsetRows(sh.type);
-    $<HTMLInputElement>('elAlphaInput').value = String(Math.round((el.fill.alpha === undefined ? 1 : el.fill.alpha) * 100));
-    $('elAlphaVal').textContent = $<HTMLInputElement>('elAlphaInput').value + '%';
-    $<HTMLInputElement>('elColorHex').value = el.fill.color.toUpperCase();
+    const alphaInput = $<HTMLInputElement>('elAlphaInput');
+    if (document.activeElement !== alphaInput) alphaInput.value = String(Math.round((el.fill.alpha === undefined ? 1 : el.fill.alpha) * 100));
+    $('elAlphaVal').textContent = alphaInput.value + '%';
+    // 线条与未填充曲线的主色都在 line.color，不能被 fill.color 的旧值覆盖
+    const unfilledCurve = el.type === 'curve' && !(el.curve?.closed && el.curve.filled);
+    const mainColor = isLine || unfilledCurve ? el.line!.color : el.fill.color;
+    const hexInput = $<HTMLInputElement>('elColorHex');
+    if (document.activeElement !== hexInput) hexInput.value = mainColor.toUpperCase();
 }
 
-export function applyStyleChange(): void {
+/** 只更新描边组：保留各元素原有投影与混合模式 */
+export function applyStrokeChange(): void {
     const els = selectedEls().filter(e => !e.locked);
     if (!els.length) return;
     const align = $('btnStrokeOutside').classList.contains('active') ? 'outside'
         : $('btnStrokeInside').classList.contains('active') ? 'inside' : 'center';
-    const st = makeStroke({ color: $<HTMLInputElement>('strokeColor').value, width: $<HTMLInputElement>('strokeWidth').value, style: $<HTMLSelectElement>('strokeStyle').value, align });
+    const st = makeStroke({ color: $<HTMLInputElement>('strokeColor').value, width: $<HTMLInputElement>('strokeWidthInput').value, style: $<HTMLSelectElement>('strokeStyle').value, align });
     const grad = readStrokeGradient(st.color);
-    const sh = makeShadow({ enabled: $<HTMLInputElement>('shadowEnabled').checked, type: $<HTMLSelectElement>('shadowType').value,
-        color: $<HTMLInputElement>('shadowColor').value, x: $<HTMLInputElement>('shadowX').value, y: $<HTMLInputElement>('shadowY').value,
-        blur: $<HTMLInputElement>('shadowBlur').value, opacity: Number($<HTMLInputElement>('shadowOpacity').value) / 100 });
-    const blend = $<HTMLSelectElement>('blendMode').value as BlendMode;
-    // 数值框正在输入时不要回写，避免把「2.」这类中间态的小数点吃掉
-    const widthInput = $<HTMLInputElement>('strokeWidthInput');
+    const range = $<HTMLInputElement>('strokeWidth'), widthInput = $<HTMLInputElement>('strokeWidthInput');
+    range.value = String(st.width);
     if (document.activeElement !== widthInput) widthInput.value = String(st.width);
-    $('shadowXVal').textContent = String(sh.x); $('shadowYVal').textContent = String(sh.y); $('shadowBlurVal').textContent = String(sh.blur);
-    $('shadowOpacityVal').textContent = Math.round(sh.opacity * 100) + '%';
-    syncShadowOffsetRows(sh.type);
     els.forEach(e => {
+        if (e.type === 'curve') return;
+        const prev = e.stroke || makeStroke(null);
         const gradient = grad ? Object.assign({}, grad, { stops: cloneStops(grad.stops) }) : null;
-        if (e.type === 'line') {
-            // 线条的颜色 / 粗细由「线条样式」面板控制，这里只写入描边渐变与效果
-            e.stroke = Object.assign({}, e.stroke || makeStroke(null), { gradient });
-            e.shadow = Object.assign({}, sh);
-            e.blendMode = blend;
-            syncElement(e.id);
-            return;
-        }
-        e.stroke = Object.assign({}, st, { gradient }); e.shadow = Object.assign({}, sh); e.blendMode = blend;
+        if (e.type === 'line') e.stroke = Object.assign({}, prev, { gradient });
+        else e.stroke = Object.assign({}, prev, st, { gradient });
         syncElement(e.id);
     });
     syncPaintStrokeWidth();
     scheduleCommit();
 }
-/** 描边粗细：滑块与数值框双向同步后应用（数值框可直接输入，支持一位小数） */
+
+/** 局部描边更新：只改颜色，不覆写宽度、样式、渐变、投影或混合模式 */
+export function applyStrokeColor(): void {
+    const color = $<HTMLInputElement>('strokeColor').value;
+    selectedEls().filter(e => !e.locked && e.type !== 'line' && e.type !== 'curve').forEach(e => {
+        e.stroke = Object.assign({}, e.stroke || makeStroke(null), { color });
+        syncElement(e.id);
+    });
+    scheduleCommit();
+}
+/** 局部描边更新：只改实线 / 虚线 / 点线样式 */
+export function applyStrokeStyle(): void {
+    const style = $<HTMLSelectElement>('strokeStyle').value as Stroke['style'];
+    selectedEls().filter(e => !e.locked && e.type !== 'line' && e.type !== 'curve').forEach(e => {
+        e.stroke = Object.assign({}, e.stroke || makeStroke(null), { style });
+        syncElement(e.id);
+    });
+    scheduleCommit();
+}
+/** 局部描边更新：只改粗细 */
 export function applyStrokeWidth(source: 'slider' | 'number'): void {
     const range = $<HTMLInputElement>('strokeWidth'), num = $<HTMLInputElement>('strokeWidthInput');
     const raw = source === 'slider' ? range.value : num.value;
-    // 输入框正在键入（含「2.」这类暂不可解析的中间态）时不回写，避免吃掉小数点
     if (String(raw).trim() === '') { if (document.activeElement !== num) num.value = range.value; return; }
     const v = round1(clamp(finite(raw, 0), 0, 30));
     range.value = String(v);
     if (source === 'slider') num.value = String(v);
-    applyStyleChange();
+    selectedEls().filter(e => !e.locked && e.type !== 'line' && e.type !== 'curve').forEach(e => {
+        e.stroke = Object.assign({}, e.stroke || makeStroke(null), { width: v });
+        syncElement(e.id);
+    });
+    syncPaintStrokeWidth();
+    scheduleCommit();
 }
 /** 描边对齐：居外 / 居中 / 居内（曲线与线条使用专属样式面板，不参与） */
 export function setStrokeAlign(align: string): void {
@@ -158,15 +178,60 @@ export function applyStrokeGradientStops(stops: GradientStop[]): void {
     });
     scheduleCommit(120);
 }
+function applyStrokeGradientChange(): void {
+    const els = selectedEls().filter(e => !e.locked && e.type !== 'curve');
+    if (!els.length) return;
+    els.forEach(e => {
+        const prev = e.stroke || makeStroke(null);
+        const color = e.type === 'line' ? e.line!.color : prev.color;
+        const grad = readStrokeGradient(color);
+        const gradient = grad ? Object.assign({}, grad, { stops: cloneStops(grad.stops) }) : null;
+        e.stroke = Object.assign({}, prev, { gradient });
+        syncElement(e.id);
+    });
+    syncPaintStrokeWidth();
+    scheduleCommit();
+}
 export function applyStrokePaintMode(): void {
     const on = $<HTMLSelectElement>('strokePaintMode').value !== 'solid';
     $('strokeGradientControls').style.display = on ? 'block' : 'none';
-    applyStyleChange();
+    applyStrokeGradientChange();
 }
 export function applyStrokeGradientGeometry(source: 'slider' | 'number' | 'pos'): void {
     if (source === 'slider') $<HTMLInputElement>('strokeGradAngleNum').value = $<HTMLInputElement>('strokeGradAngle').value;
     else if (source === 'number') $<HTMLInputElement>('strokeGradAngle').value = $<HTMLInputElement>('strokeGradAngleNum').value;
-    applyStyleChange();
+    applyStrokeGradientChange();
+}
+
+/** 只更新混合模式，并同步光照参数卡片中的混合按钮 */
+export function applyBlendMode(): void {
+    const blend = $<HTMLSelectElement>('blendMode').value as BlendMode;
+    selectedEls().filter(e => !e.locked).forEach(e => {
+        e.blendMode = blend;
+        syncElement(e.id);
+    });
+    $('lightBlendRows').querySelectorAll<HTMLElement>('.light-blend-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.blend === blend);
+    });
+    scheduleCommit();
+}
+
+/** 只更新投影：保留多选元素各自的描边和混合模式 */
+export function applyShadowChange(): void {
+    const els = selectedEls().filter(e => !e.locked);
+    if (!els.length) return;
+    const sh = makeShadow({ enabled: $<HTMLInputElement>('shadowEnabled').checked, type: $<HTMLSelectElement>('shadowType').value,
+        color: $<HTMLInputElement>('shadowColor').value, x: $<HTMLInputElement>('shadowX').value, y: $<HTMLInputElement>('shadowY').value,
+        blur: $<HTMLInputElement>('shadowBlur').value, opacity: Number($<HTMLInputElement>('shadowOpacity').value) / 100 });
+    $('shadowXVal').textContent = String(sh.x); $('shadowYVal').textContent = String(sh.y); $('shadowBlurVal').textContent = String(sh.blur);
+    $('shadowOpacityVal').textContent = Math.round(sh.opacity * 100) + '%';
+    syncShadowOffsetRows(sh.type);
+    syncShadowPolar(sh.x, sh.y);
+    els.forEach(e => {
+        e.shadow = Object.assign({}, sh);
+        syncElement(e.id);
+    });
+    scheduleCommit();
 }
 
 function syncShadowPolar(x: number, y: number): void {
@@ -179,7 +244,7 @@ function syncShadowPolar(x: number, y: number): void {
 function syncShadowOffsetRows(type: ShadowType): void {
     $('shadowOffsetRows').style.display = type === 'glow' ? 'none' : '';
 }
-/** 角度/距离（极坐标）→ X/Y，再走统一样式应用 */
+/** 角度/距离（极坐标）→ X/Y，再走投影局部更新 */
 export function applyShadowPolar(): void {
     const ang = Number($<HTMLInputElement>('shadowAngle').value) * Math.PI / 180;
     const dist = Number($<HTMLInputElement>('shadowDistance').value);
@@ -188,12 +253,11 @@ export function applyShadowPolar(): void {
     $<HTMLInputElement>('shadowY').value = String(y); $('shadowYVal').textContent = String(y);
     $('shadowAngleVal').textContent = $<HTMLInputElement>('shadowAngle').value + '°';
     $('shadowDistanceVal').textContent = $<HTMLInputElement>('shadowDistance').value;
-    applyStyleChange();
+    applyShadowChange();
 }
 /** 直接拖 X/Y 后同步角度/距离显示 */
 export function applyShadowXY(): void {
-    applyStyleChange();
-    syncShadowPolar(Number($<HTMLInputElement>('shadowX').value), Number($<HTMLInputElement>('shadowY').value));
+    applyShadowChange();
 }
 /** 一键投影预设：应用到选中物件并刷新面板 */
 export function applyShadowPreset(key: string): void {
@@ -212,7 +276,7 @@ export function applyFillAlpha(): void {
     const v = clamp(finite($<HTMLInputElement>('elAlphaInput').value, 100), 0, 100) / 100;
     $('elAlphaVal').textContent = Math.round(v * 100) + '%';
     selectedEls().filter(e => !e.locked && e.type !== 'line' && e.type !== 'curve').forEach(e => {
-        e.fill.alpha = v; if (e.type !== 'text') syncElement(e.id);
+        e.fill.alpha = v; syncElement(e.id);
     });
     scheduleCommit();
 }
@@ -254,12 +318,16 @@ export function applySwatch(color: string, copied = false): void {
         return;
     }
     els.forEach(e => {
-        if (e.type === 'line' || e.type === 'curve') {
+        if (e.type === 'line' || (e.type === 'curve' && !(e.curve?.closed && e.curve?.filled && e.fill.enabled))) {
             e.line!.color = color;
             // 色板涂纯色 = 取消线条渐变
             if (e.type === 'line' && e.stroke) e.stroke.gradient = null;
-        }
-        else {
+        } else if (e.type === 'curve') {
+            e.fill.enabled = true;
+            e.fill.mode = 'solid';
+            e.fill.color = color;
+            if (e.curve?.closed) e.curve.filled = true;
+        } else {
             e.fill.enabled = true;
             if (e.type === 'text') e.fill.mode = 'solid';
             if (!applyLightColor(e, color) && !applyEffectTint(e, color)) e.fill.color = color;
@@ -268,6 +336,8 @@ export function applySwatch(color: string, copied = false): void {
         syncElement(e.id);
     });
     $<HTMLInputElement>('elColorInput').value = color; $<HTMLInputElement>('elColorHex').value = color.toUpperCase();
+    $<HTMLInputElement>('curveFillColor').value = color; $<HTMLInputElement>('curveFillHex').value = color.toUpperCase();
+    $('curveFillSolidRow').style.display = 'flex'; $('curveFillGradControls').style.display = 'none';
     const solo = els.length === 1 ? els[0] : null;
     if (solo && solo.fill.mode !== 'solid') {
         setFillGradientStops(fillStops(solo.fill));
@@ -284,17 +354,27 @@ export function addSwatch(): void {
 }
 
 export async function eyedropper(): Promise<void> {
-    const ED = window.EyeDropper;
-    if (typeof ED !== 'function') {
-        toast('当前浏览器不支持屏幕吸管，请直接在色板中选取颜色', 'error'); return;
-    }
-    try {
-        const result = await new ED().open();
-        if (result && HEX_RE.test(result.sRGBHex)) {
-            const copied = await copyHexColor(result.sRGBHex);
-            applySwatch(result.sRGBHex, copied);
-        }
-    } catch { /* 用户取消 */ }
+    const picked = await pickScreenHex(() => {
+        setTool('eyedropper');
+        toast('当前浏览器不支持原生屏幕吸管，已启用内置吸管：悬停查看放大镜，点击画布取色，滚轮缩放 / 空格平移，Esc 退出', 'success');
+    });
+    if (picked) applySwatch(picked.hex, picked.copied);
+}
+
+/** 统一颜色域绑定：色块 + 6 位 Hex 文本框 + 屏幕/放大镜吸管回退，所有颜色项共用同一绑定口径 */
+export function bindColorField(pickerId: string, hexId: string, onApply: () => void, onCommit?: (v: string) => void): void {
+    applyHexInput(hexId, pickerId, onApply, onCommit);
+    $(pickerId).addEventListener('input', () => {
+        const hex = $<HTMLInputElement>(hexId);
+        if (document.activeElement !== hex) hex.value = $<HTMLInputElement>(pickerId).value.toUpperCase();
+    });
+}
+/** 回填统一颜色域（聚焦中的 Hex 框不覆盖，避免打字回弹） */
+export function syncColorField(pickerId: string, hexId: string, color: string): void {
+    const picker = $<HTMLInputElement>(pickerId);
+    picker.value = color;
+    const hex = $<HTMLInputElement>(hexId);
+    if (document.activeElement !== hex) hex.value = color.toUpperCase();
 }
 
 export function applyHexInput(id: string, targetId: string, onApply: (v: string) => void, onCommit?: (v: string) => void): void {

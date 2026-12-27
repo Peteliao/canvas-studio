@@ -71,8 +71,8 @@ describe('查找替换：跨 TextRun 匹配', () => {
         const actions = read('../src/actions.ts');
         expect(inventory).toContain("locate.dataset.act = 'locateTextItem'");
         expect(inventory).toContain("locate.textContent = '定位'");
-        expect(inventory).toContain('export function textEntryElement');
-        expect(actions).toContain('locateTextItem: arg => {');
+        expect(inventory).toContain('export async function textEntryElement');
+        expect(actions).toContain('locateTextItem: async arg => {');
         expect(actions).toContain("closeModal('textInventoryModal');");
         expect(actions).toContain('setSelection([el.id]);');
         expect(actions).toContain('state.pan.x = vr.width / 2 - box.cx * state.zoom;');
@@ -307,7 +307,7 @@ describe('第二轮文字工具修复与优化', () => {
         const fonts = read('../src/fonts.ts');
         expect(fonts).toContain("import('./render'), import('./panel')");
         expect(fonts).toContain('renderAll();');
-        expect(fonts).toContain('refitAllTextAfterFonts(state.model.elements);');
+        expect(fonts).toContain('refitAllTextAfterFonts(allModelElements(state.model));');
         expect(fonts).toContain('updateUI();');
         expect((fonts.match(/await refreshAfterFontChange\(\);/g) || []).length).toBe(2);
         const ctx = read('../src/contextmenu.ts');

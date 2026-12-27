@@ -16,6 +16,7 @@ export const state: AppState = {
     canvasRatioLocked: false,
     canvasRatio: 1,
     moveStep: 1,
+    moveStepUnit: 'px',
     isTextEditing: false,
     editingId: null,
     layerPick: null,
@@ -25,6 +26,7 @@ export const state: AppState = {
     hiddenAssetsDirty: new Set(),
     tool: 'select',
     bucketSlot: 'fill',
+    bucketFromEyedropper: false,
     transformMode: false,
     nodeSel: null,
     pen: null,
@@ -41,7 +43,9 @@ export const state: AppState = {
     snapLines: [],
     touchPoints: new Map(),
     pinch: null,
-    clipboardSerial: ''
+    clipboardSerial: '',
+    tableCellSel: null,
+    tableEditingCell: null
 };
 
 export const nodeMap = new Map<string, HTMLDivElement>();   // element id -> DOM node

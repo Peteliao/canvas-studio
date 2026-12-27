@@ -4,14 +4,16 @@ import type { Model } from './types';
 import { validateProject } from './model';
 import { remapProjectAssets } from './project-binding';
 import { collectUsedAssetIds } from './project-assets';
+import { syncActivePageToModel } from './page-model';
 import { assetExtension, decodeDataURL, encodeDataURL, extensionMime } from './asset-core';
-import { createZip, isZipBytes, readZip } from './zip';
+import { createZip, isZipBytes, readZip, readZipAsync } from './zip';
 
 export const PROJECT_FORMAT = 'canvas-studio-project';
 
 export interface ProjectPackage { model: Model; assets: Record<string, string>; }
 
 export function buildProjectPackage(model: Model, assets: Record<string, string>, name: string): Uint8Array {
+    syncActivePageToModel(model);
     const ids = collectUsedAssetIds(model);
     const missing: string[] = [];
     const manifest = {
@@ -22,6 +24,8 @@ export function buildProjectPackage(model: Model, assets: Record<string, string>
         elements: model.elements,
         guides: model.guides || [],
         components: model.components,
+        pages: model.pages,
+        activePageId: model.activePageId,
         assetIds: ids,
         missingAssetIds: [] as string[]
     };
@@ -53,7 +57,25 @@ export function parseProjectBytes(bytes: Uint8Array, createId: () => string): Mo
 }
 
 export function readProjectPackage(bytes: Uint8Array): ProjectPackage {
-    const files = readZip(bytes);
+    return packageFromFiles(readZip(bytes));
+}
+
+/** 支持系统工具重新 deflate 压缩后的项目包 */
+export async function readProjectPackageAsync(bytes: Uint8Array): Promise<ProjectPackage> {
+    return packageFromFiles(await readZipAsync(bytes));
+}
+
+export async function parseProjectBytesAsync(bytes: Uint8Array, createId: () => string): Promise<Model> {
+    if (isZipBytes(bytes)) {
+        const pkg = await readProjectPackageAsync(bytes);
+        const model = pkg.model;
+        model.assets = pkg.assets;
+        return model;
+    }
+    return remapProjectAssets(validateProject(JSON.parse(new TextDecoder().decode(bytes))), createId);
+}
+
+function packageFromFiles(files: Map<string, Uint8Array>): ProjectPackage {
     const raw = files.get('project.json');
     if (!raw) throw new Error('项目包缺少 project.json');
     const manifest = JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;

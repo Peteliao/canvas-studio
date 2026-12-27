@@ -138,3 +138,11 @@ export function neighborGapsFor(box: AABB, elements: CanvasElement[], excludeIds
     });
     return (['left', 'right', 'top', 'bottom'] as const).map(side => best[side]).filter((gap): gap is GapMeasure => !!gap);
 }
+
+/* -------------------- 标注档位（简洁 / 精准）阈值（屏幕像素） -------------------- */
+/** 简洁档：间距 / 对齐差 / 辅助线距离只在近处显示；精准档（或按住 Alt 临时展开）使用全量阈值 */
+export const HUD_SIMPLE_LIMIT = { gap: 80, align: 40, guide: 80 } as const;
+export const HUD_PRECISE_LIMIT = { gap: 300, align: 220, guide: 300 } as const;
+export function hudLimitFor(kind: 'gap' | 'align' | 'guide', simple: boolean, boost: boolean): number {
+    return simple && !boost ? HUD_SIMPLE_LIMIT[kind] : HUD_PRECISE_LIMIT[kind];
+}

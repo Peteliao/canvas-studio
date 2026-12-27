@@ -101,7 +101,7 @@ export function svgAssetURL(el: CanvasElement, source: string | undefined): stri
             if (el.fill.mode === 'solid') fillPaint = hexToRgba(el.fill.color, clamp(finite(el.fill.alpha, 1), 0, 1));
             else {
                 defs.push(gradientDefMarkup(id + '_f', el.fill.mode, el.fill.angle, el.fill.posX, el.fill.posY,
-                    fillStops(el.fill), clamp(finite(el.fill.alpha, 1), 0, 1)));
+                    fillStops(el.fill), clamp(finite(el.fill.alpha, 1), 0, 1), el.fill.radialSizeX, el.fill.radialSizeY));
                 fillPaint = `url(#${id}_f)`;
             }
         }

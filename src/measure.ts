@@ -1,4 +1,4 @@
-import { SVG_NS } from './constants';
+import { SVG_NS, formatLengthDisplay, formatLengthEdit, lengthInputToPx } from './constants';
 import { state } from './state';
 import { $, $opt, clamp, finite, iconEl, round2 } from './utils';
 import { getEl, selectedEls } from './model';
@@ -8,7 +8,7 @@ import { syncElement, rememberTextAutoMode } from './render';
 import { syncBoundRimLights } from './lighting';
 import { getAABB, pivotWorld, rotatorWorld, selectionAABB } from './geometry';
 import {
-    canvasMarginsFor, measurementBounds, measurementOutline, measurementPoints,
+    canvasMarginsFor, hudLimitFor, measurementBounds, measurementOutline, measurementPoints,
     neighborGapsFor, type GapMeasure, type MeasureLine, type MeasureSide as Side
 } from './measure-geometry';
 import { commit, scheduleCommit } from './history';
@@ -16,7 +16,7 @@ import { moveSelected, updateGeo } from './elements';
 import { applyGuideDistance, applyObjectGuideDistance, currentGuide, guideSegPath, nearestGuidesToBox, nearestObjectsToGuide } from './guides';
 import { setSelectionToolsMeasureRefresh, syncSelectionTools } from './selectiontools';
 import { refreshRotateMarks, rotateHandleSeedRects } from './rotatemarks';
-import type { AABB, CanvasElement, Guide, Point } from './types';
+import type { AABB, CanvasElement, Guide, LengthUnit, Point } from './types';
 
 export { neighborGapsFor };
 export type { GapMeasure };
@@ -26,6 +26,31 @@ interface SeedRect { l: number; r: number; t: number; b: number; }
 
 // 标注显示阈值（屏幕像素）：过远的测量线只会让画面变乱
 const MEASURE_LIMIT = { gap: 300, align: 220, guide: 300, margin: 260 };
+let hudBoost = false;      // 按住 Alt 临时查看全部标注
+let hudBoostBound = false;
+function bindHudBoost(): void {
+    if (hudBoostBound) return;
+    hudBoostBound = true;
+    const refresh = () => {
+        if (state.settings.hudMode === 'precise') return;
+        if (state.selection.length || currentGuide()) drawMeasure();
+    };
+    window.addEventListener('keydown', e => {
+        if (e.key !== 'Alt' || hudBoost) return;
+        hudBoost = true;
+        refresh();
+    }, true);
+    window.addEventListener('keyup', e => {
+        if (e.key !== 'Alt' || !hudBoost) return;
+        hudBoost = false;
+        refresh();
+    }, true);
+    window.addEventListener('blur', () => {
+        if (!hudBoost) return;
+        hudBoost = false;
+        refresh();
+    });
+}
 const GAP_ARROW: Record<Side, string> = { left: '←', right: '→', top: '↑', bottom: '↓' };
 
 export function measureApplySize(axis: 'w' | 'h', v: number): void {
@@ -59,15 +84,20 @@ export function measureApplySize(axis: 'w' | 'h', v: number): void {
     scheduleCommit();
 }
 
-function openMeasureEditor(span: HTMLElement, value: number, apply: (v: number) => void, label: string): void {
+/**
+ * 标注行内编辑器：valuePx 与 apply(vPx) 始终以内部像素为单位；
+ * unit 非空时输入框按该单位显示和接收输入，并额外标出单位后缀；unit=null 用于角度。
+ */
+function openMeasureEditor(span: HTMLElement, valuePx: number, apply: (vPx: number) => void, label: string, unit: LengthUnit | null = null): void {
     if (span.querySelector('.measure-input')) return;
     const selKey = state.selection.join(',');
     const input = document.createElement('input');
     input.type = 'text';
     input.inputMode = 'decimal';
     input.className = 'measure-input';
-    input.value = String(value);
-    input.setAttribute('aria-label', label);
+    const initialText = unit ? formatLengthEdit(valuePx, unit) : String(valuePx);
+    input.value = initialText;
+    input.setAttribute('aria-label', unit ? `${label}（${unit}）` : label);
     const fit = () => { input.style.width = Math.max(3, input.value.length + 1) + 'ch'; };
     fit();
     span.textContent = '';
@@ -76,22 +106,29 @@ function openMeasureEditor(span: HTMLElement, value: number, apply: (v: number) 
     input.focus();
     input.select();
     let done = false;
-    let lastApplied: number | null = null;
+    let changed = false;
+    let lastTypedPx: number | null = null;
+    let lastAppliedPx: number | null = null;
     const finish = (applyIt: boolean) => {
         if (done) return;
         done = true;
-        const v = finite(input.value, NaN);
+        const typedPx = lengthInputToPx(input.value, NaN, unit || 'px');
         input.remove();
         span.classList.remove('editing');
-        // 选区在编辑期间变化时放弃应用，避免把数值改到别的对象上
+        // 未改动的打开/关闭（含直接按 Enter 或 blur）不应用四舍五入后的文本，避免轻微漂移
+        const nextPx = lastTypedPx !== null ? lastTypedPx : lastAppliedPx !== null ? lastAppliedPx : typedPx;
         if (state.selection.join(',') === selKey) {
-            if (applyIt && !Number.isNaN(v) && (v !== value || lastApplied !== null)) { apply(v); commit(); }
-            // Esc 取消：方向键已实时生效的改动回退到打开编辑前的数值
-            else if (!applyIt && lastApplied !== null && lastApplied !== value) { apply(value); commit(); }
+            if (applyIt && changed && Number.isFinite(nextPx)) { apply(nextPx); commit(); }
+            // Esc 取消：方向键已实时生效的改动回退到打开编辑前的精确像素值
+            else if (!applyIt && lastAppliedPx !== null) { apply(valuePx); commit(); }
         }
         drawMeasure();
     };
-    input.addEventListener('input', fit);
+    input.addEventListener('input', () => {
+        changed = true;
+        lastTypedPx = lengthInputToPx(input.value, NaN, unit || 'px');
+        fit();
+    });
     input.addEventListener('pointerdown', e => e.stopPropagation());
     input.addEventListener('click', e => e.stopPropagation());
     input.addEventListener('keydown', e => {
@@ -99,33 +136,49 @@ function openMeasureEditor(span: HTMLElement, value: number, apply: (v: number) 
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
         else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault(); e.stopPropagation();
-            const step = (state.moveStep || 1) * (e.shiftKey ? 10 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
-            const nv = round2(finite(input.value, value) + step);
-            input.value = String(nv);
+            const stepPx = (state.moveStep || 1) * (e.shiftKey ? 10 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
+            if (unit) {
+                const basePx = lastTypedPx !== null ? lastTypedPx : lastAppliedPx !== null ? lastAppliedPx : valuePx;
+                const nvPx = Math.round((basePx + stepPx) * 100) / 100;
+                input.value = formatLengthEdit(nvPx, unit);
+                lastAppliedPx = nvPx; lastTypedPx = null; changed = true;
+                if (state.selection.join(',') === selKey) apply(nvPx);
+            } else {
+                const nv = round2(finite(input.value, valuePx) + stepPx);
+                input.value = String(nv);
+                lastAppliedPx = nv; lastTypedPx = nv; changed = true;
+                if (state.selection.join(',') === selKey) apply(nv);
+            }
             fit();
-            if (state.selection.join(',') === selKey) { lastApplied = nv; apply(nv); }
         }
     });
     input.addEventListener('blur', () => finish(true));
 }
 
-function measureNum(parent: HTMLElement, value: number, apply: (v: number) => void, label: string, tip?: string, rawValue?: number): HTMLSpanElement {
-    // value 为显示值（可取整）；rawValue 为精确原始值，供 openMeasureEditor 在 Esc 取消时无损回退
-    const exact = rawValue ?? value;
+function appendMeasureUnit(parent: HTMLElement, unit: LengthUnit): void {
+    const u = measureText(parent, unit);
+    u.classList.add('measure-unit');
+}
+
+function measureNum(parent: HTMLElement, valuePx: number, apply: (vPx: number) => void, label: string, tip?: string, rawValuePx?: number, unit: LengthUnit | null = state.moveStepUnit): HTMLSpanElement {
+    // valuePx / rawValuePx 均为精确内部像素值；显示和编辑按 unit 格式化，Esc 无损回退到精确像素
+    const exact = rawValuePx ?? valuePx;
+    const display = unit ? formatLengthDisplay(exact, unit) : String(valuePx);
     const s = document.createElement('span');
     s.className = 'measure-num';
-    s.textContent = String(value);
+    s.textContent = display;
     s.tabIndex = 0;
     s.setAttribute('role', 'spinbutton');
-    s.setAttribute('aria-valuenow', String(value));
-    s.setAttribute('aria-label', label);
-    s.title = tip || ('点击编辑' + label + '（↑↓ 按步长微调，Shift 加速，Enter 确认，Esc 取消）');
-    const open = () => openMeasureEditor(s, exact, apply, label);
+    s.setAttribute('aria-valuenow', display);
+    s.setAttribute('aria-label', unit ? `${label}（单位 ${unit}）` : label);
+    s.title = tip || ('点击编辑' + label + (unit ? `（单位 ${unit}，` : '（') + '↑↓ 按步长微调，Shift 加速，Enter 确认，Esc 取消）');
+    const open = () => openMeasureEditor(s, exact, apply, label, unit);
     s.addEventListener('click', e => { e.stopPropagation(); open(); });
     s.addEventListener('keydown', e => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open(); }
     });
     parent.appendChild(s);
+    if (unit) appendMeasureUnit(parent, unit);
     return s;
 }
 
@@ -295,6 +348,7 @@ function applyNeighborGap(g: GapMeasure, v: number): void {
 }
 
 export function drawMeasure(): void {
+    bindHudBoost();
     refreshRotateMarks();   // 四角旋转标识跟随几何 / 缩放变化，并供下方数值标签避让
     syncSelectionTools();
     const layer = $opt('measureLayer');
@@ -310,6 +364,13 @@ export function drawMeasure(): void {
     if (!state.selection.length) return;
     const box = selectionAABB();
     if (!box) return;
+    // 简洁档（默认）：只保留尺寸 / 角度 / 边距；间距、对齐差与辅助线距离仅在近处出现，按住 Alt 临时展开全部
+    const simple = state.settings.hudMode !== 'precise';
+    const limit = {
+        gap: hudLimitFor('gap', simple, hudBoost),
+        align: hudLimitFor('align', simple, hudBoost),
+        guide: hudLimitFor('guide', simple, hudBoost)
+    };
     const measureBox = measurementBounds(selectedEls()) || box;
     const measurePoints = measurementPoints(selectedEls());
     const single = state.selection.length === 1 ? getEl(state.selection[0]) : null;
@@ -362,10 +423,15 @@ export function drawMeasure(): void {
         s.textContent = k;
         d.appendChild(s);
     };
-    // 只读（锁定）时输出纯文本，否则输出可点击编辑的数值
-    const tagVal = (d: HTMLElement, value: number, apply: (v: number) => void, label: string, title?: string) => {
-        if (locked) return measureText(d, String(Math.round(value)));
-        return measureNum(d, Math.round(value), apply, label, title, value);
+    // 所有长度数值跟随步长单位；只读（锁定）时输出纯文本，否则输出可点击编辑的数值
+    const unit = state.moveStepUnit || 'px';
+    const tagVal = (d: HTMLElement, valuePx: number, apply: (vPx: number) => void, label: string, title?: string) => {
+        if (locked) {
+            const out = measureText(d, formatLengthDisplay(valuePx, unit));
+            appendMeasureUnit(d, unit);
+            return out;
+        }
+        return measureNum(d, valuePx, apply, label, title, valuePx, unit);
     };
 
     /* ---- 1. 自身尺寸：贴着物件自身边缘的 W / H 尺寸线（旋转后随物件倾斜） ---- */
@@ -447,7 +513,8 @@ export function drawMeasure(): void {
         addTag('', d => {
             tagKey(d, 'H');
             if (single && single.type === 'line') {
-                const s = measureText(d, String(Math.round(sizeH)));
+                const s = measureText(d, formatLengthDisplay(sizeH, unit));
+                appendMeasureUnit(d, unit);
                 s.title = '线条显示高度由粗细决定，请在「线条样式」中调整粗细';
             } else tagVal(d, sizeH, v => measureApplySize('h', v), '高度');
         }, round2((hA.x + hB.x) / 2), round2((hA.y + hB.y) / 2),
@@ -465,7 +532,7 @@ export function drawMeasure(): void {
                 tagKey(d, '∠');
                 if (locked) measureText(d, angle + '°');
                 else {
-                    measureNum(d, angle, v => { $<HTMLInputElement>('geoR').value = String(v); updateGeo('r'); }, '旋转角度');
+                    measureNum(d, angle, v => { $<HTMLInputElement>('geoR').value = String(v); updateGeo('r'); }, '旋转角度', undefined, undefined, null);
                     measureText(d, '°');
                 }
             }, round2(ax), round2(ay),
@@ -475,7 +542,7 @@ export function drawMeasure(): void {
     /* ---- 2. 相邻物件间距（近处才标注，避免远处长线干扰） ---- */
     if (state.settings.measureGap !== false) {
         const gaps = neighborGapsFor(measureBox, measuredElements, state.selection, measurePoints)
-            .filter(g => Math.abs(g.gap) * z <= MEASURE_LIMIT.gap)
+            .filter(g => Math.abs(g.gap) * z <= limit.gap)
             .sort((a, b) => Math.abs(a.gap) - Math.abs(b.gap));
         gaps.forEach(g => {
             const source = { x: X(g.sourcePoint.x), y: Y(g.sourcePoint.y) };
@@ -507,7 +574,7 @@ export function drawMeasure(): void {
     /* ---- 3. 边缘对齐差（0 时显示绿色“对齐”徽标） ---- */
     if (state.settings.measureAlign !== false) {
         const aligns = alignmentMeasures(box, measuredElements, state.selection)
-            .filter(a => Math.abs(a.delta) * z <= MEASURE_LIMIT.align);
+            .filter(a => Math.abs(a.delta) < 0.5 || Math.abs(a.delta) * z <= limit.align);
         aligns.forEach(a => {
             const lenPx = (a.line.axis === 'h' ? Math.abs(X(a.line.x2) - X(a.line.x1)) : Math.abs(Y(a.line.y2) - Y(a.line.y1)));
             const aligned = Math.abs(a.delta) < 0.5;
@@ -530,7 +597,7 @@ export function drawMeasure(): void {
 
     /* ---- 4. 与辅助线的垂直距离 ---- */
     if (state.settings.measureGuide !== false) {
-        nearestGuidesToBox(box, 2).filter(({ m }) => m.dist * z <= MEASURE_LIMIT.guide).forEach(({ g, m }) => {
+        nearestGuidesToBox(box, 2).filter(({ m }) => m.dist * z <= limit.guide).forEach(({ g, m }) => {
             guideLine(guideSegPath(m, g, z, state.pan));
             const ax = (X(m.from.x) + X(m.to.x)) / 2, ay = (Y(m.from.y) + Y(m.to.y)) / 2;
             addTag('gdist', d => {
@@ -559,6 +626,8 @@ export function drawMeasure(): void {
         spec.forEach(m => {
             const near = m.value * z <= MEASURE_LIMIT.margin;
             if (!near && nearest.indexOf(m) < 0) return;
+            // 简洁档只保留最近的两条边距，避免四边标签同时围住物件；按住 Alt 或切到精准档显示全部
+            if (simple && !hudBoost && nearest.indexOf(m) < 0) return;
             const len = near ? m.value : Math.min(56 / z, m.value * 0.85);
             let p1: Point, p2: Point;
             if (m.side === 'left') { p1 = { x: m.point.x - len, y: m.point.y }; p2 = m.point; }
@@ -621,7 +690,7 @@ function drawGuideSelectionMeasure(layer: HTMLElement, g: Guide): void {
         k.className = 'measure-key';
         k.textContent = '↔';
         d.appendChild(k);
-        measureNum(d, Math.round(m.dist), v => applyGuideDistance(g, v, o.id), label);
+        measureNum(d, m.dist, v => applyGuideDistance(g, v, o.id), label);
         d.title = label + '：点击数值可直接修改';
         layer.appendChild(d);
         pending.push({

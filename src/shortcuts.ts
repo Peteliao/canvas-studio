@@ -1,4 +1,4 @@
-/* 全局快捷键 */
+/* 全局快捷键：命令型快捷键走 Photoshop / Illustrator 习惯映射表 + 自定义覆盖 */
 import { state } from './state';
 import { $, round2, dialogCancel, visibleModalId } from './utils';
 import { selectedEls, sortedElements } from './model';
@@ -13,6 +13,7 @@ import { newProject } from './projects';
 import { showShortcuts } from './actions';
 import { setTool, togglePreview } from './tools';
 import { finishPen, cancelPen, renderPenDraft } from './interaction';
+import { cancelDimensionDraw, commitDimensionDraft, dimensionRequiredPoints } from './dimension';
 import { cancelMirror } from './mirror';
 import { finishTextEdit, startTextEdit, applyInlineStyle } from './richtext';
 import { currentGuide, guideGeom, drawGuides, deleteGuide } from './guides';
@@ -21,6 +22,7 @@ import { endRelLayer } from './layers';
 import { closeModal } from './cropper';
 import { copyToClipboardSystem, pasteFromClipboardSystem } from './clipboard';
 import { cancelStylePick, exitIsolation } from './selectiontools';
+import { resolveHotkey } from './hotkey-core';
 
 export function isInputActive(): boolean {
     const a = document.activeElement;
@@ -86,6 +88,42 @@ function measureDigit(e: KeyboardEvent): number | null {
     return null;
 }
 
+/** 执行映射表解析出的命令；返回 true 表示已消费该按键 */
+function runCommand(id: string, e: KeyboardEvent): boolean {
+    switch (id) {
+        case 'undo': undo(); return true;
+        case 'redo': redo(); return true;
+        case 'copy': void copyToClipboardSystem(); return true;
+        // 原位粘贴：PS 习惯 Ctrl+Shift+V（兼容旧实现 e.shiftKey && e.code === 'KeyV'），AI 习惯 Ctrl+F
+        case 'pasteInPlace': void pasteFromClipboardSystem(true); return true;
+        case 'duplicate': duplicateSelected(); return true;
+        case 'selectAll': setSelection(expandGroupIds(state.model.elements.map(x => x.id))); return true;
+        case 'deselect': deselectAll(); return true;
+        case 'delete':
+            if (state.guideSel) deleteGuide(state.guideSel);
+            else deleteSelected();
+            return true;
+        case 'save': void exportConfig(); return true;
+        case 'newProject': void newProject(); return true;
+        case 'group': groupSelected(); return true;
+        case 'ungroup': ungroupSelected(); return true;
+        case 'fitToScreen': fitToScreen(); return true;
+        case 'toggleGrid': toggleSetting('grid', '网格'); return true;
+        case 'toolSelect': setTool('select'); return true;
+        case 'toolPan': setTool('pan'); return true;
+        case 'toolText': setTool(e.shiftKey ? 'paragraphText' : 'text'); return true;
+        case 'toolParagraphText': setTool('paragraphText'); return true;
+        case 'toolPen': setTool(state.tool === 'pen' ? 'select' : 'pen'); return true;
+        case 'toolLine': setTool(state.tool === 'line' ? 'select' : 'line'); return true;
+        case 'toolBucket': setTool('bucket'); return true;
+        case 'toolEyedropper': setTool('eyedropper'); return true;
+        case 'toolTransparency': setTool('transparency'); return true;
+        case 'insertRect': addShape('rect'); return true;
+        case 'showShortcuts': showShortcuts(); return true;
+        default: return false;
+    }
+}
+
 export function bindHotkeys(): void {
     document.addEventListener('keydown', e => {
         const modalId = visibleModalId();
@@ -138,36 +176,24 @@ export function bindHotkeys(): void {
             if (e.key === 'Escape') {
                 e.preventDefault();
                 if (state.isTextEditing) finishTextEdit();
-                else if ($('exportModal').style.display === 'flex') closeModal('exportModal');
                 else if (document.activeElement) (document.activeElement as HTMLElement).blur();
             }
             return;
         }
-        if (ctrl && e.code === 'KeyZ') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
-        if (ctrl && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
-        if (e.altKey && (e.code === 'KeyZ' || e.key.toLowerCase() === 'z')) { e.preventDefault(); fitToScreen(); return; }
-        if (ctrl && e.shiftKey && e.code === 'KeyV') { e.preventDefault(); void pasteFromClipboardSystem(true); return; }
-        if (ctrl && e.code === 'KeyC') { e.preventDefault(); void copyToClipboardSystem(); return; }
-        if (e.code === 'Tab' && !ctrl && !e.altKey && canvasTabAllowed()) {
-            e.preventDefault(); cycleSelection(e.shiftKey ? -1 : 1); return;
+
+        // 标注草稿：Enter 确认完成，Esc 取消
+        if (state.interaction && state.interaction.kind === 'dimdraw') {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const it = state.interaction;
+                if (it.pts.length >= dimensionRequiredPoints(it.tool)) commitDimensionDraft(it);
+                else cancelDimensionDraw();
+                return;
+            }
+            if (e.key === 'Escape') { e.preventDefault(); cancelDimensionDraw(); return; }
         }
-        if (ctrl && e.code === 'KeyA') { e.preventDefault(); setSelection(expandGroupIds(state.model.elements.map(x => x.id))); return; }
-        if (ctrl && e.code === 'KeyD') { e.preventDefault(); duplicateSelected(); return; }
-        if (ctrl && e.code === 'KeyS') { e.preventDefault(); void exportConfig(); return; }
-        if (ctrl && e.code === 'KeyG') { e.preventDefault(); if (e.shiftKey) ungroupSelected(); else groupSelected(); return; }
-        if (ctrl && e.code === 'Quote') { e.preventDefault(); toggleSetting('grid', '网格'); return; }
-        if (ctrl && e.altKey && e.code === 'KeyN') { e.preventDefault(); void newProject(); return; }
-        if (!ctrl && !e.altKey && e.key === '?') { e.preventDefault(); showShortcuts(); return; }
-        if (!ctrl && !e.altKey && (e.key === 'v' || e.key === 'V')) { setTool('select'); return; }
-        if (!ctrl && !e.altKey && (e.key === 'h' || e.key === 'H')) { setTool('pan'); return; }
-        if (!ctrl && !e.altKey && (e.key === 't' || e.key === 'T')) {
-            setTool(e.shiftKey ? 'paragraphText' : 'text'); return;
-        }
-        if (!ctrl && !e.altKey && (e.key === 'p' || e.key === 'P')) { setTool(state.tool === 'pen' ? 'select' : 'pen'); return; }
-        if (!ctrl && !e.altKey && (e.key === 'b' || e.key === 'B')) { setTool('bucket'); return; }
-        if (!ctrl && !e.altKey && (e.key === 'i' || e.key === 'I')) { setTool('eyedropper'); return; }
-        if (!ctrl && !e.altKey && (e.key === 'y' || e.key === 'Y')) { setTool('transparency'); return; }
-        if (!ctrl && !e.altKey && (e.key === 'r' || e.key === 'R')) { addShape('rect'); return; }
+
+        // 钢笔编辑态优先处理（与命令表无关的上下文键）
         if (state.pen) {
             if (e.key === 'Enter') { e.preventDefault(); finishPen(false); return; }
             if (e.key === 'Escape') { e.preventDefault(); cancelPen(); return; }
@@ -179,6 +205,19 @@ export function bindHotkeys(): void {
                 return;
             }
         }
+
+        // Tab 循环选择：固定交互键
+        if (e.code === 'Tab' && !ctrl && !e.altKey && canvasTabAllowed()) {
+            e.preventDefault(); cycleSelection(e.shiftKey ? -1 : 1); return;
+        }
+
+        // 命令型快捷键：按当前习惯 + 自定义覆盖解析
+        const cmd = resolveHotkey(e, state.settings.hotkeyProfile, state.settings.hotkeyOverrides);
+        if (cmd && runCommand(cmd, e)) { e.preventDefault(); return; }
+        // '?' 在部分输入法下 code 非 Slash，按字符兜底
+        if (!ctrl && !e.altKey && e.key === '?') { e.preventDefault(); showShortcuts(); return; }
+
+        // 编辑选中文字（上下文键）
         if (!ctrl && !e.altKey && (e.key === 'Enter' || e.key === 'F2')) {
             const els = selectedEls();
             if (els.length === 1 && els[0].type === 'text' && !els[0].locked) { e.preventDefault(); startTextEdit(els[0]); }
@@ -211,21 +250,15 @@ export function bindHotkeys(): void {
             e.preventDefault(); state.spaceDown = true;
             $('viewport').classList.add('panning'); return;
         }
-        if (e.key === 'Delete' || e.key === 'Backspace') {
-            e.preventDefault();
-            if (state.guideSel) deleteGuide(state.guideSel);
-            else deleteSelected();
-            return;
-        }
         if (e.key === 'Escape') {
-            const openModal = ['shortcutsModal', 'selftestModal', 'aboutModal', 'exportModal', 'cropModal']
-                .find(id => $(id).style.display === 'flex');
-            if (openModal) closeModal(openModal);
-            else if (state.tool === 'eyedropper') setTool('select');
+            if (state.tool === 'eyedropper') setTool('select');
+            else if (state.tool === 'bucket' && state.bucketFromEyedropper) setTool('select');
+            else if (state.tool === 'line' || state.tool === 'arrowLine') setTool('select');
             else if (state.mirrorPending || (state.interaction && state.interaction.kind === 'mirroraxis')) cancelMirror();
             else if (state.stylePickSource) cancelStylePick();
             else if (state.isolating) exitIsolation();
             else if (state.layerPick) endRelLayer();
+            else if (state.interaction && state.interaction.kind === 'dimdraw') cancelDimensionDraw();
             else if (state.interaction && state.interaction.kind === 'crop') state.interaction = null;
             else if (state.transformMode) setTransformMode(false);
             else deselectAll();
