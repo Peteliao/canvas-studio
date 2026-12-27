@@ -200,10 +200,12 @@ async function readCachedModel(tier: OcrTier, kind: ModelKind): Promise<ArrayBuf
     return (await dbGetModel(key)) || (await opfsGetModel(key));
 }
 
-/** 静态内置（优先分片清单）→ IndexedDB/OPFS 缓存 → null（提示挂载）；内置下载成功即持久化供离线复用 */
+/** 已挂载 → IndexedDB/OPFS 缓存 → 静态内置（优先分片清单）；内置下载成功即持久化，刷新 / Ctrl+F5 不重复下载 */
 async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: ArrayBuffer | string; source: ModelSource } | null> {
     const mounted = kind !== 'dict' ? w.mounted[tier]?.[kind] : undefined;
     if (mounted) return { data: mounted, source: 'mounted' };
+    const cached = await readCachedModel(tier, kind);
+    if (cached) return { data: cached, source: 'cache' };
     const path = kind === 'dict'
         ? (tier === 'tiny' ? './ocr/models/tiny/dict.txt' : './ocr/ppocrv6_dict.txt')
         : `./ocr/models/${tier}/${kind}.onnx`;
@@ -231,8 +233,6 @@ async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: Arr
             }
         }
     } catch (err) { log(`[模型] 静态/分片加载失败：${(err as Error).message}`); }
-    const cached = await readCachedModel(tier, kind);
-    if (cached) return { data: cached, source: 'cache' };
     return null;
 }
 
@@ -756,13 +756,11 @@ export async function loadOcrImage(file: File): Promise<void> {
     } catch (err) { toast((err as Error).message, 'error'); }
 }
 
-/** 从画布选中 image 元素读取（按 crop 归一化区域裁切）载入工作台 */
-export async function loadOcrFromSelectedImage(): Promise<void> {
-    await whenOcrIdle();
-    const sel = selectedEls();
-    const imgEl = sel.length === 1 && sel[0].type === 'image' ? sel[0] : null;
-    if (!imgEl || !imgEl.image) { toast('请先在画布上选中一张图片元素', 'error'); return; }
+/** 把画布上一个 image 元素（按 crop 归一化区域裁切）载入 OCR 工作台 */
+async function loadOcrCanvasImageEl(imgEl: CanvasElement): Promise<void> {
     const ref = imgEl.image;
+    if (!ref) return;
+    await whenOcrIdle();
     const url = state.assets[ref.assetId] || state.assets[ref.originalAssetId];
     if (!url) { toast('未找到图片资源', 'error'); return; }
     try {
@@ -783,6 +781,59 @@ export async function loadOcrFromSelectedImage(): Promise<void> {
         log(`[画布] 载入图片「${imgEl.name}」${crop ? '（已按 crop 区域裁切）' : ''}`);
         await runOcrPipeline();
     } catch { toast('载入画布图片失败', 'error'); }
+}
+
+/** 打开画布图片选择弹窗，列出当前文档所有图片元素供点选 */
+export function openOcrCanvasImagePicker(): void {
+    const grid = elById('ocrCanvasImageGrid');
+    const modal = elById('ocrCanvasImageModal');
+    if (!grid || !modal) return;
+    grid.textContent = '';
+    const imgs = state.model.elements.filter(el => el.type === 'image' && el.image);
+    if (!imgs.length) {
+        const empty = document.createElement('div');
+        empty.className = 'place-image-empty';
+        empty.textContent = '当前画布还没有图片元素，可先插入图片或使用「上传任意图片」';
+        grid.appendChild(empty);
+    } else {
+        imgs.forEach(el => {
+            const ref = el.image!;
+            const url = state.assets[ref.assetId] || state.assets[ref.originalAssetId];
+            if (!url) return;
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'place-image-item';
+            item.title = `识别「${el.name || '图片'}」${ref.crop ? '（裁剪区域）' : ''}`;
+            const img = document.createElement('img');
+            img.className = 'place-image-thumb';
+            img.src = url;
+            img.alt = el.name || '图片';
+            const label = document.createElement('span');
+            label.className = 'place-image-name';
+            label.textContent = `${el.name || '图片'}${ref.crop ? ' · 已裁剪' : ''}`;
+            item.append(img, label);
+            item.addEventListener('click', () => {
+                modal.style.display = 'none';
+                void loadOcrCanvasImageEl(el);
+            });
+            grid.appendChild(item);
+        });
+        if (!grid.children.length) {
+            const empty = document.createElement('div');
+            empty.className = 'place-image-empty';
+            empty.textContent = '画布图片资源暂不可用，请使用「上传任意图片」';
+            grid.appendChild(empty);
+        }
+    }
+    modal.style.display = 'flex';
+}
+
+/** 已单选图片则直接识别，否则弹窗让用户从画布图片中选择 */
+export async function loadOcrFromSelectedImage(): Promise<void> {
+    const sel = selectedEls();
+    const imgEl = sel.length === 1 && sel[0].type === 'image' && sel[0].image ? sel[0] : null;
+    if (imgEl) { await loadOcrCanvasImageEl(imgEl); return; }
+    openOcrCanvasImagePicker();
 }
 
 // ---------------------------------------------------------------------------
@@ -1944,6 +1995,10 @@ function bindOcrEventsOnce(): void {
     });
     modal.addEventListener('click', e => {
         if (e.target === modal) closeOcrModal();
+    });
+    const pickerModal = elById('ocrCanvasImageModal');
+    pickerModal?.addEventListener('click', e => {
+        if (e.target === pickerModal) pickerModal.style.display = 'none';
     });
 
     // 档位切换

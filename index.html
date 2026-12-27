@@ -2041,7 +2041,7 @@
       <div class="ocr-source-actions">
         <button type="button" class="text-btn btn-primary" id="ocrUploadBtn" title="上传任意图片即自动识别：文字 · 表格 · 混合版面 · 竖排 · 倾斜 · 长图（无需手动分类）"><svg class="ic"><use href="#i-image"/></svg> 上传任意图片</button>
         <input type="file" id="ocrFileInput" accept="image/*" hidden>
-        <button type="button" class="text-btn" id="ocrFromCanvasBtn" title="读取画布选中的图片元素（支持 crop）">画布选中图片</button>
+        <button type="button" class="text-btn" id="ocrFromCanvasBtn" title="从画布图片元素中选择送入 OCR（支持 crop；若已选中图片则直接识别）">画布选中图片</button>
         <button type="button" class="text-btn" id="ocrRegionBtn" title="在画布上拖框局部区域截图识别">拖框选区</button>
         <button type="button" class="btn-primary pill" id="ocrRunBtn"><svg class="ic"><use href="#i-refresh"/></svg> 重新识别</button>
       </div>
@@ -2156,6 +2156,16 @@
         <button type="button" class="btn-primary pill" id="ocrCadImportBtn" disabled title="将识别出的 CAD 线 / 虚线 / 斜线 / 矩形 / 圆 / 标注文字完整导入为原生可编辑矢量元素，Ctrl+Shift+G 解组后逐个编辑"><svg class="ic"><use href="#i-dimension"/></svg> 导入 CAD 矢量到画布</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- 从画布图片元素中选择送入 OCR -->
+<div id="ocrCanvasImageModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="ocrCanvasImageModalTitle">
+  <div class="modal-content">
+    <div class="modal-head"><h3 id="ocrCanvasImageModalTitle"><svg class="ic"><use href="#i-image"/></svg> 选择画布图片</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="ocrCanvasImageModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="hint-text">点击缩略图将对应图片（若已裁剪则按 crop 区域）载入 OCR 工作台识别。</p>
+    <div class="place-image-grid" id="ocrCanvasImageGrid"></div>
+    <div class="modal-btns"><button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="ocrCanvasImageModal">取消</button></div>
   </div>
 </div>
 
