@@ -289,6 +289,7 @@ let preloadNote = '';
 
 /** 打开网页后后台自动下载 Tiny / Small 常用档位，已缓存的跳过；不阻塞首屏与编辑 */
 export function preloadDefaultOcrModels(): void {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
     const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
     if (preloadStarted || navigator.onLine === false || conn?.saveData) return;
     preloadStarted = true;
@@ -313,7 +314,7 @@ export function preloadDefaultOcrModels(): void {
     })();
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && typeof navigator !== 'undefined') {
     window.setTimeout(() => preloadDefaultOcrModels(), 600);
 }
 
