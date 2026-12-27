@@ -4,8 +4,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-    chunkUrl, chunkedModelExists, concatArrayBuffers, fetchChunkedModel,
-    OCR_CHUNK_FORMAT, parseOcrChunkManifest, sha256Hex
+    chunkUrl, chunkedModelExists, clearOcrModelIndexCache, concatArrayBuffers,
+    fetchChunkedModel, fetchOcrModelIndex, normalizeModelRel, OCR_CHUNK_FORMAT,
+    parseOcrChunkManifest, sha256Hex
 } from '../src/ocr-model-chunks';
 
 function makeManifest(chunks: string[], size: number, sha256: string) {
@@ -111,6 +112,38 @@ describe('OCR 大模型分片下载与合并', () => {
         expect(await chunkedModelExists({ basePath: './ocr/models/medium/det.onnx', resolveUrl, fetchImpl: mockFetch(files) })).toBe(true);
         files.delete(`${baseUrl}.part02`);
         expect(await chunkedModelExists({ basePath: './ocr/models/medium/det.onnx', resolveUrl, fetchImpl: mockFetch(files) })).toBe(false);
+    });
+
+    it('模型索引声明仅 medium 分片时，tiny/small 不再探测清单（消除 404）', async () => {
+        clearOcrModelIndexCache();
+        const indexUrl = 'https://indexed.test/ocr/models/index.json';
+        const requested: string[] = [];
+        const resolve = (rel: string) => `https://indexed.test/${rel.replace(/^\.\//, '')}`;
+        const fetchImpl = ((input: RequestInfo | URL) => {
+            const url = String(input);
+            requested.push(url);
+            if (url === indexUrl) {
+                return Promise.resolve(new Response(JSON.stringify({
+                    format: 'canvas-studio-ocr-models-v1', chunked: ['medium/det.onnx', 'medium/rec.onnx']
+                }), { status: 200, headers: { 'content-type': 'application/json' } }));
+            }
+            return Promise.resolve(new Response('', { status: 404, headers: { 'content-type': 'text/html' } }));
+        }) as typeof fetch;
+        expect(normalizeModelRel('./ocr/models/medium/det.onnx')).toBe('medium/det.onnx');
+        expect(await fetchOcrModelIndex(resolve, fetchImpl)).toEqual({
+            format: 'canvas-studio-ocr-models-v1', chunked: ['medium/det.onnx', 'medium/rec.onnx']
+        });
+        expect(await fetchChunkedModel({ basePath: './ocr/models/tiny/det.onnx', resolveUrl: resolve, fetchImpl })).toBeNull();
+        expect(await chunkedModelExists({ basePath: './ocr/models/small/rec.onnx', resolveUrl: resolve, fetchImpl })).toBe(false);
+        expect(requested).toEqual([indexUrl]); // 索引命中后不再请求不存在的 .manifest.json
+        clearOcrModelIndexCache();
+    });
+
+    it('仓库内置模型索引与 medium 分片完整、均小于 50MiB 且可还原原始模型', () => {
+        const modelsDir = fileURLToPath(new URL('../public/ocr/models/', import.meta.url));
+        const index = JSON.parse(readFileSync(join(modelsDir, 'index.json'), 'utf8'));
+        expect(index.format).toBe('canvas-studio-ocr-models-v1');
+        expect(index.chunked).toEqual(['medium/det.onnx', 'medium/rec.onnx']);
     });
 
     it('仓库内置 medium 分片完整、均小于 50MiB 且可还原原始模型', () => {

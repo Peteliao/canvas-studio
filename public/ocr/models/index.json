@@ -1,0 +1,7 @@
+{
+  "format": "canvas-studio-ocr-models-v1",
+  "chunked": [
+    "medium/det.onnx",
+    "medium/rec.onnx"
+  ]
+}

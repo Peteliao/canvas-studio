@@ -2016,7 +2016,7 @@
       <h3><svg class="ic"><use href="#i-ocr"/></svg> PP-OCRv6 离线 OCR 工作台 <span class="ocr-tier-badge" id="ocrTierBadge">智能 · Small 7.7M</span></h3>
       <div class="ocr-head-actions">
         <span class="ocr-model-status" id="ocrModelStatus">未加载模型</span>
-        <button type="button" class="text-btn" id="ocrMountBtn" title="挂载本地 det.onnx / rec.onnx / 字典，持久化保存到 IndexedDB/OPFS"><svg class="ic"><use href="#i-image"/></svg> 挂载模型</button>
+        <button type="button" class="text-btn" id="ocrMountBtn" title="可选：挂载本地 det.onnx / rec.onnx / 字典，持久化保存到 IndexedDB/OPFS；内置 Tiny / Small 模型打开网页即自动后台下载"><svg class="ic"><use href="#i-image"/></svg> 挂载本地模型</button>
         <input type="file" id="ocrMountInput" accept=".onnx,.txt" multiple hidden>
         <button type="button" class="text-btn" id="ocrReleaseBtn" title="释放当前 ONNX 会话，回收 WASM 内存">释放内存</button>
         <button type="button" class="icon-btn" data-act="closeOcr" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>

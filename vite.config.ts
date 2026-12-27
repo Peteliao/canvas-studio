@@ -107,6 +107,11 @@ self.addEventListener('fetch', event => {
         })());
         return;
     }
+    // OCR 模型由 IndexedDB/OPFS 独立持久化，避免与 Cache Storage 重复占用数十/上百 MB
+    if (url.pathname.includes('/ocr/models/')) {
+        event.respondWith(fetch(request));
+        return;
+    }
     // 哈希资源、缩略图与字体：缓存优先，未缓存时请求并写入缓存
     event.respondWith((async () => {
         const cached = await caches.match(request, { ignoreVary: true });

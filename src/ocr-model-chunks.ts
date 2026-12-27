@@ -20,6 +20,49 @@ export interface ChunkFetchOptions {
     onProgress?: (loaded: number, total: number) => void;
 }
 
+export interface OcrModelIndex {
+    format: string;
+    chunked: string[];
+}
+
+let indexCache: { url: string; promise: Promise<OcrModelIndex | null> } | null = null;
+
+export function clearOcrModelIndexCache(): void {
+    indexCache = null;
+}
+
+/** 相对路径归一化为 'medium/det.onnx' 形式，用于匹配模型索引 */
+export function normalizeModelRel(basePath: string): string {
+    return basePath.replace(/\\/g, '/').replace(/^(?:\.\/)?ocr\/models\//, '').replace(/^\.\//, '');
+}
+
+/** 读取一次全局模型索引（列出启用分片的模型）；缺失时返回 null，调用方回退逐模型探测清单 */
+export function fetchOcrModelIndex(resolveUrl: (rel: string) => string, fetchImpl?: typeof fetch): Promise<OcrModelIndex | null> {
+    const url = resolveUrl('./ocr/models/index.json');
+    if (indexCache && indexCache.url === url) return indexCache.promise;
+    const fetchFn = fetchImpl || fetch;
+    const promise = (async (): Promise<OcrModelIndex | null> => {
+        try {
+            const resp = await fetchFn(url);
+            if (!resp.ok || isHtmlResponse(resp)) return null;
+            const raw = await resp.json();
+            if (!raw || typeof raw !== 'object') return null;
+            const m = raw as Record<string, unknown>;
+            if (m.format !== 'canvas-studio-ocr-models-v1' || !Array.isArray(m.chunked)) return null;
+            return { format: m.format, chunked: m.chunked.filter((s): s is string => typeof s === 'string') };
+        } catch { return null; }
+    })();
+    indexCache = { url, promise };
+    return promise;
+}
+
+/** 索引存在且当前模型未列入分片时，直接判定为单文件，避免无意义的清单 404 */
+async function shouldProbeManifest(opts: ChunkFetchOptions): Promise<boolean> {
+    const index = await fetchOcrModelIndex(opts.resolveUrl, opts.fetchImpl);
+    if (!index) return true;
+    return index.chunked.includes(normalizeModelRel(opts.basePath));
+}
+
 export function parseOcrChunkManifest(raw: unknown): OcrChunkManifest | null {
     if (!raw || typeof raw !== 'object') return null;
     const m = raw as Record<string, unknown>;
@@ -78,6 +121,7 @@ async function fetchManifest(opts: ChunkFetchOptions): Promise<OcrChunkManifest 
 
 /** 存在有效分片清单时并行下载、校验 SHA-256 并返回合并后的 ArrayBuffer；否则返回 null（回退单文件） */
 export async function fetchChunkedModel(opts: ChunkFetchOptions): Promise<ArrayBuffer | null> {
+    if (!await shouldProbeManifest(opts)) return null;
     const manifest = await fetchManifest(opts);
     if (!manifest) return null;
     const fetchFn = opts.fetchImpl || fetch;
@@ -106,6 +150,7 @@ export async function fetchChunkedModel(opts: ChunkFetchOptions): Promise<ArrayB
 
 /** 检测分片清单及其全部分片是否可访问（用于档位可用性判断） */
 export async function chunkedModelExists(opts: ChunkFetchOptions): Promise<boolean> {
+    if (!await shouldProbeManifest(opts)) return false;
     const manifest = await fetchManifest(opts);
     if (!manifest) return false;
     const fetchFn = opts.fetchImpl || fetch;

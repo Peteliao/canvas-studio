@@ -200,7 +200,7 @@ async function readCachedModel(tier: OcrTier, kind: ModelKind): Promise<ArrayBuf
     return (await dbGetModel(key)) || (await opfsGetModel(key));
 }
 
-/** 静态内置（优先分片清单）→ IndexedDB/OPFS 缓存 → null（提示挂载） */
+/** 静态内置（优先分片清单）→ IndexedDB/OPFS 缓存 → null（提示挂载）；内置下载成功即持久化供离线复用 */
 async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: ArrayBuffer | string; source: ModelSource } | null> {
     const mounted = kind !== 'dict' ? w.mounted[tier]?.[kind] : undefined;
     if (mounted) return { data: mounted, source: 'mounted' };
@@ -214,7 +214,10 @@ async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: Arr
                 resolveUrl: resUrl,
                 onProgress: (loaded, total) => setStatus(`正在下载 ${TIER_INFO[tier].label} ${kind === 'det' ? '检测' : '识别'}模型分片 ${loaded}/${total}…`)
             });
-            if (merged && merged.byteLength > 1024) return { data: merged, source: 'builtin' };
+            if (merged && merged.byteLength > 1024) {
+                void saveOcrModel(tier, kind, merged).catch(() => {});
+                return { data: merged, source: 'builtin' };
+            }
         }
         const resp = await fetch(resUrl(path));
         if (resp.ok) {
@@ -222,6 +225,7 @@ async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: Arr
             if (!ct.includes('text/html')) {
                 const data: ArrayBuffer | string = kind === 'dict' ? await resp.text() : await resp.arrayBuffer();
                 if (kind === 'dict' ? (data as string).length > 100 : (data as ArrayBuffer).byteLength > 1024) {
+                    void saveOcrModel(tier, kind, data).catch(() => {});
                     return { data, source: 'builtin' };
                 }
             }
@@ -277,6 +281,40 @@ function updateModelStatus(): void {
     if (tableBtn) tableBtn.disabled = !w.post?.tableResult;
     const cadBtn = elById<HTMLButtonElement>('ocrCadImportBtn');
     if (cadBtn) cadBtn.disabled = !w.cad || (!w.cad.lines.length && !w.cad.rects.length && !w.cad.circles.length && !w.rec.items.length);
+    if (preloadNote && !activeTier) setStatus(preloadNote);
+}
+
+let preloadStarted = false;
+let preloadNote = '';
+
+/** 打开网页后后台自动下载 Tiny / Small 常用档位，已缓存的跳过；不阻塞首屏与编辑 */
+export function preloadDefaultOcrModels(): void {
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (preloadStarted || navigator.onLine === false || conn?.saveData) return;
+    preloadStarted = true;
+    const kinds: ModelKind[] = ['det', 'rec', 'dict'];
+    void (async () => {
+        for (const tier of ['tiny', 'small'] as OcrTier[]) {
+            try {
+                const cached = await Promise.all(kinds.map(k => readCachedModel(tier, k)));
+                if (cached.every(Boolean)) continue;
+                for (let i = 0; i < kinds.length; i++) {
+                    if (cached[i]) continue;
+                    preloadNote = `后台下载 ${TIER_INFO[tier].label} 模型（${i + 1}/${kinds.length}）…`;
+                    updateModelStatus();
+                    const r = await resolveModel(tier, kinds[i]);
+                    if (!r) break;
+                }
+            } catch { /* 后台预下载失败不影响手动识别 */ }
+        }
+        preloadNote = '';
+        if (!activeTier) setStatus('内置模型已就绪 · Tiny / Small');
+        updateModelStatus();
+    })();
+}
+
+if (typeof window !== 'undefined') {
+    window.setTimeout(() => preloadDefaultOcrModels(), 600);
 }
 
 // ---------------------------------------------------------------------------
@@ -856,7 +894,7 @@ export async function runOcrPipeline(): Promise<void> {
     const bar = elById<HTMLDivElement>('ocrProgressBar');
     if (bar) bar.style.width = '0%';
     try {
-        const wanted = await pickTierForImage();
+        const wanted = w.tierMode === 'manual' ? w.tier : await pickTierForImage();
         if (!wanted) {
             setStatus('未找到可用模型，请点击「挂载模型」选择 det.onnx / rec.onnx');
             toast('尚无可用的 PP-OCRv6 .onnx 模型，请点击「挂载模型」', 'error');
