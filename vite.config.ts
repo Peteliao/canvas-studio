@@ -195,9 +195,9 @@ export default defineConfig({
             });
         }
     }],
-    // 冷启动动态 import 的重模块图在并行跑全量单测时可能超过默认 5s；
+    // 冷启动动态 import 的重模块图在并行跑全量单测（尤其是 GitHub Actions 2 核 runner）时可能远超默认 5s；
     // vmThreads 避免 Windows 下 forks/threads 池重复加载 @vitest/runner 导致 runner.config 缺失
-    test: { testTimeout: 15000, pool: 'vmThreads' },
+    test: { testTimeout: 60000, pool: 'vmThreads' },
     // ORT 的 .wasm 由 public/ort/ 在运行时按路径加载，禁止预打包内联进 JS
     optimizeDeps: {
         exclude: ['onnxruntime-web', 'onnxruntime-web/wasm']

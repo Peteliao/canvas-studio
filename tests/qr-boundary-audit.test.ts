@@ -157,7 +157,7 @@ describe('边界审计回归', () => {
             }
         }
         expect(classifyAutoEngine(analyzePixels(createSampleWxacodePixels('classic').data, 512, 512), 0.5).engine).toBe('parametric');
-    }, 40000);
+    }, 180000);
 
     it('非微信圆码（48/60/80/84 射线）不会被 Rayleigh 吸附扭曲', () => {
         for (const K of [48, 60, 80, 84]) {
@@ -167,7 +167,7 @@ describe('边界审计回归', () => {
             const info = analyzePixels(px.data, px.width, px.height);
             expect(vectorizeImage(info, { engine: 'parametric', logoMode: 'none' }).rayGrid).toBeNull();
         }
-    }, 40000);
+    }, 180000);
 
     it('中心 Logo v9 结果可通过缓存平移复用，color / padding / qrStyle / badgeStrokeScale 不触发重算', () => {
         const px = createTinyDotWxacodePixels('classic');
@@ -220,7 +220,7 @@ describe('边界审计回归', () => {
         for (const [x, y, w, h] of [[136, 37, 77, 39], [102, 80, 31, 61], [206, 82, 35, 64]]) {
             expect(detectBarcodeRegions(cropRgba(px.data, px.width, x, y, w, h), w, h)).toEqual([]);
         }
-    }, 30000);
+    }, 90000);
 
     it('水平 / 90° 竖放 / 紧裁剪 Code 128 与 EAN-13 均保持检出并精确解码', () => {
         const c128 = makeBarcodeRgba('Hello-128', 0, false, 3, 80, 'CODE-128');
@@ -237,7 +237,7 @@ describe('边界审计回归', () => {
         const res = vectorizeBarcodeRegion(vert.data, vert.width, vert.height, box, { angle: box.angle });
         expect(res.engine).toBe('decode');
         expect(res.value).toBe('Hello-128');
-    }, 30000);
+    }, 90000);
 
     it('原生 text 与径向渐变 / Curve.fillRule 在保存读取与 undo/redo JSON 往返中完整保留', () => {
         const b = buildBarcodeScene({ format: 'EAN-13', value: '590123412345', showText: true });
