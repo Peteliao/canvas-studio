@@ -23,16 +23,29 @@ interface VersionRecord { id: string; projectId: string; name: string; created: 
 let projectSaveTimer: number | undefined;
 let projectIdPromise: Promise<void> | undefined;
 let flushPromise: Promise<boolean> | null = null;
+let flushQueued = false;
 
 export function queueProjectSave(): void {
     clearTimeout(projectSaveTimer);
     projectSaveTimer = window.setTimeout(() => { void persistCurrentProject(); }, 700);
 }
-/** 页面卸载前取消排队中的延迟保存并立即落盘（多事件并发触发时复用同一次急写） */
+/**
+ * 页面卸载/切后台前取消排队中的延迟保存并立即落盘。
+ * 多事件去重复用同一次在途急写，但若急写期间又有新提交，则在前一次完成后继续补写最新状态，
+ * 绝不因去重吞掉未完成的急写；若事务失败则允许下次事件重新发起。
+ */
 export function flushProjectSave(): Promise<boolean> {
     clearTimeout(projectSaveTimer);
-    if (flushPromise) return flushPromise;
-    flushPromise = flushAutosave().then(() => persistCurrentProject()).finally(() => { flushPromise = null; });
+    if (flushPromise) { flushQueued = true; return flushPromise; }
+    flushPromise = (async () => {
+        let ok = false;
+        do {
+            flushQueued = false;
+            await flushAutosave();
+            ok = await persistCurrentProject();
+        } while (flushQueued && ok);
+        return ok;
+    })().finally(() => { flushPromise = null; flushQueued = false; });
     return flushPromise;
 }
 export async function persistCurrentProject(): Promise<boolean> {

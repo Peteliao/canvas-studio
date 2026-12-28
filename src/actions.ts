@@ -210,6 +210,7 @@ export const ACTIONS: Record<string, ActionFn> = {
     newProject: () => { void newProject(); },
     createVersion: () => { void createVersion(); },
     storageGc: () => { void import('./storage-ui').then(m => m.handleStorageGc()); },
+    storageCleanDup: () => { void import('./storage-ui').then(m => m.handleCleanDuplicateProjects()); },
     storageClearPoster: () => { void import('./storage-ui').then(m => m.handleClearPoster()); },
     storageClearOcr: arg => { void import('./storage-ui').then(m => m.handleClearOcr(arg || '')); },
     storagePersist: () => { void import('./storage-ui').then(m => m.handleStoragePersist()); },

@@ -4,6 +4,7 @@ import { state } from './state';
 import type { Model } from './types';
 import { idbAll, idbAllAliases, idbAllBlobs, revokeAssetObjectURLs, storeAll, storeDeleteKeys } from './db';
 import { collectUsedAssetIds } from './project-assets';
+import { projectContentSignature } from './project-binding';
 
 export interface OrphanGcResult {
     deletedBlobs: number;
@@ -13,6 +14,9 @@ export interface OrphanGcResult {
     protectedCount: number;
     skippedByLock: boolean;
 }
+
+export interface DuplicateProjectInfo { id: string; name: string; updated: number; bytes: number; }
+export interface DuplicateProjectScan { duplicates: DuplicateProjectInfo[]; freedBytes: number; skippedWithVersions: number; }
 
 let gcRunning = false;
 export function isGcRunning(): boolean { return gcRunning; }
@@ -122,5 +126,59 @@ export async function collectOrphanAssets(options?: { protectedIds?: Iterable<st
             protectedCount: freshRefs.size,
             skippedByLock: false
         };
+    })) ?? { ...empty, skippedByLock: true };
+}
+
+interface ProjectRow { id: string; name: string; updated: number; data: string; }
+interface VersionRow { projectId: string; }
+
+function signatureOf(data: string): string {
+    try {
+        const parsed = JSON.parse(data) as Parameters<typeof projectContentSignature>[0];
+        return projectContentSignature(parsed);
+    } catch { return data; }
+}
+
+/** 找出历史上因 projectId 丢失而重复建档的项目记录；保留当前项目与同内容最新记录，跳过有版本快照的项目 */
+export async function scanDuplicateProjects(): Promise<DuplicateProjectScan> {
+    const [projects, versions] = await Promise.all([
+        storeAll<ProjectRow>(DB_PROJECTS),
+        storeAll<VersionRow>(DB_VERSIONS)
+    ]);
+    const versionOwners = new Set(versions.map(v => v.projectId).filter(Boolean));
+    const groups = new Map<string, ProjectRow[]>();
+    for (const p of projects) {
+        if (!p || typeof p.id !== 'string' || typeof p.data !== 'string') continue;
+        const sig = signatureOf(p.data);
+        const list = groups.get(sig) || [];
+        list.push(p);
+        groups.set(sig, list);
+    }
+    const duplicates: DuplicateProjectInfo[] = [];
+    let skippedWithVersions = 0;
+    for (const list of groups.values()) {
+        if (list.length < 2) continue;
+        list.sort((a, b) => b.updated - a.updated);
+        const keep = list.find(p => p.id === state.projectId) || list[0];
+        for (const p of list) {
+            if (p.id === keep.id) continue;
+            if (versionOwners.has(p.id)) { skippedWithVersions++; continue; }
+            duplicates.push({ id: p.id, name: p.name || '未命名设计', updated: p.updated, bytes: p.data.length * 2 });
+        }
+    }
+    duplicates.sort((a, b) => b.updated - a.updated);
+    return { duplicates, freedBytes: duplicates.reduce((s, d) => s + d.bytes, 0), skippedWithVersions };
+}
+
+/** 删除经二次确认的重复项目记录；加 GC 保护锁，且始终保留当前项目与含版本快照的项目 */
+export async function cleanDuplicateProjects(): Promise<{ deleted: number; freedBytes: number; skippedWithVersions: number; skippedByLock: boolean }> {
+    const empty = { deleted: 0, freedBytes: 0, skippedWithVersions: 0, skippedByLock: false };
+    return (await withGcLock(async () => {
+        const scan = await scanDuplicateProjects();
+        if (!scan.duplicates.length) return { ...empty, skippedWithVersions: scan.skippedWithVersions };
+        const ids = scan.duplicates.map(d => d.id);
+        const res = await storeDeleteKeys(DB_PROJECTS, ids);
+        if (!res.ok) return { ...empty, skippedWithVersions: scan.skippedWithVersions };
+        return { deleted: ids.length, freedBytes: scan.freedBytes, skippedWithVersions: scan.skippedWithVersions, skippedByLock: false };
     })) ?? { ...empty, skippedByLock: true };
 }

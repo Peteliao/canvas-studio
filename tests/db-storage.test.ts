@@ -286,7 +286,7 @@ describe('孤儿资产 GC 与保护锁', () => {
         await db.openDB();
         const { state } = await import('../src/state');
         const ids: Record<string, string> = {};
-        for (const name of ['current', 'otherProject', 'version', 'undo', 'original', 'mask', 'orphan1', 'orphan2']) {
+        for (const name of ['current', 'otherProject', 'version', 'autosaveRef', 'undo', 'original', 'mask', 'orphan1', 'orphan2']) {
             const dataURL = name.startsWith('orphan') ? PNG2_DATA_URL : PNG_DATA_URL;
             ids[name] = await seedAsset(db, name, dataURL);
             expect(await db.putAsset(name, dataURL)).toBe(true);
@@ -304,6 +304,9 @@ describe('孤儿资产 GC 与保护锁', () => {
         fakeDb.stores.get('versions')!.set('ver_1', {
             id: 'ver_1', projectId: 'prj_other', name: '快照', created: Date.now(), data: await projectJSON({ assetId: 'version' })
         });
+        fakeDb.stores.get('autosave')!.set('current', {
+            id: 'current', updated: Date.now(), data: await projectJSON({ assetId: 'autosaveRef' })
+        });
         mocks.protectedIds = ['undo'];
         return { db, state, ids };
     }
@@ -317,12 +320,12 @@ describe('孤儿资产 GC 与保护锁', () => {
         expect(res.deletedAliases).toBe(2);
         expect(res.freedBytes).toBeGreaterThan(0);
         expect(await db.idbGetBlob(ids.orphan1)).toBeNull();
-        for (const key of ['current', 'otherProject', 'version', 'undo', 'original', 'mask']) {
+        for (const key of ['current', 'otherProject', 'version', 'autosaveRef', 'undo', 'original', 'mask']) {
             expect(fakeDb.stores.get('assetAliases')!.has(key), key).toBe(true);
             expect(await db.idbGetBlob(ids[key]), key).not.toBeNull();
         }
         // 保护锁统计的引用 ID 覆盖所有存活引用
-        expect(res.protectedCount).toBeGreaterThanOrEqual(6);
+        expect(res.protectedCount).toBeGreaterThanOrEqual(7);
         expect(state.assets.orphan1).toBeUndefined();
     });
 
@@ -352,6 +355,43 @@ describe('轻量偏好与急写兜底', () => {
         expect(main).toContain("window.addEventListener('beforeunload', emergencyFlush)");
         expect(main).toContain("window.addEventListener('pagehide', emergencyFlush)");
         expect(main).toContain("document.visibilityState === 'hidden'");
+    });
+});
+
+describe('历史重复项目清理与迁移事务顺序', () => {
+    it('仅清理同内容旧副本，保留当前项目、含版本快照的重复项与其他项目', async () => {
+        const db = await import('../src/db');
+        await db.openDB();
+        const { state } = await import('../src/state');
+        const contentA = await projectJSON({ assetId: 'current' });
+        const contentB = await projectJSON({ assetId: 'otherProject' });
+        state.projectId = 'prj_current';
+        fakeDb.stores.get('projects')!.set('prj_current', { id: 'prj_current', name: '当前', updated: 300, data: contentA });
+        fakeDb.stores.get('projects')!.set('prj_dup_old', { id: 'prj_dup_old', name: '旧重复', updated: 100, data: contentA });
+        fakeDb.stores.get('projects')!.set('prj_dup_versioned', { id: 'prj_dup_versioned', name: '带快照', updated: 200, data: contentA });
+        fakeDb.stores.get('projects')!.set('prj_other', { id: 'prj_other', name: '另一个项目', updated: 250, data: contentB });
+        fakeDb.stores.get('versions')!.set('ver_keep', { id: 'ver_keep', projectId: 'prj_dup_versioned', name: '快照', created: 200, data: contentA });
+
+        const { scanDuplicateProjects, cleanDuplicateProjects } = await import('../src/storage-gc');
+        const scan = await scanDuplicateProjects();
+        expect(scan.duplicates.map(d => d.id)).toEqual(['prj_dup_old']);
+        expect(scan.skippedWithVersions).toBe(1);
+        const res = await cleanDuplicateProjects();
+        expect(res.deleted).toBe(1);
+        expect(res.freedBytes).toBe(contentA.length * 2);
+        expect(fakeDb.stores.get('projects')!.has('prj_dup_old')).toBe(false);
+        expect(fakeDb.stores.get('projects')!.has('prj_current')).toBe(true);
+        expect(fakeDb.stores.get('projects')!.has('prj_dup_versioned')).toBe(true);
+        expect(fakeDb.stores.get('projects')!.has('prj_other')).toBe(true);
+    });
+
+    it('老键清理严格位于 IndexedDB 写入与回读确认之后', () => {
+        const migration = readFileSync(new URL('../src/storage-migration.ts', import.meta.url), 'utf8');
+        expect(migration.indexOf('storePutResult(DB_AUTOSAVE')).toBeLessThan(migration.indexOf('localStorage.removeItem(key)'));
+        expect(migration.indexOf('check.data !== raw')).toBeLessThan(migration.indexOf('localStorage.removeItem(key)'));
+        const db = readFileSync(new URL('../src/db.ts', import.meta.url), 'utf8');
+        expect(db.indexOf('await putAsset(id, dataURL)')).toBeLessThan(db.indexOf('storeWrite(DB_STORE, store => store.clear())'));
+        expect(db).toContain('if (legacyIds.length && migratedAll)');
     });
 });
 

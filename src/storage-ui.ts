@@ -4,7 +4,7 @@ import {
     clearPosterCaches, estimateStorageBreakdown, formatBreakdownSummary,
     formatBytes, requestPersistentStorage
 } from './storage-diagnostics';
-import { collectOrphanAssets } from './storage-gc';
+import { cleanDuplicateProjects, collectOrphanAssets, scanDuplicateProjects } from './storage-gc';
 import { historyProtectedAssetIds } from './history';
 import { clearOcrTierCache } from './ocr';
 import type { OcrTier } from './ocr-core';
@@ -13,18 +13,37 @@ export async function renderStorageUsage(): Promise<void> {
     const host = $opt('storageUsage');
     if (!host) return;
     host.textContent = '正在统计本地存储占用…';
-    const b = await estimateStorageBreakdown();
+    const [b, dups] = await Promise.all([estimateStorageBreakdown(), scanDuplicateProjects()]);
     const detail = [
         `项目 ${formatBytes(b.autosaveBytes + b.projectsBytes + b.versionsBytes)}（自动保存 ${formatBytes(b.autosaveBytes)}）`,
         `图片资源 ${formatBytes(b.assetsBytes)}`,
         `OCR 模型：Tiny ${formatBytes(b.ocrTiers.tiny)} · Small ${formatBytes(b.ocrTiers.small)} · Medium ${formatBytes(b.ocrTiers.medium)} · 共享字典 ${formatBytes(b.ocrTiers.shared)}`,
         `离线海报缓存 ${formatBytes(b.posterCacheBytes)}（${b.posterCacheEntries} 张）`,
-        `偏好设置 ${formatBytes(b.localStorageBytes)} · 应用与字体缓存 ${formatBytes(b.shellCacheBytes + b.fontsBytes)}`
-    ].join('\n');
+        `偏好设置 ${formatBytes(b.localStorageBytes)} · 应用与字体缓存 ${formatBytes(b.shellCacheBytes + b.fontsBytes)}`,
+        dups.duplicates.length
+            ? `历史重复项目 ${dups.duplicates.length} 条，可释放 ${formatBytes(dups.freedBytes)}${dups.skippedWithVersions ? `（另有 ${dups.skippedWithVersions} 条因含版本快照已保护）` : ''}`
+            : ''
+    ].filter(Boolean).join('\n');
     host.textContent = `${formatBreakdownSummary(b)}\n${detail}`;
     host.style.whiteSpace = 'pre-line';
     const persistBtn = $opt<HTMLButtonElement>('btnStoragePersist');
     if (persistBtn) persistBtn.style.display = b.persisted || !navigator.storage?.persist ? 'none' : '';
+    const dupBtn = $opt<HTMLButtonElement>('btnStorageCleanDup');
+    if (dupBtn) dupBtn.style.display = dups.duplicates.length ? '' : 'none';
+}
+
+export async function handleCleanDuplicateProjects(): Promise<void> {
+    const scan = await scanDuplicateProjects();
+    if (!scan.duplicates.length) { toast('未发现可清理的历史重复项目', 'success'); await renderStorageUsage(); return; }
+    const ok = await appConfirm(`发现 ${scan.duplicates.length} 条历史重复项目记录（约 ${formatBytes(scan.freedBytes)}）。仅删除内容完全相同、无版本快照引用且非当前打开的项目，保留最新副本；不影响已画内容。继续清理吗？`, { title: '清理历史重复项目' });
+    if (!ok) return;
+    const res = await cleanDuplicateProjects();
+    if (res.skippedByLock) { toast('清理正在进行中，请稍后再试', 'info'); return; }
+    if (res.deleted > 0) await collectOrphanAssets({ protectedIds: historyProtectedAssetIds() });
+    toast(res.deleted > 0
+        ? `已清理 ${res.deleted} 条重复项目，释放 ${formatBytes(res.freedBytes)}${res.skippedWithVersions ? `；另保护 ${res.skippedWithVersions} 条含版本快照的重复项` : ''}`
+        : '没有可清理的重复项目', 'success');
+    await renderStorageUsage();
 }
 
 export async function handleStorageGc(): Promise<void> {
