@@ -1375,11 +1375,11 @@
           <section class="panel-card">
             <div class="card-head"><span><svg class="ic"><use href="#i-save"/></svg> 存储空间管理</span></div>
             <p class="hint-text" id="storageUsage">正在统计本地存储占用…</p>
-            <div class="row-gap">
+            <div class="storage-actions">
               <button type="button" class="btn-secondary" data-act="storageGc">清理未使用的僵尸图片资源（GC）</button>
               <button type="button" class="btn-secondary" data-act="storageCleanDup" id="btnStorageCleanDup" style="display:none;">清理历史重复项目记录</button>
               <button type="button" class="btn-secondary" data-act="storageClearPoster">清理模板高清大图离线缓存</button>
-              <div class="row-gap">
+              <div class="storage-ocr-btns">
                 <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="tiny">释放 Tiny OCR 缓存</button>
                 <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="small">释放 Small OCR 缓存</button>
                 <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="medium">释放 Medium OCR 缓存</button>

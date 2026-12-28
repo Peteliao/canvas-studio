@@ -25,7 +25,6 @@ export async function renderStorageUsage(): Promise<void> {
             : ''
     ].filter(Boolean).join('\n');
     host.textContent = `${formatBreakdownSummary(b)}\n${detail}`;
-    host.style.whiteSpace = 'pre-line';
     const persistBtn = $opt<HTMLButtonElement>('btnStoragePersist');
     if (persistBtn) persistBtn.style.display = b.persisted || !navigator.storage?.persist ? 'none' : '';
     const dupBtn = $opt<HTMLButtonElement>('btnStorageCleanDup');

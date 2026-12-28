@@ -901,6 +901,13 @@ select:focus { border-color: var(--primary); }
 .btn-secondary { width: 100%; padding: 8px 10px; background: var(--bg-inset); color: var(--text-2); border: 1px solid var(--border); }
 .panel-card .row-gap:has(> .btn-secondary) { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); }
 .panel-card .row-gap > .btn-secondary { width: 100%; min-width: 0; white-space: nowrap; font-size: 10px; padding: 7px 4px; gap: 3px; }
+/* 存储空间管理：长按钮文案纵向排列，避免被通用 .row-gap 网格压成窄列重叠 */
+.storage-actions { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
+.storage-actions > .btn-secondary { width: 100%; min-width: 0; white-space: normal; line-height: 1.4; font-size: 11px; padding: 8px 10px; }
+.storage-actions > .text-btn { width: 100%; white-space: normal; line-height: 1.35; font-size: 10.5px; padding: 6px 8px; }
+.storage-ocr-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.storage-ocr-btns .text-btn { width: 100%; min-width: 0; white-space: normal; line-height: 1.3; font-size: 10px; padding: 6px 3px; }
+#storageUsage { white-space: pre-line; line-height: 1.55; word-break: break-word; margin-top: 6px; }
 .btn-secondary:hover { background: var(--bg-hover); color: var(--primary); border-color: var(--primary-ring); }
 .btn-primary .ic, .btn-secondary .ic { width: 14px; height: 14px; }
 .pill { width: auto; padding: 7px 16px; }
