@@ -1,16 +1,25 @@
-/* PP-OCRv6 ONNX Web Worker：仅 WASM 后端，推理与会话生命周期完全在后台线程 */
+/* PP-OCRv6 ONNX Web Worker：WebGPU 优先 + WASM 自动兜底，推理与会话生命周期完全在后台线程 */
 /// <reference lib="webworker" />
-import * as ort from 'onnxruntime-web/wasm';
+import * as ort from 'onnxruntime-web/webgpu';
 import {
     buildDetTensorCHW, buildRecBatchTensor, buildRecTensorCHW, computeDetResize, ctcDecodeReal, dbPostProcess, groupRecBatches,
-    findBottomUncoveredInk, mapBoostBoxesToOrig, nmsBoxes, prepareBottomTinyBoostRoi, tinyBoostDetParams,
-    warpPerspectiveBilinearPixels
+    findBottomUncoveredInk, mapBoostBoxesToOrig, nmsBoxes, prepareBottomTinyBoostRoi, recBucketWidth,
+    shouldAcceptWebGpuAdapter, tinyBoostDetParams, warpPerspectiveBilinearPixels
 } from './ocr-core';
-import type { CtcDecoder, OcrBox, OcrDetParams, OcrRecItem, OcrRecParams, OcrTier } from './ocr-core';
+import type { CtcDecoder, OcrBox, OcrDetParams, OcrRecItem, OcrRecParams, OcrTier,
+    WebGpuAdapterInfoLike, WebGpuAdapterLike } from './ocr-core';
+
+export type OcrBackend = 'webgpu' | 'wasm';
+export interface OcrBackendStatus {
+    det: OcrBackend;
+    rec: OcrBackend;
+    gpuAdapter: boolean;
+    forceWasm: boolean;
+}
 
 export type OcrWorkerRequest =
-    | { type: 'init'; wasmPaths: string }
-    | { type: 'loadTier'; tier: OcrTier; det: ArrayBuffer; rec: ArrayBuffer; dict: string }
+    | { type: 'init'; wasmPaths: string; forceWasm?: boolean }
+    | { type: 'loadTier'; tier: OcrTier; det: ArrayBuffer; rec: ArrayBuffer; dict: string; forceWasm?: boolean }
     | { type: 'release' }
     | { type: 'detect'; reqId: number; rgba: Uint8ClampedArray; width: number; height: number; detParams: OcrDetParams }
     | { type: 'recognize'; reqId: number; rgba?: Uint8ClampedArray; width?: number; height?: number; useCachedImage?: boolean; boxes: OcrBox[]; recParams: OcrRecParams; dict: string[] }
@@ -18,7 +27,8 @@ export type OcrWorkerRequest =
 
 export type OcrWorkerResponse =
     | { type: 'ready' }
-    | { type: 'tierReady'; tier: OcrTier; dictLen: number }
+    | { type: 'tierReady'; tier: OcrTier; dictLen: number; backend: OcrBackendStatus }
+    | { type: 'backendChanged'; backend: OcrBackendStatus }
     | { type: 'progress'; stage: 'det' | 'rec'; current: number; total: number }
     | {
         type: 'detDone'; reqId: number;
@@ -33,19 +43,118 @@ export type OcrWorkerResponse =
 
 let detSession: ort.InferenceSession | null = null;
 let recSession: ort.InferenceSession | null = null;
+// 保留当前档位原始模型缓冲引用（零拷贝），用于 WebGPU 运行期异常时静默重建 WASM 会话
+let detBuffer: ArrayBuffer | null = null;
+let recBuffer: ArrayBuffer | null = null;
 let activeTier: OcrTier | null = null;
 let lastDet: { probMap: Float32Array; probW: number; probH: number; scaleX: number; scaleY: number; origW: number } | null = null;
 // Worker 常驻当前源图，后续 recognize / 单框重识不再跨线程重复拷贝整图
 let cachedImage: { rgba: Uint8ClampedArray; width: number; height: number } | null = null;
 
+const backendState: OcrBackendStatus = { det: 'wasm', rec: 'wasm', gpuAdapter: false, forceWasm: false };
+// 一旦某个会话的 WebGPU 路径失败即锁定该档位该会话，防止反复重试失败路径
+const webgpuFallbackUsed: { det: boolean; rec: boolean } = { det: false, rec: false };
+
 function post(msg: OcrWorkerResponse, transfer?: Transferable[]): void {
     (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer || []);
+}
+
+interface GpuAdapterWithInfo extends WebGpuAdapterLike {
+    requestAdapterInfo?: () => WebGpuAdapterInfoLike | Promise<WebGpuAdapterInfoLike>;
+}
+interface GpuLike {
+    requestAdapter: (options?: { powerPreference?: 'low-power' | 'high-performance' }) => Promise<GpuAdapterWithInfo | null>;
+}
+
+/**
+ * 真硬件适配器探测：必须成功拿到 high-performance Adapter，且排除 fallback 与软件模拟适配器
+ * （SwiftShader / WARP / llvmpipe 等在软件渲染下推理可能慢约 20 倍，果断回退 WASM）。
+ */
+async function detectWebGpuAdapter(): Promise<boolean> {
+    try {
+        const nav = self.navigator as Navigator & { gpu?: GpuLike };
+        if (!nav || !('gpu' in nav) || !nav.gpu || typeof nav.gpu.requestAdapter !== 'function') return false;
+        const adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' });
+        if (!adapter || adapter.isFallbackAdapter === true) return false;
+        let info = adapter.info;
+        if (!info && typeof adapter.requestAdapterInfo === 'function') {
+            try { info = await adapter.requestAdapterInfo(); } catch { /* 旧版接口不可用则按无信息继续 */ }
+        }
+        return shouldAcceptWebGpuAdapter(adapter, info);
+    } catch { return false; }
+}
+
+async function createSession(buffer: ArrayBuffer, backend: OcrBackend): Promise<ort.InferenceSession> {
+    const opts: ort.InferenceSession.SessionOptions = {
+        executionProviders: [backend],
+        graphOptimizationLevel: 'all',
+        executionMode: 'sequential'
+    };
+    return ort.InferenceSession.create(buffer, opts);
+}
+
+/** 轻量预热：在 loadTier 阶段即暴露算子不支持 / 设备丢失等 WebGPU 异常 */
+async function warmupSession(session: ort.InferenceSession, kind: 'det' | 'rec'): Promise<void> {
+    const dims = kind === 'det' ? [1, 3, 64, 64] : [1, 3, 48, 64];
+    const size = dims[1] * dims[2] * dims[3];
+    const tensor = new ort.Tensor('float32', new Float32Array(size).fill(1), dims);
+    await session.run({ [session.inputNames[0]]: tensor });
+}
+
+/** 按 det / rec 独立创建会话：WebGPU 优先，create 或预热失败即静默降级重建 WASM */
+async function createTierSession(buffer: ArrayBuffer, kind: 'det' | 'rec'): Promise<ort.InferenceSession> {
+    if (backendState.gpuAdapter && !backendState.forceWasm && !webgpuFallbackUsed[kind]) {
+        let gpuSession: ort.InferenceSession | null = null;
+        try {
+            gpuSession = await createSession(buffer, 'webgpu');
+            await warmupSession(gpuSession, kind);
+            backendState[kind] = 'webgpu';
+            return gpuSession;
+        } catch {
+            webgpuFallbackUsed[kind] = true;
+            if (gpuSession) { try { await gpuSession.release(); } catch { /* 已损坏则忽略 */ } }
+        }
+    }
+    const wasmSession = await createSession(buffer, 'wasm');
+    await warmupSession(wasmSession, kind);
+    backendState[kind] = 'wasm';
+    return wasmSession;
+}
+
+/** 统一执行入口：首次实际 run() 遇 WebGPU 异常时释放损坏会话并重建 WASM 重试一次 */
+async function runWithFallback<T>(kind: 'det' | 'rec', fn: (session: ort.InferenceSession) => Promise<T>): Promise<T> {
+    const session = kind === 'det' ? detSession : recSession;
+    if (!session) throw new Error(kind === 'det' ? '检测模型会话未初始化' : '识别模型会话未初始化');
+    try {
+        return await fn(session);
+    } catch (err) {
+        if (backendState[kind] !== 'webgpu' || webgpuFallbackUsed[kind]) throw err;
+        webgpuFallbackUsed[kind] = true;
+        const buffer = kind === 'det' ? detBuffer : recBuffer;
+        try { await session.release(); } catch { /* 损坏会话释放失败则忽略 */ }
+        if (kind === 'det') detSession = null; else recSession = null;
+        if (!buffer) throw err;
+        let rebuilt: ort.InferenceSession | null = null;
+        try {
+            rebuilt = await createSession(buffer, 'wasm');
+            await warmupSession(rebuilt, kind);
+            backendState[kind] = 'wasm';
+            if (kind === 'det') detSession = rebuilt; else recSession = rebuilt;
+            post({ type: 'backendChanged', backend: { ...backendState } });
+            return await fn(rebuilt);
+        } catch (rebuildErr) {
+            if (rebuilt) { try { await rebuilt.release(); } catch { /* ignore */ } }
+            throw new Error(`WebGPU 降级 WASM 失败：${(rebuildErr as Error).message || String(rebuildErr)}`);
+        }
+    }
 }
 
 async function releaseSessions(): Promise<void> {
     const old = [detSession, recSession];
     detSession = null;
     recSession = null;
+    detBuffer = null;
+    recBuffer = null;
     activeTier = null;
     lastDet = null;
     for (const s of old) {
@@ -72,11 +181,14 @@ async function runDetTile(
     boxes: OcrBox[]; funnel: { cc: number; sizeOk: number; scoreOk: number; final: number };
 }> {
     if (!detSession) throw new Error('检测模型会话未初始化');
-    const { resizeW, resizeH, padW, padH, scaleX, scaleY } = computeDetResize(tw, th, p.limit_side_len);
+    // WebGPU 模式启用离散尺寸分桶，避免每次截图尺寸不同触发 Shader 重编译
+    const { resizeW, resizeH, padW, padH, scaleX, scaleY } = computeDetResize(tw, th, p.limit_side_len, backendState.det === 'webgpu');
     const chw = buildDetTensorCHW(tileRgba, tw, th, padW, padH, resizeW, resizeH);
     const tensor = new ort.Tensor('float32', chw, [1, 3, padH, padW]);
-    const out = await detSession.run({ [detSession.inputNames[0]]: tensor });
-    const result = out[detSession.outputNames[0]];
+    const result = await runWithFallback('det', async s => {
+        const out = await s.run({ [s.inputNames[0]]: tensor });
+        return out[s.outputNames[0]];
+    });
     const dims = result.dims;
     const probH = dims.length >= 4 ? dims[2] : padH;
     const probW = dims.length >= 4 ? dims[3] : padW;
@@ -145,23 +257,35 @@ type RecSample = { warp: RecWarp; validT: number };
 
 /** 一次 ONNX 推理多条文本行；按各自有效时间步截断尾部补白帧；批量不受支持时自动降级逐条 */
 async function runRecBatch(samples: RecSample[], dict: string[], decoder: CtcDecoder): Promise<RecDecoded[]> {
+    const bucketed = backendState.rec === 'webgpu';
+    const inferOne = async (tensor: ort.Tensor): Promise<ort.Tensor> =>
+        runWithFallback('rec', async s => {
+            const out = await s.run({ [s.inputNames[0]]: tensor });
+            return out[s.outputNames[0]];
+        });
     const runOne = async (s: RecSample): Promise<RecDecoded> => {
         const w = s.warp;
-        const tensor = new ort.Tensor('float32', buildRecTensorCHW(w.rgba, w.width, w.height), [1, 3, 48, w.width]);
-        const out = await recSession!.run({ [recSession!.inputNames[0]]: tensor });
-        const result = out[recSession!.outputNames[0]];
-        const dims = result.dims;
-        const T = Math.min(dims.length >= 3 ? dims[1] : w.T, s.validT);
-        const C = dims.length >= 3 ? dims[2] : dict.length + 2;
+        const bucketW = bucketed ? recBucketWidth(w.width) : w.width;
+        const chw = buildRecTensorCHW(w.rgba, w.width, w.height);
+        const data = bucketed
+            ? buildRecBatchTensor([{ chw, width: w.width }], 48, bucketW).data
+            : chw;
+        const tensor = new ort.Tensor('float32', data, [1, 3, 48, bucketW]);
+        const result = await inferOne(tensor);
+        const outDims = result.dims;
+        const T = Math.min(outDims.length >= 3 ? outDims[1] : w.T, s.validT);
+        const C = outDims.length >= 3 ? outDims[2] : dict.length + 2;
         return ctcDecodeReal(result.data as Float32Array, T, C, dict, decoder);
     };
     if (samples.length === 1) return [await runOne(samples[0])];
     const warps = samples.map(s => s.warp);
     try {
-        const batch = buildRecBatchTensor(warps.map(w => ({ chw: buildRecTensorCHW(w.rgba, w.width, w.height), width: w.width })), 48);
+        const bucketWidth = bucketed ? recBucketWidth(Math.max(...warps.map(w => w.width))) : undefined;
+        const batch = buildRecBatchTensor(
+            warps.map(w => ({ chw: buildRecTensorCHW(w.rgba, w.width, w.height), width: w.width })), 48, bucketWidth
+        );
         const tensor = new ort.Tensor('float32', batch.data, [batch.n, 3, batch.h, batch.w]);
-        const out = await recSession!.run({ [recSession!.inputNames[0]]: tensor });
-        const result = out[recSession!.outputNames[0]];
+        const result = await inferOne(tensor);
         const dims = result.dims;
         const T = dims.length >= 3 ? dims[1] : warps[0].T;
         const C = dims.length >= 3 ? dims[2] : dict.length + 2;
@@ -191,7 +315,8 @@ async function handleRecognize(msg: Extract<OcrWorkerRequest, { type: 'recognize
     const decoded: (RecDecoded | null)[] = new Array(boxes.length).fill(null);
     const indices = warps.map((_, i) => i);
     let done = 0;
-    const firstBatches = groupRecBatches(warps);
+    const bucketed = backendState.rec === 'webgpu';
+    const firstBatches = groupRecBatches(warps, bucketed);
     for (const batch of firstBatches) {
         const samples = batch.map(i => ({ warp: warps[i], validT: Math.min(4096, warps[i].T + 2) }));
         const res = await runRecBatch(samples, dict, recParams.decoder);
@@ -205,7 +330,7 @@ async function handleRecognize(msg: Extract<OcrWorkerRequest, { type: 'recognize
         return warps[i].rotated && (boxes[i].forcedDir || 'auto') === 'auto' && (d.score < 0.88 || !d.text.trim());
     });
     const cwWarps = retries.map(i => warpPerspectiveBilinearPixels(rgba, width, height, boxes[i].unclipQuad, 48, 2400, recParams.vert_ratio, 'cw'));
-    for (const batch of groupRecBatches(cwWarps)) {
+    for (const batch of groupRecBatches(cwWarps, bucketed)) {
         const samples = batch.map(j => ({ warp: cwWarps[j], validT: Math.min(4096, cwWarps[j].T + 2) }));
         const res = await runRecBatch(samples, dict, recParams.decoder);
         batch.forEach((j, k) => {
@@ -246,34 +371,38 @@ self.onmessage = async (e: MessageEvent<OcrWorkerRequest>) => {
         if (msg.type === 'init') {
             ort.env.wasm.wasmPaths = msg.wasmPaths;
             ort.env.wasm.numThreads = 1; // 无需 COOP/COEP，普通静态服务器即可离线运行
+            if (msg.forceWasm !== undefined) backendState.forceWasm = msg.forceWasm;
             post({ type: 'ready' });
             return;
         }
         if (msg.type === 'release') {
             await releaseSessions();
             cachedImage = null;
-            post({ type: 'tierReady', tier: 'tiny', dictLen: 0 });
+            post({ type: 'tierReady', tier: 'tiny', dictLen: 0, backend: { ...backendState, det: 'wasm', rec: 'wasm' } });
             return;
         }
         if (msg.type === 'loadTier') {
-            // 切换档位时先释放旧 WASM 会话，防止内存叠加 OOM
+            // 切换档位或强制后端时先释放旧会话，防止内存叠加 OOM
             await releaseSessions();
-            const ortOpts: ort.InferenceSession.SessionOptions = {
-                executionProviders: ['wasm'],
-                graphOptimizationLevel: 'all',
-                executionMode: 'sequential'
-            };
-            const det = await ort.InferenceSession.create(msg.det, ortOpts);
+            if (msg.forceWasm !== undefined) backendState.forceWasm = msg.forceWasm;
+            backendState.gpuAdapter = backendState.forceWasm ? false : await detectWebGpuAdapter();
+            webgpuFallbackUsed.det = false;
+            webgpuFallbackUsed.rec = false;
+            detBuffer = msg.det;
+            recBuffer = msg.rec;
+            const det = await createTierSession(detBuffer, 'det');
+            detSession = det;
             try {
-                const rec = await ort.InferenceSession.create(msg.rec, ortOpts);
-                detSession = det;
+                const rec = await createTierSession(recBuffer, 'rec');
                 recSession = rec;
                 activeTier = msg.tier;
                 const dict = msg.dict.replace(/\r/g, '').split('\n');
                 if (dict[dict.length - 1] === '') dict.pop();
-                post({ type: 'tierReady', tier: activeTier, dictLen: dict.length });
+                post({ type: 'tierReady', tier: activeTier, dictLen: dict.length, backend: { ...backendState } });
             } catch (err) {
-                await det.release();
+                await releaseSessions();
+                backendState.det = 'wasm';
+                backendState.rec = 'wasm';
                 throw err;
             }
             return;

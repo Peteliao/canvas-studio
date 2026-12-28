@@ -140,11 +140,44 @@ export const IMAGENET_STD = [0.229, 0.224, 0.225] as const;
 export const DICT_LEN = 18708;
 export const CTC_CLASSES = DICT_LEN + 2; // 0 = blank, 1..18708 = dict, 18709 = space
 
-export const TIER_INFO: Record<OcrTier, { label: string; params: string; languages: string; det: string; rec: string }> = {
-    tiny: { label: 'Tiny 1.5M', params: '1.5M', languages: '49 语言（不含日文）', det: '0.43M', rec: '1.10M' },
-    small: { label: 'Small 7.7M', params: '7.7M', languages: '50 语言', det: '2.45M', rec: '5.27M' },
-    medium: { label: 'Medium 34.5M', params: '34.5M', languages: '50 语言', det: '15.49M', rec: '19.12M' }
+/** Tiny 保持原版 FP32 权重以确保极致稳定；Small / Medium 为 FP16 权重存储优化版（FP32 IO 与敏感层，WebGPU 优先 + WASM 兜底） */
+export const TIER_INFO: Record<OcrTier, { label: string; params: string; languages: string; det: string; rec: string; weights: 'FP32' | 'FP16' }> = {
+    tiny: { label: 'Tiny 1.5M', params: '1.5M', languages: '49 语言（不含日文）', det: '0.43M', rec: '1.10M', weights: 'FP32' },
+    small: { label: 'Small 7.7M', params: '7.7M', languages: '50 语言', det: '2.45M', rec: '5.27M', weights: 'FP16' },
+    medium: { label: 'Medium 34.5M', params: '34.5M', languages: '50 语言', det: '15.49M', rec: '19.12M', weights: 'FP16' }
 };
+
+/** WebGPU 软件适配器特征：命中即拒绝 WebGPU、自动走 WASM，避免 SwiftShader 等软件渲染导致推理慢约 20 倍 */
+export const SOFTWARE_GPU_PATTERN = /swiftshader|llvmpipe|softpipe|lavapipe|basic render|warp|cpu/i;
+
+export interface WebGpuAdapterInfoLike {
+    vendor?: string;
+    architecture?: string;
+    description?: string;
+    device?: string;
+}
+
+export interface WebGpuAdapterLike {
+    isFallbackAdapter?: boolean;
+    info?: WebGpuAdapterInfoLike | null;
+}
+
+/** 拼接 vendor/architecture/description/device 判定是否为软件模拟适配器 */
+export function isSoftwareWebGpuAdapter(info: WebGpuAdapterInfoLike | null | undefined): boolean {
+    if (!info) return false;
+    const combined = [info.vendor, info.architecture, info.description, info.device]
+        .filter((v): v is string => typeof v === 'string')
+        .join(' ');
+    return SOFTWARE_GPU_PATTERN.test(combined);
+}
+
+/** 仅接受真实硬件 WebGPU 适配器：拒绝 fallback 与软件模拟适配器 */
+export function shouldAcceptWebGpuAdapter(
+    adapter: WebGpuAdapterLike | null | undefined, info?: WebGpuAdapterInfoLike | null
+): boolean {
+    if (!adapter || adapter.isFallbackAdapter === true) return false;
+    return !isSoftwareWebGpuAdapter(info ?? adapter.info);
+}
 
 export const DEFAULT_DET_PARAMS: OcrDetParams = {
     limit_side_len: 960, thresh: 0.30, box_thresh: 0.60, unclip_ratio: 1.50,
@@ -434,15 +467,31 @@ export function connectedComponents8(bin: Uint8Array, w: number, h: number, maxC
     return comps;
 }
 
-export function computeDetResize(origW: number, origH: number, limitSideLen: number): {
+/** WebGPU 推理尺寸分桶：收敛为少数离散档位，避免动态宽高反复重编译 Shader */
+export const DET_BUCKET_SIZES = [320, 512, 640, 800, 960, 1280, 1600] as const;
+export const REC_WIDTH_BUCKETS = [64, 128, 192, 256, 384, 512, 768, 1024, 1536, 2400] as const;
+
+/** 向上对齐到最近的离散桶；超出最大桶时按 align 倍数向上对齐 */
+export function bucketSize(size: number, buckets: readonly number[], align = 64): number {
+    for (const b of buckets) if (size <= b) return b;
+    return Math.max(align, Math.ceil(size / align) * align);
+}
+
+export const recBucketWidth = (width: number): number => bucketSize(Math.max(1, width), REC_WIDTH_BUCKETS, 64);
+
+/**
+ * 计算检测缩放与补白尺寸。bucketed=true（WebGPU 模式）时 padW/padH 对齐到离散分桶，
+ * 右侧/底部以白色像素填充；坐标映射始终严格使用 resizeW/resizeH，保证 0 误差。
+ */
+export function computeDetResize(origW: number, origH: number, limitSideLen: number, bucketed = false): {
     resizeW: number; resizeH: number; padW: number; padH: number; scaleX: number; scaleY: number;
 } {
     let ratio = 1.0;
     if (Math.max(origW, origH) > limitSideLen) ratio = limitSideLen / Math.max(origW, origH);
     const resizeW = Math.max(32, Math.round(origW * ratio));
     const resizeH = Math.max(32, Math.round(origH * ratio));
-    const padW = Math.ceil(resizeW / 32) * 32;
-    const padH = Math.ceil(resizeH / 32) * 32;
+    const padW = bucketed ? bucketSize(resizeW, DET_BUCKET_SIZES, 64) : Math.ceil(resizeW / 32) * 32;
+    const padH = bucketed ? bucketSize(resizeH, DET_BUCKET_SIZES, 64) : Math.ceil(resizeH / 32) * 32;
     return { resizeW, resizeH, padW, padH, scaleX: origW / resizeW, scaleY: origH / resizeH };
 }
 
@@ -791,21 +840,27 @@ export function buildRecTensorCHW(rgba: Uint8ClampedArray, w: number, h: number)
     return chw;
 }
 
-/** 按宽度升序分桶动态组批：同批 maxW <= minW*1.5 且 maxW*count <= 48*3200，上限 12 条；返回原索引 */
-export function groupRecBatches<T extends { width: number }>(items: readonly T[]): number[][] {
-    const order = items.map((_, i) => i).sort((a, b) => items[a].width - items[b].width || a - b);
+/**
+ * 按宽度升序分桶动态组批；返回原索引。
+ * bucketed=false（WASM）：同批 maxW <= minW*1.5 且 maxW*count <= 48*3200，上限 12 条；
+ * bucketed=true（WebGPU）：同批严格归属同一 REC_WIDTH_BUCKETS 离散桶，保证 Shader 仅编译一次即高速复用。
+ */
+export function groupRecBatches<T extends { width: number }>(items: readonly T[], bucketed = false): number[][] {
+    const widthOf = (it: T): number => bucketed ? recBucketWidth(it.width) : Math.max(1, it.width);
+    const order = items.map((_, i) => i).sort((a, b) => widthOf(items[a]) - widthOf(items[b]) || items[a].width - items[b].width || a - b);
     const batches: number[][] = [];
     let cur: number[] = [];
-    let minW = 0, maxW = 0;
+    let minW = 0, maxW = 0, curBucket = -1;
     const flush = (): void => { if (cur.length) { batches.push(cur); cur = []; } };
     for (const idx of order) {
-        const w = Math.max(1, items[idx].width);
+        const w = widthOf(items[idx]);
+        const bucket = bucketed ? recBucketWidth(items[idx].width) : -1;
         const nextMax = Math.max(maxW, w);
-        if (cur.length && (cur.length >= 12 || nextMax > minW * 1.5 || nextMax * (cur.length + 1) > 48 * 3200)) {
+        if (cur.length && (cur.length >= 12 || (bucketed && bucket !== curBucket) || (!bucketed && nextMax > minW * 1.5) || nextMax * (cur.length + 1) > 48 * 3200)) {
             flush();
-            minW = w; maxW = w;
+            minW = w; maxW = w; curBucket = bucket;
         } else {
-            if (!cur.length) minW = w;
+            if (!cur.length) { minW = w; curBucket = bucket; }
             maxW = nextMax;
         }
         cur.push(idx);
@@ -814,12 +869,13 @@ export function groupRecBatches<T extends { width: number }>(items: readonly T[]
     return batches;
 }
 
-/** 将多条已归一化的 CHW 文本行拼成 [N,3,H,maxW] 批量张量，右侧以白色（1）补齐 */
+/** 将多条已归一化的 CHW 文本行拼成 [N,3,H,w] 批量张量，右侧以白色（1）补齐；bucketWidth 用于 WebGPU 固定宽度分桶 */
 export function buildRecBatchTensor(
-    items: readonly { chw: Float32Array; width: number }[], h = 48
+    items: readonly { chw: Float32Array; width: number }[], h = 48, bucketWidth?: number
 ): { data: Float32Array; n: number; h: number; w: number } {
     const n = items.length;
-    const w = Math.max(1, ...items.map(it => it.width));
+    const maxItemW = Math.max(1, ...items.map(it => it.width));
+    const w = bucketWidth ? Math.max(bucketWidth, maxItemW) : maxItemW;
     const plane = w * h;
     const data = new Float32Array(n * 3 * plane);
     data.fill(1);

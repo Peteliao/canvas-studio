@@ -1456,7 +1456,9 @@ select:focus { border-color: var(--primary); }
     background: var(--primary-soft); color: var(--primary); border: 1px solid var(--border);
 }
 .ocr-model-status { font-size: 11px; color: var(--text-2); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ocr-backend-badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; background: var(--bg-surface-2); color: var(--text-2); border: 1px solid var(--border); }
 .ocr-head-actions .text-btn { padding: 4px 8px; font-size: 11px; }
+.ocr-head-actions .text-btn.active { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
 .ocr-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ocr-tier-seg, .ocr-sample-bar, .ocr-source-actions, .ocr-layer-seg, .ocr-zoom-seg, .ocr-quick-mode-seg {
     display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: var(--radius-sm);

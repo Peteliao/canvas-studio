@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // 每次构建生成新的 buildId，用于同源 version.json 与离线缓存版本检测
@@ -112,7 +112,7 @@ self.addEventListener('fetch', event => {
         event.respondWith(fetch(request));
         return;
     }
-    // 哈希资源、缩略图与字体：缓存优先，未缓存时请求并写入缓存
+    // 哈希资源、缩略图、字体与 public/ort/ 伴随文件（.mjs 预缓存、.wasm 首次按需缓存）：缓存优先
     event.respondWith((async () => {
         const cached = await caches.match(request, { ignoreVary: true });
         if (cached) return cached;
@@ -135,12 +135,27 @@ export default defineConfig({
     plugins: [{
         name: 'offline-app-shell',
         configureServer(server) {
+            const ortDir = fileURLToPath(new URL('./public/ort', import.meta.url));
             server.middlewares.use((req, res, next) => {
-                if (req.url?.split('?')[0] === '/manifest.webmanifest') {
+                const path = req.url?.split('?')[0] || '';
+                if (path === '/manifest.webmanifest') {
                     res.statusCode = 200;
                     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
                     res.end(manifestSource('favicon.svg', 'apple-touch-icon.png'));
                     return;
+                }
+                // Vite 6 dev server 对 public/ 下动态请求的 .mjs?import 会返回 500；
+                // ORT WebGPU 运行时按 wasmPaths 动态加载伴随 .mjs，直接以 JS 返回
+                if (/^\/ort\/[A-Za-z0-9_.-]+\.mjs$/.test(path)) {
+                    const name = path.slice('/ort/'.length);
+                    try {
+                        const source = readFileSync(`${ortDir}/${name}`);
+                        res.statusCode = 200;
+                        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+                        res.setHeader('Cache-Control', 'no-cache');
+                        res.end(source);
+                        return;
+                    } catch { /* 文件不存在则交还后续中间件 */ }
                 }
                 next();
             });
@@ -164,10 +179,14 @@ export default defineConfig({
             // 字体文件与 ag-psd 懒加载 chunk 不首访预缓存（首次使用时由运行时缓存写入）；模板缩略图小且重要，离线可看
             const thumbsDir = fileURLToPath(new URL('./public/templates/_thumbs', import.meta.url));
             const thumbs = readdirSync(thumbsDir).filter(f => /\.webp$/i.test(f)).sort().map(f => `./templates/_thumbs/${f}`);
+            // ORT 伴随 .mjs 体积很小，随外壳预缓存；.wasm 较大，首次按需请求时由 sw.js 通用缓存策略写入 Cache Storage
+            const ortDir = fileURLToPath(new URL('./public/ort', import.meta.url));
+            const ortScripts = readdirSync(ortDir).filter(f => /\.mjs$/i.test(f)).sort().map(f => `./ort/${f}`);
             const precache = [...new Set([
                 './', './index.html', './version.json', './manifest.webmanifest',
                 ...files.filter(f => !/\.(?:woff2?|ttf|otf)$/i.test(f) && !/^assets\/ag-psd-.*\.js$/i.test(f)).map(f => `./${f}`),
-                ...thumbs
+                ...thumbs,
+                ...ortScripts
             ])];
             this.emitFile({
                 type: 'asset',

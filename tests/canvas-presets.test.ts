@@ -108,7 +108,8 @@ describe('步长单位换算', () => {
         expect(measure).toContain("unit: LengthUnit | null = state.moveStepUnit");
         expect(measure).toContain('appendMeasureUnit(parent, unit)');
         expect(measure).toContain('lengthInputToPx(input.value, NaN, unit || \'px\')');
-        expect(actions).toContain('syncCanvasSize();\n            drawRulers();\n            drawGuides();\n            drawMeasure();');
+        expect(actions).toContain('syncCanvasSize();');
+        expect(actions).toContain('syncMoveStepUnitControl(select.value)');
         expect(elements).toContain('lengthInputToPx($<HTMLInputElement>(\'canvasW\').value, c.w, unit)');
         expect(guides).toContain("posInp.step = unit === 'px' ? '1' : unit === 'in' ? '0.05' : '0.1';");
     });

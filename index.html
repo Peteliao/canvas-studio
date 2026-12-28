@@ -2016,6 +2016,8 @@
       <h3><svg class="ic"><use href="#i-ocr"/></svg> PP-OCRv6 离线 OCR 工作台 <span class="ocr-tier-badge" id="ocrTierBadge">智能 · Small 7.7M</span></h3>
       <div class="ocr-head-actions">
         <span class="ocr-model-status" id="ocrModelStatus">未加载模型</span>
+        <span class="ocr-backend-badge" id="ocrBackendBadge" title="当前 ONNX Runtime 实际推理后端">后端待探测</span>
+        <button type="button" class="text-btn" id="ocrForceWasmBtn" title="调试/兼容场景：强制使用纯 WASM 后端，关闭 WebGPU 加速">强制 WASM</button>
         <button type="button" class="text-btn" id="ocrMountBtn" title="可选：挂载本地 det.onnx / rec.onnx / 字典，持久化保存到 IndexedDB/OPFS；内置 Tiny / Small 模型打开网页即自动后台下载"><svg class="ic"><use href="#i-image"/></svg> 挂载本地模型</button>
         <input type="file" id="ocrMountInput" accept=".onnx,.txt" multiple hidden>
         <button type="button" class="text-btn" id="ocrReleaseBtn" title="释放当前 ONNX 会话，回收 WASM 内存">释放内存</button>
@@ -2026,9 +2028,9 @@
     <div class="ocr-toolbar">
       <div class="ocr-tier-seg" role="group" aria-label="模型档位">
         <button type="button" class="ocr-tier-btn active" data-tier="auto" title="按图像复杂度在 Tiny / Small 间自动选择以兼顾速度与精度；Medium 需手动选择">智能</button>
-        <button type="button" class="ocr-tier-btn" data-tier="tiny" title="Tiny 1.5M · 49 语言（不含日文）">Tiny 1.5M</button>
-        <button type="button" class="ocr-tier-btn" data-tier="small" title="Small 7.7M · 50 语言">Small 7.7M</button>
-        <button type="button" class="ocr-tier-btn" data-tier="medium" title="Medium 34.5M · 50 语言">Medium 34.5M</button>
+        <button type="button" class="ocr-tier-btn" data-tier="tiny" title="Tiny 1.5M · 49 语言（不含日文）· 原版 FP32 权重">Tiny 1.5M</button>
+        <button type="button" class="ocr-tier-btn" data-tier="small" title="Small 7.7M · 50 语言 · FP16 权重优化版（FP32 IO，体积减半）">Small 7.7M</button>
+        <button type="button" class="ocr-tier-btn" data-tier="medium" title="Medium 34.5M · 50 语言 · FP16 权重优化版（FP32 IO，体积减半）">Medium 34.5M</button>
       </div>
       <div class="ocr-sample-bar">
         <button type="button" class="ocr-sample-btn active" data-sample="receipt">商业发票</button>
@@ -2046,7 +2048,7 @@
         <button type="button" class="btn-primary pill" id="ocrRunBtn"><svg class="ic"><use href="#i-refresh"/></svg> 重新识别</button>
       </div>
     </div>
-    <div class="ocr-progress"><div class="ocr-progress-bar" id="ocrProgressBar"></div><span id="ocrProgressText">就绪 · 内置 WASM 推理</span></div>
+    <div class="ocr-progress"><div class="ocr-progress-bar" id="ocrProgressBar"></div><span id="ocrProgressText">就绪 · WebGPU 优先 + WASM 兜底</span></div>
     <div class="ocr-scene-badge" id="ocrSceneBadge" role="status"><span>混合版面: —</span><span class="ocr-scene-conf">自动解析</span></div>
     <div class="ocr-scene-switch" id="ocrSceneSwitch" role="group" aria-label="场景手动切换">
       <span class="ocr-scene-switch-label">场景</span>

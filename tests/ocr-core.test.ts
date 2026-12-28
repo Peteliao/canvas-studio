@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import '../src/state';
 import {
-    computeDetResize, computeInverseHomography, convexHull, CTC_CLASSES, ctcDecodeReal,
+    bucketSize, computeDetResize, computeInverseHomography, convexHull, CTC_CLASSES, ctcDecodeReal,
+    dbPostProcess, DET_BUCKET_SIZES, REC_WIDTH_BUCKETS, recBucketWidth,
+    isSoftwareWebGpuAdapter, shouldAcceptWebGpuAdapter,
     clusterIntoLines, detectColumnsXYCut, DICT_LEN, eraseTextRegions, extractEntities,
     minAreaRect, polygonArea, postProcessOcr, sampleTextStyle, unclipPolygon,
     DEFAULT_DET_PARAMS, DEFAULT_POST_PARAMS, mapBoostBoxesToOrig, prepareBottomTinyBoostRoi,
@@ -415,6 +417,97 @@ describe('ocr-core pure algorithms (DOM-free)', () => {
         expect([SCENE_META.table.label, SCENE_META.receipt.label, SCENE_META.twocol.label,
             SCENE_META.skew.label, SCENE_META.industrial.label]).toEqual(
             ['表格报表', '商业发票', '双栏论文', '倾斜名片', '工业 PCB']);
+    });
+});
+
+describe('WebGPU 离散尺寸分桶（零精度损失）', () => {
+    it('det 分桶对齐到固定档位，scaleX/scaleY 与未分桶严格一致', () => {
+        const plain = computeDetResize(1000, 700, 960);
+        const bucket = computeDetResize(1000, 700, 960, true);
+        expect(bucket.resizeW).toBe(plain.resizeW);
+        expect(bucket.resizeH).toBe(plain.resizeH);
+        expect(bucket.scaleX).toBe(plain.scaleX);
+        expect(bucket.scaleY).toBe(plain.scaleY);
+        expect(DET_BUCKET_SIZES).toContain(bucket.padW);
+        expect(DET_BUCKET_SIZES).toContain(bucket.padH);
+        expect(bucket.padW).toBeGreaterThanOrEqual(bucket.resizeW);
+        expect(bucket.padH).toBeGreaterThanOrEqual(bucket.resizeH);
+        const isBucket = (v: number): boolean => (DET_BUCKET_SIZES as readonly number[]).includes(v) || v % 64 === 0;
+        for (const [w, h] of [[1280, 720], [800, 600], [1920, 1080], [300, 2000]]) {
+            const r = computeDetResize(w, h, 960, true);
+            expect(isBucket(r.padW)).toBe(true);
+            expect(isBucket(r.padH)).toBe(true);
+            expect(r.padW).toBeGreaterThanOrEqual(r.resizeW);
+            expect(r.padH).toBeGreaterThanOrEqual(r.resizeH);
+        }
+    });
+
+    it('分桶补白后 dbPostProcess 坐标还原与未分桶完全一致（0 误差）', () => {
+        const origW = 1000, origH = 700, limit = 960;
+        const plain = computeDetResize(origW, origH, limit, false);
+        const bucket = computeDetResize(origW, origH, limit, true);
+        const probA = new Float32Array(plain.padW * plain.padH);
+        const probB = new Float32Array(bucket.padW * bucket.padH);
+        for (let y = 30; y < 50; y++) {
+            for (let x = 20; x < 120; x++) {
+                probA[y * plain.padW + x] = 1;
+                probB[y * bucket.padW + x] = 1;
+            }
+        }
+        const resA = dbPostProcess(probA, plain.padW, plain.padH, DEFAULT_DET_PARAMS, plain.scaleX, plain.scaleY, origW);
+        const resB = dbPostProcess(probB, bucket.padW, bucket.padH, DEFAULT_DET_PARAMS, bucket.scaleX, bucket.scaleY, origW);
+        expect(resB.boxes.length).toBe(resA.boxes.length);
+        expect(resB.boxes.length).toBeGreaterThan(0);
+        for (let i = 0; i < resA.boxes.length; i++) {
+            expect(resB.boxes[i].rawQuad).toEqual(resA.boxes[i].rawQuad);
+            expect(resB.boxes[i].unclipQuad).toEqual(resA.boxes[i].unclipQuad);
+        }
+    });
+
+    it('rec 宽度分桶组批与右侧白色 padding 行为正确', () => {
+        expect(recBucketWidth(50)).toBe(64);
+        expect(recBucketWidth(130)).toBe(192);
+        expect(recBucketWidth(2400)).toBe(2400);
+        expect(bucketSize(2500, REC_WIDTH_BUCKETS, 64)).toBe(2560);
+        const widths = [60, 70, 65, 80, 130, 190, 900, 950];
+        const batches = groupRecBatches(widths.map(width => ({ width })), true);
+        const flat = batches.flat();
+        expect(flat.length).toBe(widths.length);
+        expect(new Set(flat).size).toBe(widths.length);
+        for (const batch of batches) {
+            expect(new Set(batch.map(i => recBucketWidth(widths[i]))).size).toBe(1);
+        }
+        const a = new Float32Array(3 * 2 * 2).fill(0.25);
+        const padded = buildRecBatchTensor([{ chw: a, width: 2 }], 2, 64);
+        expect(padded.w).toBe(64);
+        expect(padded.data.length).toBe(3 * 2 * 64);
+        for (let c = 0; c < 3; c++) {
+            for (let r = 0; r < 2; r++) {
+                expect(padded.data[c * 128 + r * 64]).toBeCloseTo(0.25);
+                expect(padded.data[c * 128 + r * 64 + 1]).toBeCloseTo(0.25);
+                expect(padded.data[c * 128 + r * 64 + 2]).toBe(1);
+                expect(padded.data[c * 128 + r * 64 + 63]).toBe(1);
+            }
+        }
+    });
+});
+
+describe('WebGPU 硬件适配器过滤（拒绝软件模拟）', () => {
+    it('拒绝 fallback 与 SwiftShader / WARP / llvmpipe 等软件适配器，接受真实硬件', () => {
+        expect(shouldAcceptWebGpuAdapter(null)).toBe(false);
+        expect(shouldAcceptWebGpuAdapter({ isFallbackAdapter: true, info: { vendor: 'nvidia' } })).toBe(false);
+        expect(isSoftwareWebGpuAdapter({
+            vendor: 'google', architecture: 'swiftshader', description: 'SwiftShader Device (Subzero)', device: ''
+        })).toBe(true);
+        expect(isSoftwareWebGpuAdapter({ vendor: 'microsoft', description: 'Microsoft Basic Render Driver (WARP)' })).toBe(true);
+        expect(isSoftwareWebGpuAdapter({ description: 'llvmpipe (LLVM 15.0.7)' })).toBe(true);
+        expect(isSoftwareWebGpuAdapter({ device: 'Virtual CPU Render' })).toBe(true);
+        expect(shouldAcceptWebGpuAdapter({ info: { description: 'SwiftShader Device' } })).toBe(false);
+        expect(shouldAcceptWebGpuAdapter({
+            info: { vendor: 'nvidia', architecture: 'ada', description: 'NVIDIA GeForce RTX 4080', device: 'gpu' }
+        })).toBe(true);
+        expect(shouldAcceptWebGpuAdapter({ info: { vendor: 'intel', description: 'Intel(R) Iris(R) Xe Graphics' } })).toBe(true);
+        expect(isSoftwareWebGpuAdapter(null)).toBe(false);
     });
 });
 

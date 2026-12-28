@@ -24,7 +24,7 @@ import type {
     OcrBox, OcrDetParams, OcrParagraphRegion, OcrPostParams, OcrPostResult,
     OcrRecItem, OcrRecParams, OcrSceneResult, OcrTier, OcrVisualStyle
 } from './ocr-core';
-import type { OcrWorkerRequest, OcrWorkerResponse } from './ocr-worker';
+import type { OcrBackendStatus, OcrWorkerRequest, OcrWorkerResponse } from './ocr-worker';
 import { chunkedModelExists, fetchChunkedModel } from './ocr-model-chunks';
 import { openCanvasImagePicker } from './canvas-image-picker';
 import type { CanvasElement } from './types';
@@ -32,6 +32,9 @@ import type { Pair, Quad } from './ocr-core';
 
 const DB_NAME = 'canvas-studio-ocr';
 const DB_STORE = 'models';
+// Small / Medium 切为 FP16 权重后隔离旧 FP32 本地缓存，避免与新版清单混淆
+const MODEL_CACHE_VER = 'fp16-v2';
+const modelCacheKey = (tier: OcrTier, kind: ModelKind): string => `${tier}:${kind}:${MODEL_CACHE_VER}`;
 type ModelKind = 'det' | 'rec' | 'dict';
 type ModelSource = 'builtin' | 'cache' | 'mounted';
 
@@ -108,6 +111,9 @@ const w: OcrWorkState = {
 
 let worker: Worker | null = null;
 let workerReady = false;
+let backendStatus: OcrBackendStatus | null = null;
+let forceWasm = false;
+try { forceWasm = localStorage.getItem('canvas-studio-ocr-force-wasm') === '1'; } catch { /* 隐私模式忽略 */ }
 let activeTier: OcrTier | null = null;
 let activeDict: string[] = [];
 let reqSeq = 1;
@@ -129,6 +135,25 @@ function setStatus(msg: string): void {
     w.modelStatus = msg;
     const n = elById('ocrModelStatus');
     if (n) n.textContent = msg;
+}
+
+/** 将 worker 回传的实际后端状态转为工作台可读标签 */
+function backendLabel(s: OcrBackendStatus | null): string {
+    if (!s) return '后端待探测';
+    if (s.forceWasm) return 'WASM 强制';
+    if (s.det === 'webgpu' && s.rec === 'webgpu') return 'WebGPU 加速';
+    if (s.det === 'webgpu' || s.rec === 'webgpu') return `混合加速 (det ${s.det} / rec ${s.rec})`;
+    return s.gpuAdapter ? 'WASM 兜底' : 'WASM 离线';
+}
+
+function updateBackendDisplay(): void {
+    const badge = elById('ocrBackendBadge');
+    if (badge) badge.textContent = backendLabel(backendStatus);
+    const btn = elById<HTMLButtonElement>('ocrForceWasmBtn');
+    if (btn) {
+        btn.classList.toggle('active', forceWasm);
+        btn.textContent = forceWasm ? '恢复 WebGPU' : '强制 WASM';
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +216,7 @@ async function opfsGetModel(key: string): Promise<ArrayBuffer | string | null> {
         const dir = await root.getDirectoryHandle('ocr-models');
         const file = await dir.getFileHandle(opfsFileName(key));
         const blob = await file.getFile();
-        return key.endsWith(':dict') ? await blob.text() : await blob.arrayBuffer();
+        return key.split(':')[1] === 'dict' ? await blob.text() : await blob.arrayBuffer();
     } catch { return null; }
 }
 
@@ -201,8 +226,9 @@ async function opfsHasModel(key: string): Promise<boolean> {
         const root = await navigator.storage?.getDirectory?.();
         if (!root) return false;
         const dir = await root.getDirectoryHandle('ocr-models');
-        await dir.getFileHandle(opfsFileName(key));
-        return true;
+        const file = await dir.getFileHandle(opfsFileName(key));
+        const blob = await file.getFile();
+        return blob.size > (key.split(':')[1] === 'dict' ? 100 : 1024);
     } catch { return false; }
 }
 
@@ -217,9 +243,46 @@ async function dbHasModel(key: string): Promise<boolean> {
     } catch { return false; }
 }
 
+function isUsableModelData(data: ArrayBuffer | string): boolean {
+    return typeof data === 'string' ? data.length > 100 : data.byteLength > 1024;
+}
+
+/** 删除指定缓存键（OPFS + IndexedDB），用于自愈损坏/空缓存 */
+function purgeCacheKey(key: string): void {
+    void (async () => {
+        try {
+            const root = await navigator.storage?.getDirectory?.();
+            if (root) {
+                const dir = await root.getDirectoryHandle('ocr-models');
+                await dir.removeEntry(opfsFileName(key));
+            }
+        } catch { /* ignore */ }
+        try {
+            const db = await openOcrDb();
+            await new Promise<void>((resolve, reject) => {
+                const tx = db.transaction(DB_STORE, 'readwrite');
+                tx.objectStore(DB_STORE).delete(key);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+        } catch { /* ignore */ }
+    })();
+}
+
+/** 清理无版本后缀的旧 FP32 缓存，避免新版 FP16 清单与旧缓存同时占用磁盘 */
+function purgeLegacyModelCache(tier: OcrTier, kind: ModelKind): void {
+    purgeCacheKey(`${tier}:${kind}`);
+}
+
 export async function saveOcrModel(tier: OcrTier, kind: ModelKind, data: ArrayBuffer | string, mount = false): Promise<void> {
-    const key = `${tier}:${kind}`;
+    const key = modelCacheKey(tier, kind);
+    if (!isUsableModelData(data)) {
+        // 数据已被 Transferable detach 或下载为空时，绝不写入损坏缓存
+        purgeCacheKey(key);
+        return;
+    }
     if (!await opfsPutModel(key, data)) await dbPutModel(key, data);
+    purgeLegacyModelCache(tier, kind);
     // 仅本地挂载的模型常驻 w.mounted；内置下载缓冲可零拷贝 Transferable 移交 Worker
     if (mount && kind !== 'dict') {
         const m = w.mounted[tier] || (w.mounted[tier] = {});
@@ -230,12 +293,15 @@ export async function saveOcrModel(tier: OcrTier, kind: ModelKind, data: ArrayBu
 }
 
 async function readCachedModel(tier: OcrTier, kind: ModelKind): Promise<ArrayBuffer | string | null> {
-    const key = `${tier}:${kind}`;
-    return (await opfsGetModel(key)) || (await dbGetModel(key));
+    const key = modelCacheKey(tier, kind);
+    const cached = (await opfsGetModel(key)) || (await dbGetModel(key));
+    if (cached && isUsableModelData(cached)) return cached;
+    if (cached) purgeCacheKey(key);
+    return null;
 }
 
 async function cachedModelExists(tier: OcrTier, kind: ModelKind): Promise<boolean> {
-    const key = `${tier}:${kind}`;
+    const key = modelCacheKey(tier, kind);
     return (await opfsHasModel(key)) || (await dbHasModel(key));
 }
 
@@ -256,7 +322,8 @@ async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: Arr
                 onProgress: (loaded, total) => setStatus(`正在下载 ${TIER_INFO[tier].label} ${kind === 'det' ? '检测' : '识别'}模型分片 ${loaded}/${total}…`)
             });
             if (merged && merged.byteLength > 1024) {
-                void saveOcrModel(tier, kind, merged).catch(() => {});
+                // 克隆后异步缓存：原 ArrayBuffer 将 Transferable 移交 Worker，避免 detach 导致缓存写空
+                void saveOcrModel(tier, kind, merged.slice(0)).catch(() => {});
                 return { data: merged, source: 'builtin' };
             }
         }
@@ -266,7 +333,7 @@ async function resolveModel(tier: OcrTier, kind: ModelKind): Promise<{ data: Arr
             if (!ct.includes('text/html')) {
                 const data: ArrayBuffer | string = kind === 'dict' ? await resp.text() : await resp.arrayBuffer();
                 if (kind === 'dict' ? (data as string).length > 100 : (data as ArrayBuffer).byteLength > 1024) {
-                    void saveOcrModel(tier, kind, data).catch(() => {});
+                    void saveOcrModel(tier, kind, typeof data === 'string' ? data : data.slice(0)).catch(() => {});
                     return { data, source: 'builtin' };
                 }
             }
@@ -311,7 +378,7 @@ function updateModelStatus(): void {
     const badge = elById('ocrTierBadge');
     if (badge) {
         const info = TIER_INFO[w.tier];
-        badge.textContent = `${w.tierMode === 'auto' ? '智能' : '手动'} · ${info.label} (${info.languages})`;
+        badge.textContent = `${w.tierMode === 'auto' ? '智能' : '手动'} · ${info.label} (${info.languages}, ${info.weights})`;
     }
     const tierBtns = document.querySelectorAll<HTMLElement>('#ocrModal .ocr-tier-btn');
     tierBtns.forEach(b => b.classList.toggle('active',
@@ -390,7 +457,20 @@ function ensureWorker(): Worker {
             else toast(`OCR 引擎错误：${msg.message}`, 'error');
             return;
         }
+        if (msg.type === 'backendChanged') {
+            backendStatus = msg.backend;
+            updateBackendDisplay();
+            if (activeTier) {
+                setStatus(`就绪 · ${TIER_INFO[activeTier].label}（${TIER_INFO[activeTier].weights}）· ${backendLabel(backendStatus)} · ${activeDict.length} 字字典`);
+            }
+            log(`[后端] 自动降级为 ${backendLabel(backendStatus)}（det ${msg.backend.det} / rec ${msg.backend.rec}）`);
+            return;
+        }
         if (msg.type === 'ready' || msg.type === 'tierReady') {
+            if (msg.type === 'tierReady') {
+                backendStatus = msg.backend;
+                updateBackendDisplay();
+            }
             const p = controlPending;
             controlPending = null;
             p?.resolve(msg);
@@ -424,7 +504,7 @@ function sendWorker<T extends OcrWorkerResponse>(msg: OcrWorkerRequest, transfer
 
 async function initWorker(): Promise<void> {
     if (workerReady) return;
-    await sendWorker({ type: 'init', wasmPaths: resUrl('./ort/') });
+    await sendWorker({ type: 'init', wasmPaths: resUrl('./ort/'), forceWasm });
     workerReady = true;
 }
 
@@ -439,18 +519,31 @@ export async function activateOcrTier(tier: OcrTier): Promise<boolean> {
         setStatus(`缺少 ${TIER_INFO[tier].label} 模型，请点击「挂载模型」`);
         return false;
     }
-    setStatus(`正在初始化 ${TIER_INFO[tier].label} WASM 会话…`);
+    setStatus(`正在初始化 ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights}）推理会话…`);
     const detBuf = det.data as ArrayBuffer, recBuf = rec.data as ArrayBuffer;
     const transfer = det.source !== 'mounted' && rec.source !== 'mounted' ? [detBuf, recBuf] : undefined;
     await sendWorker({
-        type: 'loadTier', tier, det: detBuf, rec: recBuf, dict: dict.data as string
+        type: 'loadTier', tier, det: detBuf, rec: recBuf, dict: dict.data as string, forceWasm
     }, transfer);
     activeTier = tier;
     activeDict = (dict.data as string).replace(/\r/g, '').split('\n').filter(Boolean);
-    setStatus(`就绪 · ${TIER_INFO[tier].label} · ${activeDict.length} 字字典（${det.source === 'builtin' ? '内置' : '本地缓存'}）`);
-    log(`[模型] 激活 ${TIER_INFO[tier].label}（${activeDict.length} 字，仅 WASM 后端）`);
+    const label = backendLabel(backendStatus);
+    setStatus(`就绪 · ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights}）· ${label} · ${activeDict.length} 字字典（${det.source === 'builtin' ? '内置' : '本地缓存'}）`);
+    log(`[模型] 激活 ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights} 权重，${activeDict.length} 字，${label}：det ${backendStatus?.det || 'wasm'} / rec ${backendStatus?.rec || 'wasm'}）`);
     updateModelStatus();
     return true;
+}
+
+/** 调试/兼容场景：手动切换强制 WASM 与 WebGPU 优先，并重建当前档位会话 */
+async function toggleForceWasm(): Promise<void> {
+    forceWasm = !forceWasm;
+    try { localStorage.setItem('canvas-studio-ocr-force-wasm', forceWasm ? '1' : '0'); } catch { /* 隐私模式忽略 */ }
+    updateBackendDisplay();
+    log(`[后端] 用户切换为 ${forceWasm ? '强制 WASM' : 'WebGPU 优先 + WASM 兜底'}`);
+    if (activeTier) {
+        setStatus(`正在切换推理后端（${forceWasm ? '强制 WASM' : 'WebGPU 优先'}）…`);
+        await activateOcrTier(activeTier);
+    }
 }
 
 async function pickTierForImage(): Promise<OcrTier | null> {
@@ -2083,6 +2176,10 @@ function bindOcrEventsOnce(): void {
         if (e.target === modal) closeOcrModal();
     });
 
+    // 推理后端切换（强制 WASM / WebGPU 优先）
+    updateBackendDisplay();
+    elById('ocrForceWasmBtn')?.addEventListener('click', () => void toggleForceWasm());
+
     // 档位切换
     modal.querySelectorAll<HTMLElement>('.ocr-tier-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
@@ -2269,7 +2366,7 @@ function bindOcrEventsOnce(): void {
     elById('ocrReleaseBtn')?.addEventListener('click', async () => {
         if (workerReady) await sendWorker({ type: 'release' });
         activeTier = null; activeDict = [];
-        setStatus('已释放 WASM 会话内存');
+        setStatus('已释放推理会话内存（WebGPU / WASM）');
         toast('已释放 OCR 模型会话', 'info');
     });
 
