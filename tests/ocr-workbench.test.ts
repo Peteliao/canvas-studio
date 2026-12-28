@@ -367,5 +367,109 @@ describe('OCR 工作台回归测试（fake DOM）', () => {
         expect(S.rec.items[0].id).toBe(1);
         expect(S.rec.items[0].text).toBe('BBB');
     });
+
+    it('画布选中图片右键 OCR 入口打开工作台后自动以该图片进入识别流程', async () => {
+        resetOcrState();
+        resetFakeDom(['ocrModal', 'toast']);
+        __ocrTest.resetCachesForTest();
+        __ocrTest.clearWorkerForTest();
+        __ocrTest.clearEventsBoundForTest();
+        S.open = false;
+        S.srcCanvas = { width: 0, height: 0 } as HTMLCanvasElement;
+        S.srcRgba = null;
+        S.recursiveEnabled = false;
+        S.tierMode = 'manual';
+        S.tier = 'small';
+        const imgEl = {
+            id: 'img1', type: 'image', name: '选中图片', x: 0, y: 0, w: 200, h: 100,
+            rotation: 0, skewX: 0, skewY: 0, pivotX: 0.5, pivotY: 0.5, zIndex: 1,
+            image: { assetId: 'selAsset', originalAssetId: 'selAsset', crop: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } }
+        };
+        state.model.elements = [imgEl as never];
+        state.assets = { selAsset: 'data:image/png;base64,SELECTED' };
+        state.selection = ['img1'];
+        const messages: Array<Record<string, unknown>> = [];
+        class FlowWorker {
+            onmessage: ((e: { data: unknown }) => void) | null = null;
+            onerror: ((e: unknown) => void) | null = null;
+            postMessage(msg: Record<string, unknown>): void {
+                messages.push(msg);
+                const send = (data: unknown): void => { queueMicrotask(() => this.onmessage?.({ data })); };
+                switch (msg.type) {
+                    case 'init': send({ type: 'ready' }); break;
+                    case 'loadTier':
+                        send({ type: 'tierReady', tier: msg.tier, dictLen: 100, backend: { det: 'wasm', rec: 'wasm', gpuAdapter: false, forceWasm: false } });
+                        break;
+                    case 'detect':
+                        send({ type: 'detDone', reqId: msg.reqId, probMap: new Float32Array(4), padW: 2, padH: 2, resizeW: 2, resizeH: 2, scaleX: 1, scaleY: 1, boxes: [], funnel: { cc: 0, sizeOk: 0, scoreOk: 0, final: 0 }, tiles: 1, boostCount: 0 });
+                        break;
+                    case 'recognize': send({ type: 'recDone', reqId: msg.reqId, items: [] }); break;
+                    case 'repost': send({ type: 'repostDone', reqId: msg.reqId, boxes: [], funnel: { cc: 0, sizeOk: 0, scoreOk: 0, final: 0 } }); break;
+                    case 'release': send({ type: 'released', backend: { det: 'wasm', rec: 'wasm', gpuAdapter: false, forceWasm: false } }); break;
+                    case 'getCrop': send({ type: 'cropDone', reqId: msg.reqId, rgba: new Uint8ClampedArray(4), width: 1, height: 1 }); break;
+                }
+            }
+        }
+        const g = globalThis as { Worker?: unknown; fetch?: typeof fetch; Image?: unknown };
+        const origWorker = g.Worker;
+        const origFetch = globalThis.fetch;
+        const origImage = g.Image;
+        const origCreate = document.createElement;
+        const fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (url.endsWith('/index.json') || url.endsWith('.manifest.json')) {
+                return new Response('', { status: 404, headers: { 'content-type': 'text/html' } });
+            }
+            if (init?.method === 'HEAD') {
+                return new Response(null, { status: 200, headers: { 'content-type': 'application/octet-stream', 'content-length': '4096' } });
+            }
+            if (url.endsWith('.txt')) return new Response('字'.repeat(200), { status: 200, headers: { 'content-type': 'text/plain' } });
+            const bytes = new Uint8Array(2048).fill(1);
+            return new Response(bytes, { status: 200, headers: { 'content-type': 'application/octet-stream', 'content-length': String(bytes.byteLength) } });
+        }) as typeof fetch;
+        g.Worker = FlowWorker;
+        globalThis.fetch = fetchMock;
+        g.Image = class {
+            naturalWidth = 200;
+            naturalHeight = 100;
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+        };
+        (document as unknown as { createElement: typeof document.createElement }).createElement = ((tag: string) => {
+            const el = origCreate.call(document, tag) as FakeElement;
+            if (String(tag).toLowerCase() === 'canvas') {
+                el.getContext = () => ({
+                    canvas: el,
+                    getImageData: () => ({ data: new Uint8ClampedArray(Math.max(1, el.width * el.height * 4)).fill(255) }),
+                    createImageData: (cw: number, ch: number) => ({ data: new Uint8ClampedArray(cw * ch * 4), width: cw, height: ch }),
+                    putImageData() {}, drawImage() {}, clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+                    stroke() {}, fill() {}, save() {}, restore() {}, fillText() {}, measureText: () => ({ width: 10 }),
+                    setLineDash() {}, strokeRect() {}, closePath() {}, arc() {}, rect() {}, clip() {}, translate() {}, scale() {}, rotate() {}
+                });
+            }
+            return el;
+        }) as typeof document.createElement;
+        (document as unknown as { baseURI: string }).baseURI = 'http://localhost/';
+        try {
+            await ocrMod.loadOcrFromSelectedImage();
+        } finally {
+            g.Worker = origWorker;
+            globalThis.fetch = origFetch;
+            g.Image = origImage;
+            (document as unknown as { createElement: typeof document.createElement }).createElement = origCreate;
+            __ocrTest.clearWorkerForTest();
+        }
+        expect(document.getElementById('ocrModal')!.style.display).toBe('flex');
+        const detect = messages.find(m => m.type === 'detect');
+        expect(detect).toBeTruthy();
+        // crop 0.5 区域 → 100×50，而非默认样张 760×540
+        expect(detect!.width).toBe(100);
+        expect(detect!.height).toBe(50);
+        expect(S.sourceElId).toBe('img1');
+        expect(S.sampleId).toBe('');
+        expect(messages.some(m => m.type === 'detect' && m.width === 760)).toBe(false);
+    });
 });
+
 

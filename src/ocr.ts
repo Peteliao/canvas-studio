@@ -1090,8 +1090,10 @@ async function loadOcrCanvasImageEl(imgEl: CanvasElement): Promise<void> {
         c.width = Math.max(32, Math.round(sw * scale));
         c.height = Math.max(32, Math.round(sh * scale));
         c.getContext('2d')!.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
-        if (!w.open) openOcrModal();
+        // 先写入选中图片源再打开模态窗，避免 openOcrModal 首次打开时先加载默认样张抢占 busy
         setSourceCanvas(c, { sourceElId: imgEl.id, sourceAssetId: ref.assetId });
+        document.querySelectorAll<HTMLElement>('#ocrModal .ocr-sample-btn').forEach(b => b.classList.remove('active'));
+        if (!w.open) showOcrModal(); else renderOcrWorkbench();
         log(`[画布] 载入图片「${imgEl.name}」${crop ? '（已按 crop 区域裁切）' : ''}`);
         await runOcrPipeline();
     } catch { toast('载入画布图片失败', 'error'); }
@@ -1319,9 +1321,12 @@ function runStage3(): void {
     renderOcrWorkbench();
 }
 
+let pipelineQueued = false;
+
 export async function runOcrPipeline(): Promise<void> {
-    if (w.busy) return;
+    if (w.busy) { pipelineQueued = true; return; }
     if (!w.srcCanvas.width || !w.srcCanvas.height) return;
+    pipelineQueued = false;
     w.busy = true;
     const busyBtn = elById<HTMLButtonElement>('ocrRunBtn');
     if (busyBtn) busyBtn.disabled = true;
@@ -1396,19 +1401,26 @@ export async function runOcrPipeline(): Promise<void> {
         if (busyBtn) busyBtn.disabled = false;
         // 顺序排空等待队列（多次 whenOcrIdle / 排队切换样张都能正常 resolve）
         drainAfterBusyQueue();
+        // 推理期间若又触发新的识别请求（如切换源图/参数），结束后补跑最新一次，避免被 busy 直接吞掉
+        if (pipelineQueued) { pipelineQueued = false; void runOcrPipeline(); }
     }
 }
 
 // ---------------------------------------------------------------------------
 // 5. 工作台 UI 渲染
 // ---------------------------------------------------------------------------
-export function openOcrModal(): void {
+/** 仅展示工作台模态窗（不自动加载样张/启动识别），供已有明确图片源的入口复用 */
+function showOcrModal(): void {
     w.open = true;
     const modal = elById('ocrModal');
     if (modal) modal.style.display = 'flex';
     bindOcrEventsOnce();
     updateModelStatus();
     renderOcrWorkbench();
+}
+
+export function openOcrModal(): void {
+    showOcrModal();
     // 首次加载与 w.sampleId 初始值及 index.html 默认 active 样张保持一致（receipt）
     if (!w.srcCanvas.width) loadOcrSample(w.sampleId || 'receipt');
     else void runOcrPipeline();
