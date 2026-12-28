@@ -284,6 +284,7 @@ function bindQrModalOnce(): void {
     inp('qrScanPadding').addEventListener('input', () => { scanOpts.padding = clamp(num('qrScanPadding', 24), 0, 128); scheduleScan(); });
     inp('qrDetectLocators').addEventListener('change', () => { scanOpts.detectLocators = checked('qrDetectLocators'); runScan(); });
     inp('qrPreserveEmblem').addEventListener('change', () => { scanOpts.preserveEmblem = checked('qrPreserveEmblem'); runScan(); });
+    inp('qrPreserveBadgeColor').addEventListener('change', () => { scanOpts.preserveBadgeColor = checked('qrPreserveBadgeColor'); runScan(); });
     sel('qrPrimitiveType').addEventListener('change', () => { scanOpts.primitiveType = sel('qrPrimitiveType').value === 'line' ? 'line' : 'rect'; runScan(); });
     inp('qrUnitScale').addEventListener('input', () => { scanOpts.unitScale = clamp(num('qrUnitScale', 1), 0.5, 2); scheduleScan(); });
     sel('qrScanQrStyle').addEventListener('change', () => {
@@ -714,6 +715,8 @@ function syncEngineOptionBoxes(effective: VectorEngine): void {
 function syncScanUiFromState(): void {
     syncSeg('qrEngineSeg', 'data-engine', scanOpts.engine);
     syncSeg('qrLogoModeSeg', 'data-logo', scanOpts.logoMode);
+    const badgeColor = $opt<HTMLInputElement>('qrPreserveBadgeColor');
+    if (badgeColor) badgeColor.checked = scanOpts.preserveBadgeColor;
     $('qrCustomLogoRow').style.display = scanOpts.logoMode === 'custom' ? '' : 'none';
     $('qrLogoRadiusRow').style.display = scanOpts.logoMode === 'none' ? 'none' : '';
     inp('qrLogoRadius').value = String(scanOpts.logoRadiusPct);

@@ -5,8 +5,8 @@ import { buildBarcodeScene, type BarcodeFormat } from '../src/barcode-core';
 import { detectBarcodeRegions, vectorizeBarcodeRegion } from '../src/barcode-vectorize';
 import { qrSceneToSvg } from '../src/qr-core';
 import {
-    analyzePixels, classifyAutoEngine, createSampleWxacodePixels, createTinyDotWxacodePixels,
-    detectAllCodesPixels, snapRayGrid, translateQrPrimitives, vectorizeImage, vectorizeCenterLogoCircle
+    DEFAULT_VECTORIZE_OPTIONS, analyzePixels, classifyAutoEngine, createSampleWxacodePixels, createTinyDotWxacodePixels,
+    detectAllCodesPixels, runHybridRaw, snapRayGrid, snapRayGridWeighted, translateQrPrimitives, vectorizeImage, vectorizeCenterLogoCircle
 } from '../src/qr-vectorize';
 import { gradientDefMarkup } from '../src/style';
 
@@ -220,6 +220,58 @@ describe('边界审计回归', () => {
         for (const [x, y, w, h] of [[136, 37, 77, 39], [102, 80, 31, 61], [206, 82, 35, 64]]) {
             expect(detectBarcodeRegions(cropRgba(px.data, px.width, x, y, w, h), w, h)).toEqual([]);
         }
+    }, 90000);
+
+    it('低清模糊太阳码矢量预览：等大正圆、单一 4:30 徽章、中性主色与徽章原色、长胶囊加权 Rayleigh 不误吸 80/84', () => {
+        const px = makeLowResBlurryWxacode();
+        const info = analyzePixels(px.data, px.width, px.height);
+        const opts = { ...DEFAULT_VECTORIZE_OPTIONS, engine: 'parametric' as const, logoMode: 'vector' as const };
+        const res = vectorizeImage(info, opts);
+        const scale = Math.min(512 / info.w, 512 / info.h);
+        const offX = opts.padding + (512 - info.w * scale) / 2, offY = opts.padding + (512 - info.h * scale) / 2;
+        const raw = runHybridRaw(info, opts, opts.threshold / 100, scale, offX, offY);
+        const radii = raw.circles.map(c => c.r);
+        const meanR = radii.reduce((a, b) => a + b, 0) / Math.max(1, radii.length);
+        const stdR = Math.sqrt(radii.reduce((s, r) => s + (r - meanR) ** 2, 0) / Math.max(1, radii.length));
+        expect(radii.length).toBeGreaterThan(20);
+        expect(stdR).toBe(0);
+        expect(raw.capsules.filter(c => c.len / raw.unitD > 1.32 && c.len / raw.unitD < 1.75)).toHaveLength(0);
+        expect(raw.emblemPrimitives).toHaveLength(1);
+        // 80 射线示例源图严禁误吸到 36/54/72
+        expect(res.rayGrid).toBeNull();
+        const [ar, ag, ab] = [1, 3, 5].map(i => parseInt(res.autoColorHex.slice(i, i + 2), 16));
+        expect(ag - ar).toBeLessThan(20);
+        expect(ag - ab).toBeLessThan(20);
+        const greenFill = (p: { fill?: string; color?: string }): string => p.fill || p.color || '';
+        const hasGreen = (prims: typeof res.scene.primitives): boolean => prims.some(p => {
+            const hex = greenFill(p as { fill?: string; color?: string });
+            if (!/^#[0-9a-f]{6}$/i.test(hex)) return false;
+            const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+            return g > r + 60 && g > b + 40;
+        });
+        expect(hasGreen(res.scene.primitives)).toBe(true);
+        const monoRaw = runHybridRaw(info, { ...opts, preserveBadgeColor: false }, opts.threshold / 100, scale, offX, offY);
+        expect(monoRaw.emblemPrimitives).toHaveLength(1);
+        expect(greenFill(monoRaw.emblemPrimitives[0] as { fill?: string; color?: string })).toBe(opts.color);
+        // 加权 Rayleigh 对 80/84 示例与非微信 48/60/80/84 圆码仍为 null
+        for (const theme of ['classic', 'wechat', 'blue'] as const) {
+            const ex = analyzePixels(createSampleWxacodePixels(theme).data, 512, 512);
+            const exRaw = runHybridRaw(ex, opts, 0.5, 1, opts.padding, opts.padding);
+            const caps = exRaw.capsules.filter(c => c.len >= 1.75 * exRaw.unitD);
+            expect(snapRayGridWeighted(
+                caps.map(c => Math.atan2(c.cy - exRaw.center.cy, c.cx - exRaw.center.cx)),
+                caps.map(c => c.len), 0
+            )).toBeNull();
+        }
+        for (const K of [48, 60, 80, 84]) {
+            const angles = Array.from({ length: K }, (_, i) => i * Math.PI * 2 / K);
+            expect(snapRayGridWeighted(angles, angles.map(() => 4), 0)).toBeNull();
+        }
+        // 真 72 射线长胶囊带轻微抖动：加权集中度成功锁定 K=72
+        const jittered = Array.from({ length: 72 }, (_, i) => i * Math.PI * 2 / 72 + Math.sin(i * 7.3) * 0.004);
+        const hit = snapRayGridWeighted(jittered, jittered.map((_, i) => 2 + (i % 5)), 0);
+        expect(hit?.K).toBe(72);
+        expect(hit!.strength).toBeGreaterThan(0.9);
     }, 90000);
 
     it('水平 / 90° 竖放 / 紧裁剪 Code 128 与 EAN-13 均保持检出并精确解码', () => {
