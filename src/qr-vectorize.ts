@@ -1893,25 +1893,16 @@ export function snapRayGrid(angles: readonly number[], initialTheta: number, min
     if (angles.length < 10) return null;
     let best: RayGridFit | null = null;
     for (const K of [36, 54, 72]) {
-        const period = Math.PI * 2 / K;
-        const coarse = 72;
-        let bestTheta = initialTheta, bestR = -1;
-        for (let s = 0; s < coarse; s++) {
-            const t0 = initialTheta + (s / coarse) * period;
-            let re = 0, im = 0;
-            for (const a of angles) { const ph = K * (a - t0); re += Math.cos(ph); im += Math.sin(ph); }
-            const R = Math.hypot(re, im) / angles.length;
-            if (R > bestR) { bestR = R; bestTheta = t0; }
+        let re = 0, im = 0;
+        for (const a of angles) {
+            const ph = K * (a - initialTheta);
+            re += Math.cos(ph);
+            im += Math.sin(ph);
         }
-        // 局部精修 θ₀
-        for (let d = -period / coarse; d <= period / coarse + 1e-9; d += period / (coarse * 4)) {
-            const t0 = bestTheta + d;
-            let re = 0, im = 0;
-            for (const a of angles) { const ph = K * (a - t0); re += Math.cos(ph); im += Math.sin(ph); }
-            const R = Math.hypot(re, im) / angles.length;
-            if (R > bestR) { bestR = R; bestTheta = t0; }
-        }
-        if (!best || bestR > best.strength) best = { K, theta: bestTheta, strength: bestR };
+        const strength = Math.hypot(re, im) / angles.length;
+        // 闭式最优相位：最大化 Σ cos(K·(θ_i - θ₀))，落在 initialTheta ± π/K 内
+        const theta = initialTheta + Math.atan2(im, re) / K;
+        if (!best || strength > best.strength) best = { K, theta, strength };
     }
     return best && best.strength >= minStrength ? best : null;
 }
@@ -1929,26 +1920,17 @@ export function snapRayGridWeighted(
     if (wSum <= 0) return null;
     let best: RayGridFit | null = null;
     for (const K of [36, 54, 72]) {
-        const period = Math.PI * 2 / K;
-        const score = (t0: number): number => {
-            let re = 0, im = 0;
-            for (let i = 0; i < angles.length; i++) {
-                const w = Math.max(0, weights[i]), ph = K * (angles[i] - t0);
-                re += w * Math.cos(ph); im += w * Math.sin(ph);
-            }
-            return Math.hypot(re, im) / wSum;
-        };
-        let bestTheta = initialTheta, bestR = -1;
-        for (let s = 0; s < 72; s++) {
-            const t0 = initialTheta + (s / 72) * period;
-            const R = score(t0);
-            if (R > bestR) { bestR = R; bestTheta = t0; }
+        let re = 0, im = 0;
+        for (let i = 0; i < angles.length; i++) {
+            const w = Math.max(0, weights[i]);
+            const ph = K * (angles[i] - initialTheta);
+            re += w * Math.cos(ph);
+            im += w * Math.sin(ph);
         }
-        for (let d = -period / 72; d <= period / 72 + 1e-9; d += period / 288) {
-            const t0 = bestTheta + d, R = score(t0);
-            if (R > bestR) { bestR = R; bestTheta = t0; }
-        }
-        if (!best || bestR > best.strength) best = { K, theta: bestTheta, strength: bestR };
+        const strength = Math.hypot(re, im) / wSum;
+        // 闭式最优相位：避免对 |Σ exp(iK(θ-θ₀))| 做搜索（该模长与 θ₀ 无关，会落到浮点噪声相位）
+        const theta = initialTheta + Math.atan2(im, re) / K;
+        if (!best || strength > best.strength) best = { K, theta, strength };
     }
     return best && best.strength >= minStrength ? best : null;
 }
@@ -2080,17 +2062,29 @@ export function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh
 
     const widths = rawBlobs.filter(b => b.tSpan >= 2.5 && b.tSpan < outerR * 0.085).map(b => b.tSpan).sort((a, b) => a - b);
     const widthsMed = widths.length ? widths[Math.floor(widths.length * 0.38)] : Math.max(4, outerR * 0.03);
-    /** 沿 (dx,dy) 从 (x,y) 测 field == thresh 等值线亚像素全宽（局部峰值低于阈值返回 0） */
-    const contourWidth = (x: number, y: number, dx: number, dy: number, maxR: number): number => {
-        if (sampleBilinear(field, w, h, x, y) < thresh) return 0;
-        let l = 0, r = 0;
-        for (let s = 0.1; s <= maxR; s += 0.1) {
-            if (!l && sampleBilinear(field, w, h, x - dx * s, y - dy * s) < thresh) l = s;
-            if (!r && sampleBilinear(field, w, h, x + dx * s, y + dy * s) < thresh) r = s;
+    /** 沿 (dx,dy) 从 (x,y) 测 field == thresh 等值线亚像素负/正两侧距离与总宽（局部峰值低于阈值返回 null） */
+    const contourSpan = (x: number, y: number, dx: number, dy: number, maxR: number): { l: number; r: number; total: number } | null => {
+        const v0 = sampleBilinear(field, w, h, x, y);
+        if (v0 < thresh) return null;
+        let l = 0, r = 0, prevL = v0, prevR = v0;
+        const step = 0.1;
+        for (let s = step; s <= maxR; s += step) {
+            if (!l) {
+                const vl = sampleBilinear(field, w, h, x - dx * s, y - dy * s);
+                if (vl < thresh) l = (s - step) + step * (prevL - thresh) / Math.max(1e-6, prevL - vl);
+                prevL = vl;
+            }
+            if (!r) {
+                const vr = sampleBilinear(field, w, h, x + dx * s, y + dy * s);
+                if (vr < thresh) r = (s - step) + step * (prevR - thresh) / Math.max(1e-6, prevR - vr);
+                prevR = vr;
+            }
             if (l && r) break;
         }
-        return l > 0 && r > 0 ? l + r : 0;
+        return l > 0 && r > 0 ? { l, r, total: l + r } : null;
     };
+    const contourWidth = (x: number, y: number, dx: number, dy: number, maxR: number): number =>
+        contourSpan(x, y, dx, dy, maxR)?.total ?? 0;
     // 全局 unitD 取长径向胶囊与 lSeg 同源的 thresh 等值线横截面宽度中位数（不把四周白底模糊晕影算进去）
     const longCapsW: number[] = [], allFwhm: number[] = [];
     for (const b of rawBlobs) {
@@ -2127,18 +2121,20 @@ export function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh
         const start = Math.min(s0, rEnd - 0.5), end = Math.max(s1, rStart + 0.5);
         const len = end - start + 1;
         const utx = -ury, uty = urx;
-        // 局部实测：沿径向峰值处测端到端 lSeg、沿切向过中点测 wSeg（各向同性模糊下圆点 lSeg/wSeg≈1）
-        let peakV = -1, rPeak = (start + end) * 0.5;
+        // 局部实测：先取峰值平台中点作为种子，再沿径向测亚像素前后边界 (l/r)，避免长胶囊在 field=1.0 平台上锁到内端
+        let peakV = -1, rPeakFirst = (start + end) * 0.5, rPeakLast = rPeakFirst;
         for (let r = start - 1; r <= end + 1; r += 0.25) {
             const v = sampleBilinear(field, w, h, ccx + urx * r + utx * tOffset, ccy + ury * r + uty * tOffset);
-            if (v > peakV) { peakV = v; rPeak = r; }
+            if (v > peakV + 1e-4) { peakV = v; rPeakFirst = r; rPeakLast = r; }
+            else if (v >= peakV - 1e-4) { rPeakLast = r; }
         }
-        const px = ccx + urx * rPeak + utx * tOffset, py = ccy + ury * rPeak + uty * tOffset;
-        const lSeg = peakV >= thresh ? contourWidth(px, py, urx, ury, Math.max(4, len + 4)) : 0;
-        const wSeg = peakV >= thresh ? contourWidth(px, py, utx, uty, Math.max(3, unitD * 2.5)) : 0;
-        const measuredLen = lSeg > 0 ? lSeg : len;
-        const rMid = rPeak;
-        const qx = px, qy = py;
+        const rSeed = (rPeakFirst + rPeakLast) * 0.5;
+        const sx = ccx + urx * rSeed + utx * tOffset, sy = ccy + ury * rSeed + uty * tOffset;
+        const radSpan = peakV >= thresh ? contourSpan(sx, sy, urx, ury, Math.max(4, len + 4)) : null;
+        const measuredLen = radSpan ? radSpan.total : len;
+        const rMid = radSpan ? rSeed + (radSpan.r - radSpan.l) * 0.5 : (start + end) * 0.5;
+        const qx = ccx + urx * rMid + utx * tOffset, qy = ccy + ury * rMid + uty * tOffset;
+        const wSeg = peakV >= thresh ? contourWidth(qx, qy, utx, uty, Math.max(3, unitD * 2.5)) : 0;
         // 弱模糊圆点 lSeg 偏短但原始连通域面积/峰值墨量达标：按全局满直径正圆保留质心，不缩水、不丢点
         const weakDot = len < unitD * 0.45 && blobArea >= rawUnitD * rawUnitD * 0.28 && peak >= thresh * 1.05;
         // 双判据：紧凑上界 + 近 1:1 长宽比，才判正圆；其余（含 1.45D/1.75D 短胶囊）全部保留为径向胶囊
@@ -2309,8 +2305,10 @@ export function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh
             const need = bR + unitR - d;
             if (need > 0 && need <= unitD * 0.6) {
                 const rx = o.cx - ccx, ry = o.cy - ccy, rd = Math.hypot(rx, ry) || 1;
-                // 沿径向向外避让，绝不把元素朝码盘中心方向推挤内圈留白
-                o.cx += rx / rd * need; o.cy += ry / rd * need;
+                // 仅在径向向外能远离徽章时外移（避免内侧元素被反向推入 4:30 徽章）
+                if (dx * rx + dy * ry > 0) {
+                    o.cx += rx / rd * need; o.cy += ry / rd * need;
+                }
             }
         };
         for (const c of circles) protect(c);

@@ -355,11 +355,89 @@ describe('边界审计回归', () => {
             const angles = Array.from({ length: K }, (_, i) => i * Math.PI * 2 / K);
             expect(snapRayGridWeighted(angles, angles.map(() => 4), 0)).toBeNull();
         }
-        // 真 72 射线长胶囊带轻微抖动：加权集中度成功锁定 K=72
+        // 真 72 射线长胶囊带轻微抖动：加权集中度成功锁定 K=72 且闭式相位准确对齐
         const jittered = Array.from({ length: 72 }, (_, i) => i * Math.PI * 2 / 72 + Math.sin(i * 7.3) * 0.004);
         const hit = snapRayGridWeighted(jittered, jittered.map((_, i) => 2 + (i % 5)), 0);
         expect(hit?.K).toBe(72);
         expect(hit!.strength).toBeGreaterThan(0.9);
+        expect(Math.abs(hit!.theta * 180 / Math.PI)).toBeLessThan(0.08);
+    }, 90000);
+
+    it('Rayleigh 闭式相位回归与平顶长胶囊径向中点回归（无顺时针偏移、无向中心平移）', () => {
+        // 1) snapRayGrid / snapRayGridWeighted 必须精确还原已知相位偏移（含 ±1.2° / +2.1°）
+        for (const K of [36, 54, 72] as const) {
+            for (const phaseDeg of [0, -1.2, 1.2, 2.1]) {
+                const phRad = phaseDeg * Math.PI / 180;
+                const angles = Array.from({ length: K }, (_, i) => i * Math.PI * 2 / K + phRad);
+                const wFit = snapRayGridWeighted(angles, angles.map((_, i) => 1 + (i % 4)), 0);
+                const uFit = snapRayGrid(angles, 0);
+                expect(wFit).not.toBeNull();
+                expect(uFit).not.toBeNull();
+                // 36 射线无抖动时 K=72 为二倍谐波且同为满分 1.0，校验 K 为预期值或其倍频且相位精确还原
+                expect(K === 36 ? [36, 72] : [K]).toContain(wFit!.K);
+                expect(K === 36 ? [36, 72] : [K]).toContain(uFit!.K);
+                expect(Math.abs(wFit!.theta * 180 / Math.PI - phaseDeg)).toBeLessThan(0.02);
+                expect(Math.abs(uFit!.theta * 180 / Math.PI - phaseDeg)).toBeLessThan(0.02);
+            }
+        }
+        // 2) 72 射线平顶长胶囊（field=1.0 平台）+ 4:30 内侧胶囊回归
+        const size = 512, cx = 256, cy = 256, outerR = 220, D = 7.5;
+        const rgba = new Uint8ClampedArray(size * size * 4).fill(255);
+        const disc = (x: number, y: number, r: number, rgb: [number, number, number]) => {
+            for (let yy = Math.floor(y - r - 1); yy <= Math.ceil(y + r + 1); yy++) {
+                for (let xx = Math.floor(x - r - 1); xx <= Math.ceil(x + r + 1); xx++) {
+                    if (xx < 0 || xx >= size || yy < 0 || yy >= size) continue;
+                    const a = Math.max(0, Math.min(1, r + 0.5 - Math.hypot(xx + 0.5 - x, yy + 0.5 - y)));
+                    if (a <= 0) continue;
+                    const i = (yy * size + xx) * 4;
+                    for (let c = 0; c < 3; c++) rgba[i + c] = Math.round(rgba[i + c] * (1 - a) + rgb[c] * a);
+                }
+            }
+        };
+        const capsule = (angDeg: number, rStart: number, rEnd: number) => {
+            const a = angDeg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+            for (let r = rStart + D / 2; r <= rEnd - D / 2; r += 0.35) disc(cx + ca * r, cy + sa * r, D / 2, [20, 20, 20]);
+        };
+        const locDist = outerR * 0.72;
+        for (const deg of [-135, -45, 135]) {
+            const a = deg * Math.PI / 180, lx = cx + Math.cos(a) * locDist, ly = cy + Math.sin(a) * locDist;
+            disc(lx, ly, outerR * 0.21, [255, 255, 255]);
+            for (let k = 0; k < 120; k++) { const t = k / 120 * Math.PI * 2; disc(lx + Math.cos(t) * outerR * 0.15, ly + Math.sin(t) * outerR * 0.15, outerR * 0.018, [20, 20, 20]); }
+            disc(lx, ly, outerR * 0.04, [20, 20, 20]);
+        }
+        // 4:30 绿徽章与内侧 45° 短胶囊（验证不会被反向推入徽章）
+        const bx = cx + Math.cos(Math.PI / 4) * locDist, by = cy + Math.sin(Math.PI / 4) * locDist;
+        disc(bx, by, outerR * 0.125, [7, 193, 96]);
+        for (let s = 1; s <= 16; s++) { const t = s / 16; disc(bx + Math.sin(t * Math.PI * 2) * 8, by - 14 + 28 * t, 3.2, [255, 255, 255]); }
+        disc(cx, cy, 92, [232, 182, 92]);
+
+        const placed: { deg: number; rMid: number; len: number }[] = [];
+        for (let i = 0; i < 72; i++) {
+            const deg = i * 5;
+            const norm = ((deg + 180) % 360) - 180;
+            if ([-135, -45, 135].some(s => Math.abs(((norm - s + 540) % 360) - 180) < 18)) continue;
+            if (Math.abs(((norm - 45 + 540) % 360) - 180) < 15) continue;
+            const rStart = 112, len = 36 + (i % 4) * 10;
+            capsule(deg, rStart, rStart + len);
+            placed.push({ deg: norm, rMid: rStart + len / 2, len });
+        }
+        capsule(45, 112, 128);
+        placed.push({ deg: 45, rMid: 120, len: 16 });
+
+        const info = analyzePixels(rgba, size, size);
+        const opts = { ...DEFAULT_VECTORIZE_OPTIONS, engine: 'parametric' as const, logoMode: 'vector' as const };
+        const raw = runHybridRaw(info, opts, 0.5, 1, 0, 0);
+        expect(raw.rayGrid?.K).toBe(72);
+        expect(Math.abs(raw.rayGrid!.theta * 180 / Math.PI)).toBeLessThan(0.15);
+        for (const p of placed) {
+            const hit = raw.capsules.find(c => {
+                const aDeg = Math.atan2(c.cy - raw.center.cy, c.cx - raw.center.cx) * 180 / Math.PI;
+                return Math.abs(((aDeg - p.deg + 540) % 360) - 180) < 1.0;
+            });
+            expect(hit, `capsule at ${p.deg}°`).toBeDefined();
+            const rHit = Math.hypot(hit!.cx - raw.center.cx, hit!.cy - raw.center.cy);
+            expect(Math.abs(rHit - p.rMid), `rMid error at ${p.deg}°`).toBeLessThan(1.0);
+        }
     }, 90000);
 
     it('短胶囊保真回归：1.0D 圆点全等大，1.45D / 1.75D / 3.0D 保留为等粗胶囊且端到端长度误差 < 0.25D', () => {
