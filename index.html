@@ -159,7 +159,7 @@
     <div class="brand">
       <span class="brand-mark"><svg class="ic"><use href="#i-sparkle"/></svg></span>
       <span class="brand-name">Canvas <b>Studio</b></span>
-      <span class="brand-version">v2.3.9</span>
+      <span class="brand-version">v2.4.0</span>
     </div>
 
     <nav class="menubar" aria-label="主菜单">
@@ -1682,8 +1682,8 @@
 
           <div class="control-row" id="qrGenDotScaleRow">
             <label class="control-label" title="圆角方块 / 圆点的占格比例">占格比例</label>
-            <input type="range" id="qrGenDotScale" value="0.9" min="0.5" max="1" step="0.01" class="qr-range"/>
-            <span class="qr-range-val" id="qrGenDotScaleVal">0.90</span>
+            <input type="range" id="qrGenDotScale" value="0.82" min="0.5" max="1" step="0.01" class="qr-range"/>
+            <span class="qr-range-val" id="qrGenDotScaleVal">0.82</span>
           </div>
           <div class="control-row" id="qrGenRoundedRadiusRow">
             <label class="control-label" title="圆角方块的圆角占边长比例">圆角半径</label>
@@ -1807,7 +1807,8 @@
           <div id="qrScanQrOpts" class="qr-sub-box" style="display:none">
             <div class="control-row"><label class="control-label">码点样式</label>
               <select id="qrScanQrStyle" class="field-input">
-                <option value="square" selected>标准连通块</option>
+                <option value="auto" selected>自动识别（推荐）</option>
+                <option value="square">标准连通块</option>
                 <option value="rounded">圆角方块</option>
                 <option value="dots">圆点矩阵</option>
               </select>

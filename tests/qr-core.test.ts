@@ -791,9 +791,13 @@ describe('最新版算法对齐：v9 回字锚定矩阵重建与圆角间距码'
         const info = analyzePixels(rgba, W, H);
         const sampled = sampleQrMatrixAnchored(info, 0.5);
         expect(sampled.detectedSpacedRounded).toBe(true);
-        const res = vectorizeImage(info, { engine: 'qr', qrStyle: 'square', logoMode: 'none', qrRedrawFinders: true });
+        const res = vectorizeImage(info, { engine: 'qr', qrStyle: 'auto', logoMode: 'none', qrRedrawFinders: true });
         expect(res.detail).toContain('圆角间距(自动)');
         expect(res.scene.primitives.some(p => p.kind === 'rect' && (p.radius || 0) > 0)).toBe(true);
+        // 手动选择「标准连通块」时不再自动改名，强制输出 4-连通块路径
+        const forced = vectorizeImage(info, { engine: 'qr', qrStyle: 'square', logoMode: 'none', qrRedrawFinders: true });
+        expect(forced.detail).toContain('标准方块');
+        expect(forced.scene.primitives.some(p => p.kind === 'rect')).toBe(false);
     });
 
     it('分离保护区半径：太阳码默认 21%、常规码默认 11%，未显式指定时按引擎自动采用', () => {

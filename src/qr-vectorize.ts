@@ -81,7 +81,7 @@ export const DEFAULT_VECTORIZE_OPTIONS: QrVectorizeOptions = {
     primitiveType: 'rect',
     detectLocators: true,
     preserveEmblem: true,
-    qrStyle: 'square',
+    qrStyle: 'auto',
     qrFinderStyle: 'auto',
     qrOrderOverride: 0,
     qrRedrawFinders: true,
@@ -507,6 +507,11 @@ export interface QrAnchorSampleResult {
     measuredDotScale?: number;
     /** 从原墨量场反推的圆角半径比例（夹紧到 [0, 0.5]） */
     measuredRoundedRadius?: number;
+    /** 实测码点网格相对采样格中心的系统偏移（像素；缩放/像素对齐误差），用于迁移二次采样 */
+    gridOffsetX?: number;
+    gridOffsetY?: number;
+    /** 各模块格 (r,c) 中心的原图坐标与当格宽高（供徽章检测等二次采样复用同一几何） */
+    coord?: (r: number, c: number) => { x: number; y: number; dx: number; dy: number };
 }
 
 /** 回字/校正图形锚定采样 + 4 点单应透视矫正 + 时序图形阶数校验 + 局部自适应双路优选 */
@@ -659,41 +664,41 @@ export function sampleQrMatrixAnchored(info: QrImageInfo, thresh: number, orderO
     const diagRatio = diagGap / Math.max(1, diagTot);
     const detectedSpacedRounded = (hvTot >= 8 && hvRatio > 0.30) || (diagTot >= 4 && diagRatio > 0.32);
     const measured = measureModuleStyle(info, matrix, modCoord, thresh, detectedSpacedRounded);
-    return { matrix, order: N, anchor, detectedSpacedRounded, ...measured };
+    return { matrix, order: N, anchor, detectedSpacedRounded, ...measured, coord: modCoord };
 }
 
 /**
  * 在孤立深色模块（4-邻域全白）上沿水平/对角射线探测半阈值等值线，反推真实码点占格比与圆角半径，
  * 严格区分 square / rounded / dots，避免把所有带白缝的码归为 rounded。
+ * 关键点：射线双向对径测量（+x/-x、+y/-y）并以实测墨迹中心为原点测对角线，
+ * 抵消采样格与原始码点网格之间的亚像素整体偏移（缩放/像素对齐误差），避免单边射线把偏移误算进码点尺寸。
  */
 export function measureModuleStyle(
     info: QrImageInfo, matrix: readonly (readonly boolean[])[],
     modCoord: (r: number, c: number) => { x: number; y: number; dx: number; dy: number },
     thresh: number, spaced = false
-): { detectedStyle: QrScanStyle; measuredDotScale: number; measuredRoundedRadius: number } {
+): { detectedStyle: QrScanStyle; measuredDotScale: number; measuredRoundedRadius: number; gridOffsetX?: number; gridOffsetY?: number } {
     const { w, h, field } = info;
     const N = matrix.length;
-    const dotScales: number[] = [], cornerRatios: number[] = [], diagRatios: number[] = [], radii: number[] = [];
-    let diagSamples = 0;
-    const rayCross = (x: number, y: number, ux: number, uy: number, step: number, half: number): number => {
+    const dotScales: number[] = [], rhos: number[] = [], radii: number[] = [], offXs: number[] = [], offYs: number[] = [];
+    const rayCross = (x: number, y: number, ux: number, uy: number, step: number, half: number, maxT: number): number => {
         let prev = sampleBilinear(field, w, h, x, y);
-        for (let t = step; t <= step * 20; t += step) {
+        for (let t = step; t <= maxT; t += step) {
             const v = sampleBilinear(field, w, h, x + ux * t, y + uy * t);
             if (prev >= half && v < half) return t - step * (v - half) / Math.max(1e-6, prev - v);
             prev = v;
         }
-        return step * 20;
+        return maxT;
     };
     for (let r = 1; r < N - 1; r++) {
         for (let c = 1; c < N - 1; c++) {
             if (!matrix[r][c] || isFinderCell(r, c, N)) continue;
             if ((r <= 7 && c <= 7) || (r <= 7 && c >= N - 8) || (r >= N - 8 && c <= 7)) continue;
-            // 4-邻域全白：孤立深色模块；对角统计仅在斜对角也全白时采信
-            const diagOk = !matrix[r - 1][c - 1] && !matrix[r - 1][c + 1] &&
-                !matrix[r + 1][c - 1] && !matrix[r + 1][c + 1];
+            // 4-邻域全白：孤立深色模块
+            if (matrix[r - 1][c] || matrix[r + 1][c] || matrix[r][c - 1] || matrix[r][c + 1]) continue;
             const p = modCoord(r, c);
             const m = (p.dx + p.dy) * 0.5;
-            if (m < 2) continue;
+            if (m < 2.5) continue;
             const v0 = sampleBilinear(field, w, h, p.x, p.y);
             if (v0 < Math.max(0.5, thresh + 0.05)) continue;
             const white = Math.min(
@@ -704,24 +709,30 @@ export function measureModuleStyle(
             );
             if (white > thresh) continue;
             const half = Math.max(thresh * 0.9, (v0 + white) * 0.5);
-            const rx = rayCross(p.x, p.y, 1, 0, m * 0.025, half);
-            const ry = rayCross(p.x, p.y, 0, 1, m * 0.025, half);
-            const halfSize = ((rx + ry) * 0.5) / m;
-            dotScales.push(Math.max(0.45, Math.min(1, halfSize * 2)));
-            if (diagOk) {
-                diagSamples++;
-                const corner = sampleBilinear(field, w, h, p.x + m * 0.44, p.y + m * 0.44);
-                const diag = sampleBilinear(field, w, h, p.x + m * 0.28, p.y + m * 0.28);
-                const cr = corner / Math.max(0.1, v0);
-                cornerRatios.push(cr);
-                diagRatios.push(diag / Math.max(0.1, v0));
-                // 直角方块角点有墨，对角射线不会穿越；仅圆角/圆点在无墨角上计算圆角半径
-                if (cr < 0.5) {
-                    const rd = rayCross(p.x, p.y, Math.SQRT1_2, Math.SQRT1_2, m * 0.025, half);
-                    const diagCoord = rd / (m * Math.SQRT2);
-                    radii.push(Math.max(0, Math.min(0.5, (halfSize - diagCoord) / 0.2929)));
-                }
-            }
+            const step = m * 0.02;
+            const maxT = m * 0.56;
+            const rxP = rayCross(p.x, p.y, 1, 0, step, half, maxT);
+            const rxN = rayCross(p.x, p.y, -1, 0, step, half, maxT);
+            const ryP = rayCross(p.x, p.y, 0, 1, step, half, maxT);
+            const ryN = rayCross(p.x, p.y, 0, -1, step, half, maxT);
+            const hx = (rxP + rxN) * 0.5, hy = (ryP + ryN) * 0.5;
+            dotScales.push(Math.max(0.45, Math.min(1, (hx + hy) / m)));
+            offXs.push((rxP - rxN) * 0.5);
+            offYs.push((ryP - ryN) * 0.5);
+            const halfMean = (hx + hy) * 0.5;
+            if (halfMean < m * 0.18) continue;
+            // 以实测码点中心为原点，四对角线等距探测：rho=1 正圆，rho=√2 直角方块，介于其间为圆角方块
+            const cx = p.x + (rxP - rxN) * 0.5, cy = p.y + (ryP - ryN) * 0.5;
+            const s2 = Math.SQRT1_2, maxD = m * 0.74;
+            const rd = (
+                rayCross(cx, cy, s2, s2, step, half, maxD) +
+                rayCross(cx, cy, s2, -s2, step, half, maxD) +
+                rayCross(cx, cy, -s2, s2, step, half, maxD) +
+                rayCross(cx, cy, -s2, -s2, step, half, maxD)
+            ) * 0.25;
+            const rho = Math.max(0.9, Math.min(Math.SQRT2, rd / halfMean));
+            rhos.push(rho);
+            radii.push(Math.max(0, Math.min(0.5, (Math.SQRT2 - rho) / (2 * (Math.SQRT2 - 1)))));
         }
     }
     if (dotScales.length < 4) {
@@ -731,19 +742,101 @@ export function measureModuleStyle(
     }
     const med = (a: number[], fb: number): number => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)] ?? fb; };
     const dotScale = Math.max(0.45, Math.min(1, med(dotScales, 1)));
-    const cornerRatio = med(cornerRatios, 1);
-    const diagRatio = med(diagRatios, 1);
-    const roundedRadius = Math.max(0, Math.min(0.5, med(radii, 0)));
-    const circular = diagSamples >= 2 && cornerRatio < 0.35 && diagRatio < 0.45;
-    const rounded = diagSamples >= 2 && cornerRatio < 0.45 && (diagRatio < 0.82 || dotScale < 0.92);
-    const detectedStyle: QrScanStyle = (dotScale < 0.82 && circular)
+    const rho = rhos.length >= 3 ? med(rhos, Math.SQRT2) : (spaced ? 1.25 : Math.SQRT2);
+    const roundedRadius = rhos.length >= 3 ? med(radii, spaced ? 0.24 : 0) : (spaced ? 0.24 : 0);
+    const circular = rhos.length >= 3 && rho < 1.10;
+    const rounded = rhos.length >= 3 && rho < 1.34;
+    const detectedStyle: QrScanStyle = circular
         ? 'dots'
-        : (rounded || (spaced && dotScale < 0.85)) ? 'rounded' : 'square';
+        : (rounded || (spaced && dotScale < 0.86)) ? 'rounded' : 'square';
     return {
         detectedStyle,
         measuredDotScale: dotScale,
-        measuredRoundedRadius: detectedStyle === 'rounded' ? roundedRadius : 0
+        measuredRoundedRadius: detectedStyle === 'rounded' ? roundedRadius : 0,
+        gridOffsetX: med(offXs, 0),
+        gridOffsetY: med(offYs, 0)
     };
+}
+
+/** 解析 #rrggbb 为 RGB 三元组（失败返回 null） */
+function parseHexRgb(hex: string): [number, number, number] | null {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/**
+ * 常规 QR 中心 Logo 徽章自动检测（决定是否启用中心矢量化 Logo / 清空中心码点）：
+ * 1) 彩色徽章：中心区域出现高饱和且与码前景主色明显不同的像素（纯彩色二维码本身不会被误判）；
+ * 2) 白底留空徽章：中心采样格几乎全为浅色（纯白留空 / 白底图标，远高于正常码点约 50% 的浅色占比）；
+ * 3) 黑白 / 同色徽章（如黑色圆角底 + 白色图标，或白底 + 深色图标）：码点网格在中心区被跨格图形打断——
+ *    深/浅占格明显偏离 50%，且出现整行/整列连续的实心深色格，或大量采样格中心与格内四象限不一致（图形不随模块网格对齐）。
+ */
+export function detectQrCenterBadge(info: QrImageInfo, thresh: number): boolean {
+    const { w, h, field } = info;
+    if (info.rgba && info.rgba.length >= w * h * 4) {
+        const rCheck = Math.max(8, Math.round(Math.min(w, h) * 0.08));
+        const x0 = Math.max(0, Math.round(w / 2 - rCheck)), y0 = Math.max(0, Math.round(h / 2 - rCheck));
+        const x1 = Math.min(w, x0 + rCheck * 2), y1 = Math.min(h, y0 + rCheck * 2);
+        const fg = parseHexRgb(info.detectedHex);
+        let satCnt = 0, tot = 0;
+        for (let y = y0; y < y1; y += 2) {
+            for (let x = x0; x < x1; x += 2) {
+                const p = (y * w + x) * 4;
+                const r = info.rgba[p] || 0, g = info.rgba[p + 1] || 0, b = info.rgba[p + 2] || 0;
+                const hi = Math.max(r, g, b), lo = Math.min(r, g, b);
+                if (hi - lo > 30 && (!fg || Math.abs(r - fg[0]) + Math.abs(g - fg[1]) + Math.abs(b - fg[2]) > 96)) satCnt++;
+                tot++;
+            }
+        }
+        if (tot > 0 && satCnt / tot > 0.35) return true;
+    }
+    const sampled = sampleQrMatrixAnchored(info, thresh, 0);
+    const N = sampled.order, mat = sampled.matrix, coord = sampled.coord;
+    if (!coord || N < 21) return false;
+    // 采样矩阵不可信（时序图形不吻合，多为阶数吸附失败）时不做黑白徽章判定，避免误把错阶码当徽章
+    if (timingPatternScore(mat) < 0.6) return false;
+    const half = Math.max(2, Math.round(N * 0.11));
+    const lo = Math.max(0, Math.floor(N / 2 - half)), hi = Math.min(N, Math.ceil(N / 2 + half));
+    const bw = hi - lo;
+    if (bw < 5) return false;
+    // ① 实心行/列：徽章外框（深色底）会在中心区形成整行/整列连续的深色采样格；正常码点（含居中校正图形）不会出现相邻整行全黑
+    let fullRows = 0, fullCols = 0, runRows = 0, runCols = 0, maxRunRows = 0, maxRunCols = 0;
+    let tot = 0, dark = 0, impure = 0;
+    const offX = sampled.gridOffsetX ?? 0, offY = sampled.gridOffsetY ?? 0;
+    const dotScale = sampled.measuredDotScale ?? 0.9;
+    for (let r = lo; r < hi; r++) {
+        let rowDark = 0;
+        for (let c = lo; c < hi; c++) {
+            const on = mat[r][c];
+            tot++;
+            if (on) { rowDark++; dark++; }
+            const p = coord(r, c);
+            const d = Math.min(0.18, 0.42 * dotScale) * (p.dx + p.dy) * 0.5;
+            const px = p.x + offX, py = p.y + offY;
+            const v0 = sampleBilinear(field, w, h, px, py) >= thresh;
+            if ((sampleBilinear(field, w, h, px - d, py - d) >= thresh) !== v0 ||
+                (sampleBilinear(field, w, h, px + d, py - d) >= thresh) !== v0 ||
+                (sampleBilinear(field, w, h, px - d, py + d) >= thresh) !== v0 ||
+                (sampleBilinear(field, w, h, px + d, py + d) >= thresh) !== v0) impure++;
+        }
+        if (rowDark === bw) { fullRows++; runRows++; if (runRows > maxRunRows) maxRunRows = runRows; } else runRows = 0;
+    }
+    for (let c = lo; c < hi; c++) {
+        let colDark = 0;
+        for (let r = lo; r < hi; r++) if (mat[r][c]) colDark++;
+        if (colDark === bw) { fullCols++; runCols++; if (runCols > maxRunCols) maxRunCols = runCols; } else runCols = 0;
+    }
+    const darkRatio = dark / Math.max(1, tot);
+    const lightRatio = 1 - darkRatio;
+    const impRatio = impure / Math.max(1, tot);
+    // 相邻整行/整列全黑，或 ≥3 条整行/整列全黑：黑白徽章的实心底板特征（正常码点与居中校正图形都不会出现）
+    const solidLines = maxRunRows >= 2 || maxRunCols >= 2 || fullRows + fullCols >= 3;
+    return (solidLines && darkRatio >= 0.5)
+        || (darkRatio >= 0.62 && impRatio >= 0.12)
+        || lightRatio >= 0.9
+        || (lightRatio >= 0.7 && impRatio >= 0.09);
 }
 
 /* =========================================================================
@@ -3945,15 +4038,14 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
         anchor = sampled.anchor;
         const N = sampled.order, modPx = innerSize / N;
         const qx0 = pad, qy0 = pad;
-        // 严格分类 square / rounded / dots；auto 或检出非方块风格时采用实测几何参数
+        // 严格分类 square / rounded / dots；auto 采用实测风格与实测几何参数，手动指定风格时沿用原图实测占格比
         const detected = sampled.detectedStyle || (sampled.detectedSpacedRounded ? 'rounded' : 'square');
-        const effectiveStyle: QrScanStyle = opts.qrStyle === 'auto'
-            ? detected
-            : (opts.qrStyle === 'square' && detected !== 'square' ? detected : opts.qrStyle);
+        const autoDetected = opts.qrStyle === 'auto';
+        const effectiveStyle: QrScanStyle = opts.qrStyle === 'auto' ? detected : opts.qrStyle;
         const measuredRatio = sampled.measuredDotScale ?? (effectiveStyle === 'dots' ? 0.88 : 0.92);
-        const dotRatio = opts.qrStyle === 'auto' || opts.qrStyle === 'square'
-            ? measuredRatio : Math.max(0.5, Math.min(1, measuredRatio));
-        const radiusFrac = sampled.measuredRoundedRadius && sampled.measuredRoundedRadius > 0
+        // 占格比上限 0.94：即使原图码点几乎填满整格（或手动把方块码改成圆点），也保留可见白缝避免糊成一片
+        const dotRatio = Math.max(0.5, Math.min(0.94, measuredRatio));
+        const radiusFrac = sampled.measuredRoundedRadius && sampled.measuredRoundedRadius > 0.02
             ? sampled.measuredRoundedRadius : (sampled.detectedSpacedRounded ? 0.24 : 0.28);
         const centerRad = innerSize * (effectiveLogoRadiusPct / 100);
         const work: boolean[][] = sampled.matrix.map((row, r) => row.map((v, c) => {
@@ -4002,8 +4094,9 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
             primitives.push(...finderPrimitives(qx0, qy0, N, modPx, finderStyle, color));
         }
         const styleLabel = effectiveStyle === 'rounded'
-            ? (sampled.detectedSpacedRounded ? '圆角间距(自动)' : '圆角方块')
-            : effectiveStyle === 'dots' ? '圆点矩阵' : effectiveStyle === 'liquid' ? '液态连通圆角' : '标准方块';
+            ? (sampled.detectedSpacedRounded ? '圆角间距(自动)' : autoDetected ? '圆角方块(自动)' : '圆角方块')
+            : effectiveStyle === 'dots' ? (autoDetected ? '圆点矩阵(自动)' : '圆点矩阵')
+                : effectiveStyle === 'liquid' ? '液态连通圆角' : '标准方块';
         const clampNote = requestedLogoRadiusPct > effectiveLogoRadiusPct
             ? ` · 保护区已限为 ${effectiveLogoRadiusPct.toFixed(1)}%`
             : '';

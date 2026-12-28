@@ -536,7 +536,7 @@ export interface QrGenerateOptions {
     size?: number;
     /** 圆角方块圆角比例（0–0.5），默认 0.3 */
     roundedRadius?: number;
-    /** 圆角/圆点模块占格比例（0.5–1.0），默认 0.92 / 0.88 */
+    /** 圆角/圆点模块占格比例（0.5–1.0），默认 0.82（保留清晰白缝） */
     dotScale?: number;
     /** 定位框样式与码点样式解耦：auto 跟随 style，也可单独指定 */
     finderStyle?: 'auto' | QrModuleStyle;
@@ -588,7 +588,7 @@ export function buildQrScene(opts: QrGenerateOptions): QrGenerateResult | null {
         };
     }
 
-    const ratio = Math.max(0.5, Math.min(1, opts.dotScale ?? (style === 'dots' ? 0.88 : 0.92)));
+    const ratio = Math.max(0.5, Math.min(1, opts.dotScale ?? 0.82));
     let moduleCount = 0;
     for (let r = 0; r < matrix.size; r++) {
         for (let c = 0; c < matrix.size; c++) {

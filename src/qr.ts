@@ -24,7 +24,7 @@ import {
 import {
     DEFAULT_VECTORIZE_OPTIONS, DetectedCode, PixelImage, QrImageInfo, QrVectorizeOptions, QrVectorizeResult, VectorEngine,
     analyzePixels, classifyAutoEngine, computeLogoWorkArgs, createSamplePosterPixels,
-    createSampleWxacodePixels, createTinyDotWxacodePixels, detectAllCodesPixels,
+    createSampleWxacodePixels, createTinyDotWxacodePixels, detectAllCodesPixels, detectQrCenterBadge,
     rasterizeQrMatrix, vectorizeCenterLogoCircle, vectorizeImage
 } from './qr-vectorize';
 
@@ -41,7 +41,7 @@ interface GenUiState {
 
 const genState: GenUiState = {
     text: QR_DEMO_URL, ec: 'M', style: 'blocks', finderStyle: 'auto',
-    dotScale: 0.9, roundedRadius: 0.3,
+    dotScale: 0.82, roundedRadius: 0.3,
     color: '#1c2230', transparent: false, bgColor: '#ffffff',
     margin: 24, size: 240, redrawFinders: true
 };
@@ -136,7 +136,7 @@ export function openQrModal(opts: { initialTab?: QrTab } = {}): void {
     genState.color = inp('qrGenColor').value || genState.color;
     genState.bgColor = inp('qrGenBgColor').value || genState.bgColor;
     genState.redrawFinders = checked('qrGenRedrawFinders');
-    genState.dotScale = num('qrGenDotScale', 0.9);
+    genState.dotScale = num('qrGenDotScale', 0.82);
     genState.roundedRadius = num('qrGenRoundedRadius', 0.3);
     genState.finderStyle = (sel('qrGenFinderStyle').value || 'auto') as GenUiState['finderStyle'];
 
@@ -184,7 +184,7 @@ function bindQrModalOnce(): void {
     inp('qrGenMargin').addEventListener('input', () => { genState.margin = clamp(num('qrGenMargin', 24), 0, 128); scheduleGen(); });
     inp('qrGenRedrawFinders').addEventListener('change', () => { genState.redrawFinders = checked('qrGenRedrawFinders'); runGen(); });
     inp('qrGenDotScale').addEventListener('input', () => {
-        genState.dotScale = clamp(num('qrGenDotScale', 0.9), 0.5, 1);
+        genState.dotScale = clamp(num('qrGenDotScale', 0.82), 0.5, 1);
         $('qrGenDotScaleVal').textContent = genState.dotScale.toFixed(2);
         scheduleGen(40);
     });
@@ -289,7 +289,7 @@ function bindQrModalOnce(): void {
     inp('qrUnitScale').addEventListener('input', () => { scanOpts.unitScale = clamp(num('qrUnitScale', 1), 0.5, 2); scheduleScan(); });
     sel('qrScanQrStyle').addEventListener('change', () => {
         const v = sel('qrScanQrStyle').value;
-        scanOpts.qrStyle = v === 'rounded' || v === 'dots' ? v : 'square';
+        scanOpts.qrStyle = v === 'rounded' || v === 'dots' || v === 'square' ? v : 'auto';
         runScan();
     });
     inp('qrQrRedrawFinders').addEventListener('change', () => { scanOpts.qrRedrawFinders = checked('qrQrRedrawFinders'); runScan(); });
@@ -559,7 +559,7 @@ function runBarcodeGen(): void {
 function runGen(): void {
     if (genKind === 'barcode') { runBarcodeGen(); return; }
     genState.text = $<HTMLTextAreaElement>('qrText').value;
-    genState.dotScale = clamp(num('qrGenDotScale', 0.9), 0.5, 1);
+    genState.dotScale = clamp(num('qrGenDotScale', 0.82), 0.5, 1);
     genState.roundedRadius = clamp(num('qrGenRoundedRadius', 0.3), 0, 0.5);
     genState.finderStyle = (sel('qrGenFinderStyle').value || 'auto') as GenUiState['finderStyle'];
     const res = buildQrScene({
@@ -743,24 +743,9 @@ function scanAllCodes(): void {
     }
 }
 
-/** 自动检测常规码中心是否存在彩色饱和徽章或白底留空，决定是否启用纯矢量中心 Logo */
+/** 常规 QR 中心是否存在 Logo 徽章（彩色 / 白底 / 黑白实心均可识别），决定是否启用纯矢量中心 Logo */
 function detectCenterBadge(): boolean {
-    const cw = sourceCanvas.width, ch = sourceCanvas.height;
-    if (!cw || !ch) return false;
-    const rCheck = Math.max(8, Math.round(Math.min(cw, ch) * 0.08));
-    const x0 = Math.max(0, Math.round(cw / 2 - rCheck)), y0 = Math.max(0, Math.round(ch / 2 - rCheck));
-    const rw = Math.min(cw - x0, rCheck * 2), rh = Math.min(ch - y0, rCheck * 2);
-    if (rw <= 0 || rh <= 0) return false;
-    const d = sourceCtx.getImageData(x0, y0, rw, rh).data;
-    let satCnt = 0, whiteCnt = 0, tot = 0;
-    for (let i = 0; i < d.length; i += 16) {
-        const r = d[i], g = d[i + 1], b = d[i + 2];
-        const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
-        if (maxC - minC > 30) satCnt++;
-        if (r > 230 && g > 230 && b > 230) whiteCnt++;
-        tot++;
-    }
-    return tot > 0 && (satCnt / tot > 0.35 || whiteCnt / tot > 0.65);
+    return sourceInfo ? detectQrCenterBadge(sourceInfo, scanOpts.threshold / 100) : false;
 }
 
 /** 把完整原图中的矩形区域作为当前识别 ROI，重新分析并矢量化 */
@@ -797,10 +782,10 @@ function applyRoi(x: number, y: number, w: number, h: number, forcedEngine: 'qr'
         setColorPair('qrScanColor', 'qrScanColorHex', sourceInfo.detectedHex);
     }
     // 新版：分离保护区半径 + hasCenterBadge 自动决定是否启用中心矢量 Logo
-    const hasCenterBadge = detectCenterBadge();
     const isQr = forcedEngine
         ? (forcedEngine === 'qr' || (forcedEngine === 'auto' && sourceInfo.likelyQr))
         : sourceInfo.likelyQr;
+    const hasCenterBadge = isQr ? detectCenterBadge() : false;
     scanOpts.logoRadiusPct = isQr ? scanOpts.qrLogoRadiusPct : scanOpts.wxaLogoRadiusPct;
     if (forcedEngine) {
         scanOpts.engine = forcedEngine;
