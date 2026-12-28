@@ -47,6 +47,29 @@ export function runSelfTest(): void {
         catch (e) { results.push({ name, ok: false, detail: (e as Error).message }); }
     };
     const assert = (cond: unknown, msg: string): void => { if (!cond) throw new Error(msg); };
+    // 标注类检查隔离 HUD 设置与右侧抽屉遮挡：无论用户是否关掉尺寸/边距标注、当前打开哪个标签页，结果都稳定一致
+    const withIsolatedHud = <T>(fn: () => T): T => {
+        const s = state.settings;
+        const prev = {
+            guides: s.guides, measureSize: s.measureSize, measureCanvas: s.measureCanvas,
+            measureGap: s.measureGap, measureAlign: s.measureAlign, measureGuide: s.measureGuide,
+            hudMode: s.hudMode
+        };
+        const insp = document.getElementById('inspector');
+        const prevCollapsed = insp?.classList.contains('collapsed');
+        try {
+            s.guides = true; s.measureSize = true; s.measureCanvas = true;
+            s.measureGap = false; s.measureAlign = false; s.measureGuide = false;
+            s.hudMode = 'simple';
+            insp?.classList.add('collapsed');
+            syncTransform();
+            return fn();
+        } finally {
+            Object.assign(s, prev);
+            if (insp && !prevCollapsed) insp.classList.remove('collapsed');
+            syncTransform();
+        }
+    };
     // 交互类检查在临时空白模型里运行，避免当前文档中的其他物件影响捕捉点或标注避让
     const withIsolatedModel = <T>(fn: () => T): T => {
         const prevModel = state.model, prevSel = state.selection.slice(), prevZoom = state.zoom;
@@ -586,11 +609,13 @@ export function runSelfTest(): void {
         }
         return '四角可拖拽 · 小圆点不被数值 / 按钮遮挡 · 两类控件自动避让';
     });
-    check('画布角度数值可编辑', () => {
+    check('画布角度数值可编辑', () =>
+        withIsolatedHud(() => {
         const prevTool = state.tool, prevMode = state.transformMode;
         return withIsolatedModel(() => {
-        const el = buildElement('rect', 300, 200);
-        el.w = 200; el.h = 150;
+        // 靠近视口左上角，保证 420px 窄屏下旋转手柄与角度标签都在可见区域内
+        const el = buildElement('rect', 40, 180);
+        el.w = 140; el.h = 120;
         state.model.elements.push(el);
         try {
             state.tool = 'select';
@@ -628,7 +653,7 @@ export function runSelfTest(): void {
         }
         return '∠ 角度标签 · 紧挨旋转手柄 · 点击直接改角度';
         });
-    });
+    }));
     check('虚线描边渲染', () => {
         const el = buildElement('rect', 0, 0);
         el.stroke = makeStroke({ width: 3, style: 'dashed', color: '#000000' });
@@ -1315,32 +1340,23 @@ export function runSelfTest(): void {
             setSelection(prevSelection);
         }
     });
-    check('标注数值可编辑', () => {
-        const el = state.model.elements.find(e => !e.locked);
-        if (!el) return '当前画布无物件，跳过';
-        const prevSel = state.selection.slice();
-        const prevGuides = state.settings.guides;
-        const x0 = el.x, w0 = el.w;
-        try {
-            state.settings.guides = true;
-            setSelection([el.id]);
-            drawMeasure();
-            const nums = document.querySelectorAll<HTMLElement>('#measureLayer .measure-num');
-            assert(nums.length >= 3, '可编辑数值数量不足');
-            nums[0].click();
-            const input = document.querySelector<HTMLInputElement>('#measureLayer .measure-input');
-            assert(input, '点击数值未打开输入框');
-            input!.value = String(w0 + 123);
-            input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-            assert(!document.querySelector('#measureLayer .measure-input'), 'Esc 未关闭输入框');
-            assert(el.x === x0 && el.w === w0, '取消编辑不应改动元素');
-            return nums.length + ' 处数值可编辑';
-        } finally {
-            state.settings.guides = prevGuides;
-            setSelection(prevSel);
-            drawMeasure();
-        }
-    });
+    check('标注数值可编辑', () => withIsolatedHud(() => withIsolatedModel(() => {
+        const el = buildElement('rect', 40, 180);
+        el.w = 140; el.h = 120;
+        state.model.elements.push(el);
+        setSelection([el.id]);
+        drawMeasure();
+        const nums = document.querySelectorAll<HTMLElement>('#measureLayer .measure-num');
+        assert(nums.length >= 3, '可编辑数值数量不足');
+        nums[0].click();
+        const input = document.querySelector<HTMLInputElement>('#measureLayer .measure-input');
+        assert(input, '点击数值未打开输入框');
+        input!.value = String(el.w + 123);
+        input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        assert(!document.querySelector('#measureLayer .measure-input'), 'Esc 未关闭输入框');
+        assert(el.x === 40 && el.w === 140, '取消编辑不应改动元素');
+        return nums.length + ' 处数值可编辑';
+    })));
     check('物件间距标注', () => {
         const mk = (id: string, x: number, y: number): CanvasElement =>
             ({ id, type: 'rect', x, y, w: 100, h: 100, rotation: 0, pivotX: 0.5, pivotY: 0.5, visible: true } as CanvasElement);
