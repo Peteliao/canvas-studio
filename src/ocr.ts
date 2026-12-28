@@ -13,6 +13,7 @@ import { round2, uid } from './utils';
 import type { OcrTableCell, OcrTableResult } from './ocr-core';
 import type { TableSpec } from './types';
 import { putAsset } from './db';
+import { OCR_NO_PRELOAD_KEY } from './constants';
 import { loadImage, toast } from './utils';
 import {
     analyzeImageComplexityPixels, bboxOfQuad, classifyDocumentScene, clusterBoxesToParagraphs,
@@ -303,6 +304,145 @@ function purgeLegacyModelCache(tier: OcrTier, kind: ModelKind): void {
     purgeCacheKey(`${tier}:${kind}`);
 }
 
+// ---------------------------------------------------------------------------
+// 1b. 存储空间统计与按档位释放（不影响画布已画内容）
+// ---------------------------------------------------------------------------
+export interface OcrCacheStats {
+    totalBytes: number;
+    tiers: { tiny: number; small: number; medium: number; shared: number };
+}
+
+type OcrCacheBucket = OcrTier | 'shared' | 'other';
+function classifyOcrCacheKey(key: string, opfs = false): OcrCacheBucket {
+    const sep = opfs ? '_' : ':';
+    if (key.startsWith('shared' + sep + 'dict')) return 'shared';
+    if (key.startsWith('tiny' + sep)) return 'tiny';
+    if (key.startsWith('small' + sep)) return 'small';
+    if (key.startsWith('medium' + sep)) return 'medium';
+    return 'other';
+}
+
+async function opfsModelEntries(): Promise<{ name: string; size: number }[]> {
+    try {
+        const root = await navigator.storage?.getDirectory?.();
+        if (!root) return [];
+        const dir = await root.getDirectoryHandle('ocr-models') as unknown as {
+            entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
+        };
+        const out: { name: string; size: number }[] = [];
+        for await (const [name, handle] of dir.entries()) {
+            if (handle.kind === 'file') out.push({ name, size: (await (handle as FileSystemFileHandle).getFile()).size });
+        }
+        return out;
+    } catch { return []; }
+}
+
+async function idbModelEntries(): Promise<{ key: string; size: number }[]> {
+    try {
+        const db = await openOcrDb();
+        return await new Promise(resolve => {
+            const out: { key: string; size: number }[] = [];
+            const tx = db.transaction(DB_STORE, 'readonly');
+            const req = tx.objectStore(DB_STORE).openCursor();
+            req.onsuccess = () => {
+                const cursor = req.result;
+                if (!cursor) { resolve(out); return; }
+                const val = cursor.value;
+                const size = typeof val === 'string' ? val.length * 2 : (val instanceof ArrayBuffer ? val.byteLength : 0);
+                out.push({ key: String(cursor.key), size });
+                cursor.continue();
+            };
+            req.onerror = () => resolve([]);
+        });
+    } catch { return []; }
+}
+
+/** 统计 IndexedDB + OPFS 中 OCR 离线模型占用（含旧版 FP32 残留） */
+export async function getOcrCacheStats(): Promise<OcrCacheStats> {
+    const [idbEntries, opfsEntries] = await Promise.all([idbModelEntries(), opfsModelEntries()]);
+    const tiers: OcrCacheStats['tiers'] = { tiny: 0, small: 0, medium: 0, shared: 0 };
+    let totalBytes = 0;
+    for (const e of idbEntries) {
+        const bucket = classifyOcrCacheKey(e.key);
+        if (bucket !== 'other') { tiers[bucket] += e.size; totalBytes += e.size; }
+    }
+    for (const e of opfsEntries) {
+        const bucket = classifyOcrCacheKey(e.name, true);
+        if (bucket !== 'other') { tiers[bucket] += e.size; totalBytes += e.size; }
+    }
+    return { totalBytes, tiers };
+}
+
+/** 按档位释放 OCR 模型离线缓存（Tiny / Small / Medium 独立清理，不影响已画内容） */
+export async function clearOcrTierCache(tier: OcrTier): Promise<number> {
+    const [idbEntries, opfsEntries] = await Promise.all([idbModelEntries(), opfsModelEntries()]);
+    const matches = (key: string, opfs: boolean): boolean => classifyOcrCacheKey(key, opfs) === tier;
+    const idbKeys = idbEntries.filter(e => matches(e.key, false)).map(e => e.key);
+    const opfsNames = opfsEntries.filter(e => matches(e.name, true)).map(e => e.name);
+    let freed = idbEntries.filter(e => idbKeys.includes(e.key)).reduce((s, e) => s + e.size, 0)
+        + opfsEntries.filter(e => opfsNames.includes(e.name)).reduce((s, e) => s + e.size, 0);
+
+    // Small / Medium 共享字典：仅当另一个非 Tiny 档位不再持有 det/rec 缓存时才回收
+    const other = tier === 'small' ? 'medium' : tier === 'medium' ? 'small' : null;
+    if (other) {
+        const otherAlive = (idbEntries.some(e => e.key.startsWith(other + ':') && !idbKeys.includes(e.key))
+            || opfsEntries.some(e => e.name.startsWith(other + '_') && !opfsNames.includes(e.name)));
+        if (!otherAlive) {
+            const sharedIds = idbEntries.filter(e => classifyOcrCacheKey(e.key) === 'shared').map(e => e.key);
+            const sharedNames = opfsEntries.filter(e => classifyOcrCacheKey(e.name, true) === 'shared').map(e => e.name);
+            freed += idbEntries.filter(e => sharedIds.includes(e.key)).reduce((s, e) => s + e.size, 0)
+                + opfsEntries.filter(e => sharedNames.includes(e.name)).reduce((s, e) => s + e.size, 0);
+            const delIds = sharedIds;
+            const delNames = sharedNames;
+            if (delIds.length) {
+                try {
+                    const db = await openOcrDb();
+                    await new Promise<void>((resolve, reject) => {
+                        const tx = db.transaction(DB_STORE, 'readwrite');
+                        for (const k of delIds) tx.objectStore(DB_STORE).delete(k);
+                        tx.oncomplete = () => resolve();
+                        tx.onerror = () => reject(tx.error);
+                    });
+                } catch { /* ignore */ }
+            }
+            if (delNames.length) {
+                try {
+                    const root = await navigator.storage?.getDirectory?.();
+                    if (root) {
+                        const dir = await root.getDirectoryHandle('ocr-models');
+                        for (const name of delNames) await dir.removeEntry(name).catch(() => undefined);
+                    }
+                } catch { /* ignore */ }
+            }
+        }
+    }
+    if (idbKeys.length) {
+        try {
+            const db = await openOcrDb();
+            await new Promise<void>((resolve, reject) => {
+                const tx = db.transaction(DB_STORE, 'readwrite');
+                for (const k of idbKeys) tx.objectStore(DB_STORE).delete(k);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+        } catch { /* ignore */ }
+    }
+    if (opfsNames.length) {
+        try {
+            const root = await navigator.storage?.getDirectory?.();
+            if (root) {
+                const dir = await root.getDirectoryHandle('ocr-models');
+                for (const name of opfsNames) await dir.removeEntry(name).catch(() => undefined);
+            }
+        } catch { /* ignore */ }
+    }
+    delete w.mounted[tier];
+    availTiersPromise = null;
+    updateModelStatus();
+    try { localStorage.setItem(OCR_NO_PRELOAD_KEY, '1'); } catch { /* 隐私模式忽略 */ }
+    return freed;
+}
+
 export async function saveOcrModel(tier: OcrTier, kind: ModelKind, data: ArrayBuffer | string, mount = false): Promise<void> {
     const key = modelCacheKey(tier, kind);
     if (!isUsableModelData(data)) {
@@ -462,6 +602,7 @@ let preloadNote = '';
 /** 打开网页后后台自动下载 Tiny / Small 常用档位，已缓存的跳过；不阻塞首屏与编辑 */
 export function preloadDefaultOcrModels(): void {
     if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+    try { if (localStorage.getItem(OCR_NO_PRELOAD_KEY) === '1') return; } catch { /* 隐私模式忽略 */ }
     const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
     if (preloadStarted || navigator.onLine === false || conn?.saveData) return;
     preloadStarted = true;

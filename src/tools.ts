@@ -150,7 +150,10 @@ export function switchTab(name: TabName): void {
     document.querySelectorAll<HTMLElement>('.tab-panel').forEach(p => p.classList.toggle('active', p.dataset.panel === name));
     if (name === 'layers') renderLayerList();
     if (name === 'assets') renderComponentLibrary();
-    if (name === 'projects') renderProjectPanels();
+    if (name === 'projects') {
+        renderProjectPanels();
+        void import('./storage-ui').then(m => m.renderStorageUsage());
+    }
 }
 
 export function toggleCard(id: string): void { const c = $opt(id); if (c) c.classList.toggle('collapsed'); }

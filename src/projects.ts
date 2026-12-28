@@ -2,10 +2,13 @@
 import { DB_PROJECTS, DB_VERSIONS } from './constants';
 import { state } from './state';
 import { $, uid, iconEl, toast, appPrompt, appConfirm } from './utils';
-import { storeAll, storePut, storeDelete, saveSettings } from './db';
+import { ensureAssets, storeAll, storeGet, storePut, storePutResult, storeDelete, saveSettings } from './db';
 import { defaultModel, snapshotJSON, validateProject } from './model';
+import { collectUsedAssetIds } from './project-assets';
 import { renderPageStrip } from './pages';
-import { applySnapshot, commit, resetHistoryWithSave } from './history';
+import { applySnapshot, commit, flushAutosave, resetHistoryWithSave } from './history';
+import { collectOrphanAssets } from './storage-gc';
+import { formatBytes, reportStorageFailure } from './storage-diagnostics';
 import { renderAll, syncCanvasSize } from './render';
 import { syncBackgroundControls, updateUI } from './panel';
 import { resetView } from './view';
@@ -19,27 +22,41 @@ interface VersionRecord { id: string; projectId: string; name: string; created: 
 
 let projectSaveTimer: number | undefined;
 let projectIdPromise: Promise<void> | undefined;
+let flushPromise: Promise<boolean> | null = null;
 
 export function queueProjectSave(): void {
     clearTimeout(projectSaveTimer);
     projectSaveTimer = window.setTimeout(() => { void persistCurrentProject(); }, 700);
 }
-/** 页面卸载前取消排队中的延迟保存并立即落盘 */
+/** 页面卸载前取消排队中的延迟保存并立即落盘（多事件并发触发时复用同一次急写） */
 export function flushProjectSave(): Promise<boolean> {
     clearTimeout(projectSaveTimer);
-    return persistCurrentProject();
+    if (flushPromise) return flushPromise;
+    flushPromise = flushAutosave().then(() => persistCurrentProject()).finally(() => { flushPromise = null; });
+    return flushPromise;
 }
 export async function persistCurrentProject(): Promise<boolean> {
     if (!state.projectId || !state.model) return false;
     const record: ProjectRecord = {
         id: state.projectId, name: state.projectName, updated: Date.now(), data: snapshotJSON()
     };
-    const ok = await storePut(DB_PROJECTS, record);
-    if (!ok) toast('项目列表保存失败，请用「保存项目」导出文件备份', 'error');
-    return ok;
+    const res = await storePutResult(DB_PROJECTS, record);
+    if (!res.ok) {
+        await reportStorageFailure(res.error, '项目保存');
+        toast('项目列表保存失败，请用「保存项目」导出文件备份', 'error');
+    }
+    return res.ok;
 }
 export function ensureProjectId(): Promise<void> {
-    if (state.projectId) return Promise.resolve();
+    if (state.projectId) {
+        // 设置里恢复的项目 ID 可能在项目列表中尚无记录（旧存档 / 被清理），幂等补写一次，避免每次启动重建新项目
+        if (projectIdPromise) return projectIdPromise;
+        projectIdPromise = (async () => {
+            const id = state.projectId;
+            if (id && !await storeGet<ProjectRecord>(DB_PROJECTS, id)) await persistCurrentProject();
+        })().finally(() => { projectIdPromise = undefined; });
+        return projectIdPromise;
+    }
     if (projectIdPromise) return projectIdPromise;
     projectIdPromise = bindProjectId().finally(() => { projectIdPromise = undefined; });
     return projectIdPromise;
@@ -170,12 +187,15 @@ export async function switchProject(id: string): Promise<void> {
     const ok = await appConfirm('切换项目会载入该项目的画布，当前未导出的更改会自动保存。继续吗？', { title: '切换项目' });
     if (!ok) return;
     await ensureProjectId();
+    await flushAutosave();
     if (!await persistCurrentProject()) return;
     const items = await storeAll<ProjectRecord>(DB_PROJECTS);
     const p = items.find(x => x.id === id);
     if (!p) { toast('项目不存在', 'error'); return; }
-    try { validateProject(JSON.parse(p.data)); }
+    let parsed;
+    try { parsed = validateProject(JSON.parse(p.data)); }
     catch { toast('项目数据已损坏，无法打开', 'error'); return; }
+    await ensureAssets(collectUsedAssetIds(parsed));
     resetTransientUIState();
     if (!applySnapshot(p.data)) return;
     const settings: Settings = { ...state.settings, projectId: p.id, projectName: p.name };
@@ -207,19 +227,26 @@ export async function deleteProject(id: string, name: string): Promise<void> {
     for (const v of versions.filter(v => v.projectId === id)) {
         if (!await storeDelete(DB_VERSIONS, v.id)) cleanupFailed = true;
     }
+    // 删除项目后自动回收不再被任何项目/版本/撤销栈引用的孤儿图片
+    const gc = await collectOrphanAssets();
     renderProjectList();
     if (cleanupFailed) toast('项目已删除，但部分版本快照清理失败', 'error');
+    else if (gc.freedBytes > 0) toast(`项目已删除，并回收 ${gc.deletedBlobs} 个孤儿图片资源（释放 ${formatBytes(gc.freedBytes)}）`, 'success');
     else toast('项目已删除', 'success');
 }
 export async function createVersion(): Promise<void> {
     await ensureProjectId();
     const name = await appPrompt('版本名称：', '版本 ' + new Date().toLocaleString('zh-CN'), { title: '创建版本快照' });
     if (!name) return;
-    const ok = await storePut(DB_VERSIONS, {
+    const res = await storePutResult(DB_VERSIONS, {
         id: uid('ver'), projectId: state.projectId, name: name.trim() || '版本快照',
         created: Date.now(), data: snapshotJSON()
     });
-    if (!ok) { toast('版本保存失败，请检查浏览器存储权限', 'error'); return; }
+    if (!res.ok) {
+        await reportStorageFailure(res.error, '版本快照保存');
+        toast('版本保存失败，请检查浏览器存储权限', 'error');
+        return;
+    }
     renderVersionList(); toast('版本快照已创建', 'success');
 }
 export async function restoreVersion(id: string, name: string): Promise<void> {
@@ -234,7 +261,8 @@ export async function restoreVersion(id: string, name: string): Promise<void> {
     const before = snapshotJSON();
     const items = await storeAll<VersionRecord>(DB_VERSIONS);
     const v = items.find(x => x.id === id); if (!v) { toast('版本不存在', 'error'); return; }
-    try { validateProject(JSON.parse(v.data)); }
+    let restored;
+    try { restored = validateProject(JSON.parse(v.data)); }
     catch { toast('版本数据已损坏，无法恢复', 'error'); return; }
     if (state.projectId !== projectId || snapshotJSON() !== before) {
         toast('恢复已取消：项目在载入期间发生变化，请重新操作', 'error');
@@ -253,6 +281,7 @@ export async function restoreVersion(id: string, name: string): Promise<void> {
         toast('恢复已取消：项目在备份期间发生变化，请重新操作', 'error');
         return;
     }
+    await ensureAssets(collectUsedAssetIds(restored));
     if (!applySnapshot(v.data)) return;
     commit();
     if (!await persistCurrentProject()) return;
@@ -263,5 +292,7 @@ export async function deleteVersion(id: string): Promise<void> {
     const ok = await appConfirm('确定删除这个版本快照吗？', { title: '删除版本' });
     if (!ok) return;
     if (!await storeDelete(DB_VERSIONS, id)) { toast('版本删除失败，请检查浏览器存储权限', 'error'); return; }
-    renderVersionList(); toast('版本已删除', 'success');
+    const gc = await collectOrphanAssets();
+    renderVersionList();
+    toast(gc.freedBytes > 0 ? `版本已删除，并回收释放 ${formatBytes(gc.freedBytes)}` : '版本已删除', 'success');
 }

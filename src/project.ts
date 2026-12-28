@@ -1,4 +1,4 @@
-import { FAV_KEY, LEGACY_KEY, SELFTEST_KEY, SETTINGS_KEY, STORAGE_KEY, TEXT_LAYOUT_REV_KEY, VERSION } from './constants';
+import { FAV_KEY, LEGACY_KEY, OCR_NO_PRELOAD_KEY, SELFTEST_KEY, SETTINGS_KEY, STORAGE_KEY, TEXT_LAYOUT_REV_KEY, VERSION } from './constants';
 import { state } from './state';
 import { $, appConfirm, appPrompt, downloadBlob, pickFile, toast, uid } from './utils';
 import { normalizeZ, snapshotJSON } from './model';
@@ -96,7 +96,7 @@ export async function resetToDefault(): Promise<void> {
     const ok = await appConfirm('确定要恢复默认设置吗？当前所有更改将丢失（建议先「保存项目」）。', { title: '恢复默认设置' });
     if (!ok) return;
     try {
-        [STORAGE_KEY, LEGACY_KEY, SETTINGS_KEY, TEXT_LAYOUT_REV_KEY, FAV_KEY, SELFTEST_KEY]
+        [STORAGE_KEY, LEGACY_KEY, SETTINGS_KEY, TEXT_LAYOUT_REV_KEY, FAV_KEY, SELFTEST_KEY, OCR_NO_PRELOAD_KEY]
             .forEach(key => localStorage.removeItem(key));
     } catch { /* ignore */ }
     await idbClear();

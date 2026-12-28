@@ -1373,6 +1373,22 @@
             <button type="button" class="text-btn danger-text" style="width:100%; margin-top:8px;" data-act="resetToDefault">恢复默认设置</button>
           </section>
           <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-save"/></svg> 存储空间管理</span></div>
+            <p class="hint-text" id="storageUsage">正在统计本地存储占用…</p>
+            <div class="row-gap">
+              <button type="button" class="btn-secondary" data-act="storageGc">清理未使用的僵尸图片资源（GC）</button>
+              <button type="button" class="btn-secondary" data-act="storageClearPoster">清理模板高清大图离线缓存</button>
+              <div class="row-gap">
+                <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="tiny">释放 Tiny OCR 缓存</button>
+                <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="small">释放 Small OCR 缓存</button>
+                <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="medium">释放 Medium OCR 缓存</button>
+              </div>
+              <button type="button" class="text-btn" data-act="storagePersist" id="btnStoragePersist" style="display:none;">申请浏览器持久存储保护</button>
+              <button type="button" class="text-btn" data-act="storageRefresh">刷新存储统计</button>
+            </div>
+            <p class="hint-text">自动保存与项目列表存于 IndexedDB，撤销历史仅保留在内存；GC 会保护当前工作区与撤销栈中的资源，清理缓存不影响已画内容。</p>
+          </section>
+          <section class="panel-card">
             <div class="card-head"><span><svg class="ic"><use href="#i-bug"/></svg> 诊断</span></div>
             <button type="button" class="btn-secondary" data-act="runSelfTest"><svg class="ic"><use href="#i-bug"/></svg> 运行内置自检</button>
             <p class="hint-text">检查模型、渲染、序列化与导出链路是否正常</p>

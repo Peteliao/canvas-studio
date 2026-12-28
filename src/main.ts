@@ -10,6 +10,8 @@ import { LEGACY_KEY, TEXT_LAYOUT_REV, TEXT_LAYOUT_REV_KEY } from './constants';
 import { state } from './state';
 import { $, toast } from './utils';
 import { openDB, loadSettings } from './db';
+import { migrateLocalStorageToIndexedDB } from './storage-migration';
+import { formatBytes, requestPersistentStorage } from './storage-diagnostics';
 import { defaultModel } from './model';
 import { allModelElements } from './page-model';
 import { loadAuto, resetHistory, resetHistoryWithSave, updateUndoRedoButtons, scheduleCommit } from './history';
@@ -58,6 +60,12 @@ async function boot(): Promise<void> {
     registerOffline();
     state.settings = loadSettings();
     await openDB();
+    const migration = await migrateLocalStorageToIndexedDB();
+    if (migration.migrated && migration.removed) {
+        toast(`已将 ${formatBytes(migration.bytes)} 旧版本地存档无损迁移到 IndexedDB`, 'success');
+    } else if (migration.error && !migration.migrated) {
+        toast('旧版本地存档迁移未完成，原数据已保留：' + (migration.error as Error).message, 'error');
+    }
     await initCustomFonts();
     const hadLegacy = !!localStorage.getItem(LEGACY_KEY);
     const loaded = await loadAuto();
@@ -146,8 +154,16 @@ async function boot(): Promise<void> {
             requestAnimationFrame(() => { roQueued = false; syncTransform(); });
         }).observe($('viewport'));
     }
-    window.addEventListener('beforeunload', () => flushProjectSave());
+    // 急写兜底：beforeunload / pagehide / 切后台都可能打断异步落盘，统一去重后立即保存
+    const emergencyFlush = (): void => { void flushProjectSave(); };
+    window.addEventListener('beforeunload', emergencyFlush);
+    window.addEventListener('pagehide', emergencyFlush);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') emergencyFlush();
+    });
     setTimeout(() => { void renderProjectPanels(); }, 300);
+    // 启动空闲时静默申请持久存储优先级，避免浏览器在空间紧张时优先清理本站数据
+    setTimeout(() => { void requestPersistentStorage(); }, 1500);
 }
 
 function safeBoot(): void {
