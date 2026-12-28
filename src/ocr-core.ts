@@ -79,13 +79,33 @@ export interface OcrStructuredLine {
     entries: { id: number; origIdx: number; order: number; text: string; score: number; dropped: boolean }[];
 }
 export interface OcrParagraph { groupIndex: number; text: string; }
+/** 表格网格线段：pos 为线条坐标（横线 y / 竖线 x），start/end 为线段起止（原图像素坐标） */
+export interface GridLineSegment {
+    pos: number;
+    start: number;
+    end: number;
+}
+export interface TableGridLines {
+    hLines: number[];
+    vLines: number[];
+    hSegments: GridLineSegment[];
+    vSegments: GridLineSegment[];
+}
 export interface OcrTableCell {
     text: string;
     origIdx: number;
     row: number;
     col: number;
+    /** 跨列数（锚点单元格有效，默认 1） */
     colSpan: number;
+    /** 跨行数（锚点单元格有效；缺省视为 1，兼容旧数据） */
+    rowSpan?: number;
     hidden: boolean;
+    /** 被合并覆盖格所属锚点坐标（锚点自身为空） */
+    anchorRow?: number;
+    anchorCol?: number;
+    /** 采样得到的单元格底色（近白色不填，交给表格主题） */
+    bgColor?: string;
 }
 export interface OcrTableResult {
     method: 'bordered' | 'borderless';
@@ -97,6 +117,11 @@ export interface OcrTableResult {
     csvText: string;
     mdTable: string;
     filledCount: number;
+    /** 推断出的表头行数（0 或 1；缺省由导入端按首行特征推断） */
+    headerRows?: number;
+    /** 有线表的实际横/竖线段（含分段），用于预览与结构校验 */
+    hSegments?: GridLineSegment[];
+    vSegments?: GridLineSegment[];
 }
 export interface OcrHybridBlock {
     type: 'text' | 'table';
@@ -108,6 +133,8 @@ export interface OcrPostResult {
     columns: OcrRecItem[][];
     colDividers: number[];
     tableResult: OcrTableResult | null;
+    /** 单图可检出多个表格区块（无线表多段行带 / 有线表单表）；tableResult 为其中第一个 */
+    tableResults?: OcrTableResult[];
     orderedItems: OcrRecItem[];
     paragraphs: OcrParagraph[];
     structuredLines: OcrStructuredLine[];
@@ -1372,10 +1399,52 @@ export function clusterCoords1D(vals: number[], tol = 8): number[] {
     return groups.map(g => g.reduce((a, b) => a + b, 0) / g.length);
 }
 
-/** 游程形态学线检测：暗像素掩码上提取长水平/垂直游程并 1D 容差聚类；支持小倾角纠偏采样与实心色块过滤 */
+interface RawLineRun { pos: number; start: number; end: number; }
+
+/** 将同方向游程按位置聚类为线条坐标，并把同一线条上重叠/邻近的区间合并为带起止端点的线段 */
+function clusterLineRuns(raw: RawLineRun[], posTol: number, joinTol: number): { positions: number[]; segments: RawLineRun[] } {
+    if (!raw.length) return { positions: [], segments: [] };
+    const sorted = raw.slice().sort((a, b) => a.pos - b.pos || a.start - b.start);
+    const groups: RawLineRun[][] = [];
+    let cur: RawLineRun[] = [sorted[0]];
+    for (let i = 1; i < sorted.length; i++) {
+        // 与相邻游程比较，避免容差链式漂移把多条细线并成一条
+        if (sorted[i].pos - sorted[i - 1].pos > posTol) { groups.push(cur); cur = []; }
+        cur.push(sorted[i]);
+    }
+    groups.push(cur);
+    const positions: number[] = [];
+    const segments: RawLineRun[] = [];
+    for (const g of groups) {
+        let wSum = 0, pSum = 0;
+        for (const r of g) { const w = r.end - r.start + 1; wSum += w; pSum += r.pos * w; }
+        const pos = pSum / Math.max(1, wSum);
+        positions.push(pos);
+        const ivs = g.map(r => [r.start, r.end] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        let [cs, ce] = ivs[0];
+        for (let i = 1; i < ivs.length; i++) {
+            const [s, e] = ivs[i];
+            if (s <= ce + 1 + joinTol) { if (e > ce) ce = e; }
+            else { segments.push({ pos, start: cs, end: ce }); cs = s; ce = e; }
+        }
+        segments.push({ pos, start: cs, end: ce });
+    }
+    return { positions, segments };
+}
+
+function nearAnyValue(v: number, sorted: number[], tol: number): boolean {
+    for (let i = 0; i < sorted.length; i++) if (Math.abs(sorted[i] - v) <= tol) return true;
+    return false;
+}
+
+/**
+ * 游程形态学线检测：暗像素掩码上提取全部横/竖游程并聚类为带起止端点的线段。
+ * 支持 1px 浅灰细线（亮度 238~251）与分段竖线（简历表单内部竖线被通栏标题打断），
+ * 并用“端点落在正交线条上 / 长度占比”校验剔除文字笔画造成的伪线段。
+ */
 export function detectTableGridLinesPixels(
     rgba: Uint8ClampedArray, origW: number, origH: number, maxDim = 960, skewDeg = 0
-): { hLines: number[]; vLines: number[] } {
+): TableGridLines {
     const scale = Math.min(1, maxDim / Math.max(origW, origH));
     const sw = Math.max(2, Math.round(origW * scale)), sh = Math.max(2, Math.round(origH * scale));
     // 原图缩略亮度：区域最小亮度下采样保留 1px 浅灰细边框；小倾角时沿纠偏方向采样
@@ -1423,26 +1492,28 @@ export function detectTableGridLinesPixels(
             }
         }
     }
-    const rad = 3;
+    // 暗像素掩码：强暗像素直接入掩码；浅灰像素按正交方向单侧邻域对比（不含中心）判定，
+    // 既能稳定检出亮度 238~251 的 1px 细线，也能识别白色→灰色标题带的分界行
     const dark = new Uint8Array(sw * sh);
     for (let y = 0; y < sh; y++) {
         const row = y * sw;
         for (let x = 0; x < sw; x++) {
             const lum = lumMap[row + x];
             if (lum < 175) { dark[row + x] = 1; continue; }
-            if (lum >= 245) continue;
-            let hSum = 0, hCnt = 0, vSum = 0, vCnt = 0;
-            for (let d = -rad; d <= rad; d++) {
-                const nx = x + d;
-                if (nx >= 0 && nx < sw) { hSum += lumMap[row + nx]; hCnt++; }
-                const ny = y + d;
-                if (ny >= 0 && ny < sh) { vSum += lumMap[ny * sw + x]; vCnt++; }
+            if (lum >= 252) continue;
+            let up = 0, dn = 0, lf = 0, rt = 0, upN = 0, dnN = 0, lfN = 0, rtN = 0;
+            for (let d = 1; d <= 3; d++) {
+                if (y - d >= 0) { up += lumMap[(y - d) * sw + x]; upN++; }
+                if (y + d < sh) { dn += lumMap[(y + d) * sw + x]; dnN++; }
+                if (x - d >= 0) { lf += lumMap[row + x - d]; lfN++; }
+                if (x + d < sw) { rt += lumMap[row + x + d]; rtN++; }
             }
-            const hMean = hSum / Math.max(1, hCnt), vMean = vSum / Math.max(1, vCnt);
-            if (hMean - lum > 18 || vMean - lum > 18) dark[row + x] = 1;
+            const hc = Math.max(upN ? up / upN : 255, dnN ? dn / dnN : 255) - lum;
+            const vc = Math.max(lfN ? lf / lfN : 255, rtN ? rt / rtN : 255) - lum;
+            if (hc > 6 || vc > 6) dark[row + x] = 1;
         }
     }
-    // 填充横线与竖线交叉处被邻域均值抵消的 ≤2px 断点，避免交叉点斩断长游程
+    // 填充横线与竖线交叉处被邻域对比抵消的 ≤2px 断点，避免交叉点斩断长游程
     const src = dark.slice();
     for (let y = 0; y < sh; y++) {
         const row = y * sw;
@@ -1460,7 +1531,6 @@ export function detectTableGridLinesPixels(
         }
     }
 
-    const minHRun = Math.max(80, Math.round(sw * 0.32));
     // 线条最大厚度（下采样坐标）：实心深色表头/图片色块厚度远大于此值，避免被逐行扫成密集网格线
     const maxLineThick = Math.max(4, Math.round(8 * scale));
     const thicknessV = (x: number, y: number): number => {
@@ -1475,103 +1545,386 @@ export function detectTableGridLinesPixels(
         for (let xx = x + 1; xx < sw && dark[y * sw + xx]; xx++) t++;
         return t;
     };
-    const hRawYs: number[] = [];
+    const minHRun = Math.max(24, Math.round(sw * 0.04));
+    const minVRun = Math.max(12, Math.round(sh * 0.02));
+    // 逐行/逐列扫描全部游程（而非仅最长一条）；厚度采样取最小值，避免采样点落在正交线交叉处误杀分段线
+    const hRaw: RawLineRun[] = [];
     for (let y = 0; y < sh; y++) {
-        let run = 0, maxRun = 0, runStart = 0, bestStart = 0, bestEnd = 0;
         const row = y * sw;
-        for (let x = 0; x < sw; x++) {
-            if (dark[row + x]) {
-                if (run === 0) runStart = x;
-                run++;
-                if (run > maxRun) { maxRun = run; bestStart = runStart; bestEnd = x; }
-            } else run = 0;
+        let x = 0;
+        while (x < sw) {
+            if (!dark[row + x]) { x++; continue; }
+            const start = x;
+            while (x < sw && dark[row + x]) x++;
+            const end = x - 1;
+            if (end - start + 1 < minHRun) continue;
+            let minThick = Infinity;
+            for (let k = 0; k < 5; k++) {
+                const t = thicknessV(Math.round(start + (end - start) * k / 4), y);
+                if (t < minThick) minThick = t;
+            }
+            if (minThick <= maxLineThick) hRaw.push({ pos: y, start, end });
         }
-        if (maxRun < minHRun) continue;
-        const samples: number[] = [];
-        for (let k = 0; k < 5; k++) {
-            const xx = Math.round(bestStart + (bestEnd - bestStart) * k / 4);
-            samples.push(thicknessV(xx, y));
-        }
-        samples.sort((a, b) => a - b);
-        if (samples[2] <= maxLineThick) hRawYs.push(y / scale);
     }
-    const minVRun = Math.max(60, Math.round(sh * 0.20));
-    const vRawXs: number[] = [];
+    const vRaw: RawLineRun[] = [];
     for (let x = 0; x < sw; x++) {
-        let run = 0, maxRun = 0, runStart = 0, bestStart = 0, bestEnd = 0;
-        for (let y = 0; y < sh; y++) {
-            if (dark[y * sw + x]) {
-                if (run === 0) runStart = y;
-                run++;
-                if (run > maxRun) { maxRun = run; bestStart = runStart; bestEnd = y; }
-            } else run = 0;
+        let y = 0;
+        while (y < sh) {
+            if (!dark[y * sw + x]) { y++; continue; }
+            const start = y;
+            while (y < sh && dark[y * sw + x]) y++;
+            const end = y - 1;
+            if (end - start + 1 < minVRun) continue;
+            let minThick = Infinity;
+            for (let k = 0; k < 5; k++) {
+                const t = thicknessH(x, Math.round(start + (end - start) * k / 4));
+                if (t < minThick) minThick = t;
+            }
+            if (minThick <= maxLineThick) vRaw.push({ pos: x, start, end });
         }
-        if (maxRun < minVRun) continue;
-        const samples: number[] = [];
-        for (let k = 0; k < 5; k++) {
-            const yy = Math.round(bestStart + (bestEnd - bestStart) * k / 4);
-            samples.push(thicknessH(x, yy));
-        }
-        samples.sort((a, b) => a - b);
-        if (samples[2] <= maxLineThick) vRawXs.push(x / scale);
     }
-    return { hLines: clusterCoords1D(hRawYs, 10), vLines: clusterCoords1D(vRawXs, 10) };
+    const posTol = Math.max(2, Math.round(3 * scale));
+    const joinTol = Math.max(2, Math.round(4 * scale));
+    const hCl = clusterLineRuns(hRaw, posTol, joinTol);
+    const vCl = clusterLineRuns(vRaw, posTol, joinTol);
+    const snapTol = Math.max(2, Math.round(4 * scale));
+    // 竖线校验：两端都必须落在强横线（≥ 图宽 15%）上，剔除标题/正文的竖笔画
+    const strongHPos: number[] = [];
+    for (const s of hCl.segments) {
+        if (s.end - s.start + 1 >= Math.max(sw * 0.15, 30) && !strongHPos.some(p => Math.abs(p - s.pos) < 1e-6)) strongHPos.push(s.pos);
+    }
+    const vValid = vCl.segments.filter(s => nearAnyValue(s.start, strongHPos, snapTol) && nearAnyValue(s.end, strongHPos, snapTol));
+    const vValidPos: number[] = [];
+    for (const s of vValid) if (!vValidPos.some(p => Math.abs(p - s.pos) < 1e-6)) vValidPos.push(s.pos);
+    const frameW = vValidPos.length >= 2 ? Math.max(...vValidPos) - Math.min(...vValidPos) : sw;
+    // 横线校验：两端都落在有效竖线上，或长度 ≥ 表格宽度 25%，剔除文字横笔画
+    const hValid = hCl.segments.filter(s =>
+        (nearAnyValue(s.start, vValidPos, snapTol) && nearAnyValue(s.end, vValidPos, snapTol))
+        || (s.end - s.start + 1) >= frameW * 0.25);
+    const hValidPos: number[] = [];
+    for (const s of hValid) if (!hValidPos.some(p => Math.abs(p - s.pos) < 1e-6)) hValidPos.push(s.pos);
+    // 严格校验失败时回退为未校验的原始线段，保持旧版宽松行为（交由无线表兜底）
+    const useValid = hValidPos.length >= 3 && vValidPos.length >= 3;
+    const hSegs = useValid ? hValid : hCl.segments;
+    const vSegs = useValid ? vValid : vCl.segments;
+    const toOrig = (s: RawLineRun): GridLineSegment => ({
+        pos: s.pos / scale,
+        start: s.start / scale,
+        end: (s.end + 1) / scale
+    });
+    const hSegments = hSegs.map(toOrig);
+    const vSegments = vSegs.map(toOrig);
+    const uniqSorted = (vals: number[]): number[] => {
+        const sorted = vals.slice().sort((a, b) => a - b);
+        const out: number[] = [];
+        for (const v of sorted) if (!out.length || v - out[out.length - 1] > 1e-6) out.push(v);
+        return out;
+    };
+    return {
+        hLines: uniqSorted(hSegments.map(s => s.pos)),
+        vLines: uniqSorted(vSegments.map(s => s.pos)),
+        hSegments,
+        vSegments
+    };
 }
 
-/** 双策略表格识别：有线表游程线检测 + 无线表投影谷值回退；支持跨列合并与 CSV/Markdown */
-export function recognizeTableStructure(
-    rgba: Uint8ClampedArray | undefined, origW: number, origH: number, items: OcrRecItem[],
-    skewDeg = 0
-): OcrTableResult | null {
-    if (items.length < 4 || origW <= 0 || origH <= 0) return null;
-    const lines = rgba ? detectTableGridLinesPixels(rgba, origW, origH, 960, skewDeg) : { hLines: [], vLines: [] };
-    let method: OcrTableResult['method'] = 'bordered';
-    let rowYs = lines.hLines, colXs = lines.vLines;
-    if (lines.hLines.length < 3 || lines.vLines.length < 3) {
-        method = 'borderless';
-        const allRows = clusterIntoLines(items, 0.45);
-        if (allRows.length < 3) return null;
-        // 先按连续多行文本带划分候选表格区，剔除跨全宽标题/备注行后再做列投影
-        const isRowCandidate = (ln: { items: OcrRecItem[] }): boolean =>
-            ln.items.length >= 2
-            && Math.max(...ln.items.map(it => (it.rx1 || 0) - (it.rx0 || 0))) < origW * 0.78;
-        let bestStart = -1, bestLen = 0, curStart = -1, curLen = 0;
-        allRows.forEach((ln, i) => {
-            if (isRowCandidate(ln)) {
-                if (curStart < 0) { curStart = i; curLen = 0; }
-                curLen++;
-                if (curLen > bestLen) { bestLen = curLen; bestStart = curStart; }
-            } else { curStart = -1; curLen = 0; }
-        });
-        if (bestLen < 3) return null;
-        const rows = allRows.slice(bestStart, bestStart + bestLen);
-        const tableItems = rows.flatMap(r => r.items);
-        const bins = 200, scale = bins / origW;
-        const occ = new Int32Array(bins);
-        for (const it of tableItems) {
-            const b0 = Math.max(0, Math.floor((it.rx0 || 0) * scale));
-            const b1 = Math.min(bins - 1, Math.ceil((it.rx1 || 0) * scale));
-            for (let b = b0; b <= b1; b++) occ[b]++;
+/** 单元格文字整理：折叠 CJK 字符之间的空白（如换行标签“所学专业”+“课 程”→“所学专业课程”） */
+function normalizeCellText(text: string): string {
+    return text.replace(/([\u4e00-\u9fff])[\s\u3000]+(?=[\u4e00-\u9fff])/g, '$1').trim();
+}
+
+/** 单元格背景采样：取区域内出现次数最多的颜色；近白色返回 undefined（交给表格主题） */
+function sampleCellBg(
+    rgba: Uint8ClampedArray, sw: number, sh: number, x0: number, y0: number, x1: number, y1: number
+): string | undefined {
+    const ix0 = Math.max(0, Math.floor(x0 + 1)), iy0 = Math.max(0, Math.floor(y0 + 1));
+    const ix1 = Math.min(sw - 1, Math.ceil(x1 - 2)), iy1 = Math.min(sh - 1, Math.ceil(y1 - 2));
+    if (ix1 - ix0 < 2 || iy1 - iy0 < 2) return undefined;
+    const area = (ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+    const step = Math.max(1, Math.floor(Math.sqrt(area / 600)));
+    const counts = new Map<number, number>();
+    let best = -1, bestN = 0;
+    for (let y = iy0; y <= iy1; y += step) {
+        for (let x = ix0; x <= ix1; x += step) {
+            const i = (y * sw + x) * 4;
+            // 5bit/通道量化，容忍压缩噪点
+            const key = ((rgba[i] >> 3) << 10) | ((rgba[i + 1] >> 3) << 5) | (rgba[i + 2] >> 3);
+            const n = (counts.get(key) || 0) + 1;
+            counts.set(key, n);
+            if (n > bestN) { bestN = n; best = key; }
         }
-        const cuts: number[] = [];
-        let start = -1;
-        for (let b = 0; b < bins; b++) {
-            if (occ[b] === 0) { if (start === -1) start = b; }
-            else if (start !== -1) {
-                // 忽略首尾页边空白，仅内部谷值作为列分隔
-                if (start > 0 && b < bins && b - start >= 3) cuts.push(((start + b) * 0.5) / scale);
-                start = -1;
+    }
+    if (best < 0) return undefined;
+    // 二次采样取胜出桶的真实均值色，避免量化中心偏亮
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let y = iy0; y <= iy1; y += step) {
+        for (let x = ix0; x <= ix1; x += step) {
+            const i = (y * sw + x) * 4;
+            const key = ((rgba[i] >> 3) << 10) | ((rgba[i + 1] >> 3) << 5) | (rgba[i + 2] >> 3);
+            if (key !== best) continue;
+            r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; n++;
+        }
+    }
+    if (!n) return undefined;
+    r /= n; g /= n; b /= n;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    return lum >= 249 ? undefined : rgbToHex(r, g, b);
+}
+
+/** 表头行推断：首行通栏标题 / 首行底色明显深于其余行 / 首行字高显著大于数据行，才视为表头（不再硬编码 1） */
+function inferTableHeaderRows(
+    matrix: OcrTableCell[][], nRows: number, nCols: number, rowYs: number[], items: OcrRecItem[]
+): number {
+    if (nRows < 2) return 0;
+    // 1) 首行为通栏标题（单个跨全表单元格）
+    const visible0 = matrix[0].filter(c => !c.hidden);
+    if (nCols >= 2 && visible0.length === 1 && (visible0[0].colSpan || 1) >= nCols && visible0[0].text) return 1;
+    // 2) 首行底色明显深于其余行（未采样到底色按白色 255 计）
+    const rowLum = (ri: number): number | null => {
+        const lums: number[] = [];
+        for (let c = 0; c < nCols; c++) {
+            const cell = matrix[ri][c];
+            if (cell.hidden) continue;
+            const m = cell.bgColor ? /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(cell.bgColor) : null;
+            lums.push(m ? 0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16) : 255);
+        }
+        if (!lums.length) return null;
+        lums.sort((a, b) => a - b);
+        return lums[Math.floor(lums.length / 2)];
+    };
+    const firstLum = rowLum(0);
+    const restLums: number[] = [];
+    for (let r = 1; r < nRows; r++) { const l = rowLum(r); if (l !== null) restLums.push(l); }
+    if (firstLum !== null && restLums.length) {
+        restLums.sort((a, b) => a - b);
+        if (restLums[Math.floor(restLums.length / 2)] - firstLum >= 12) return 1;
+    }
+    // 3) 首行字高显著大于其余数据行
+    const bandOf = (bands: number[], v: number): number => {
+        for (let i = 0; i < bands.length - 1; i++) if (v >= bands[i] && v <= bands[i + 1]) return i;
+        return -1;
+    };
+    const heights: number[][] = Array.from({ length: nRows }, () => []);
+    for (const it of items) {
+        const r = bandOf(rowYs, it.rcy ?? 0);
+        const h = it.rectH ?? it.h ?? 0;
+        if (r >= 0 && h > 0) heights[r].push(h);
+    }
+    const med = (a: number[]): number => {
+        if (!a.length) return 0;
+        const s = a.slice().sort((x, y) => x - y);
+        return s[Math.floor(s.length / 2)];
+    };
+    const h0 = med(heights[0]);
+    const rest: number[] = [];
+    for (let r = 1; r < nRows; r++) rest.push(...heights[r]);
+    const hRest = med(rest);
+    return h0 > 0 && hRest > 0 && h0 >= hRest * 1.18 ? 1 : 0;
+}
+
+function finalizeTable(
+    method: OcrTableResult['method'], nRows: number, nCols: number, rowYs: number[], colXs: number[],
+    matrix: OcrTableCell[][], filledCount: number, headerRows: number,
+    hSegments?: GridLineSegment[], vSegments?: GridLineSegment[]
+): OcrTableResult {
+    const csvText = '\uFEFF' + matrix.map(row =>
+        row.map(c => `"${(c.hidden ? '' : c.text).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const mdRows: string[] = [];
+    matrix.forEach((row, ri) => {
+        const vals = row.map(c => (c.hidden ? '' : c.text).replace(/\|/g, '\\|'));
+        mdRows.push(`| ${vals.join(' | ')} |`);
+        if (ri === 0) mdRows.push(`| ${vals.map(() => '---').join(' | ')} |`);
+    });
+    return {
+        method, nRows, nCols, rowYs, colXs, matrix, csvText, mdTable: mdRows.join('\n'), filledCount,
+        headerRows, hSegments, vSegments
+    };
+}
+
+/** 有线表：由带端点的横竖线段构建网格，并用并查集合并缺失分隔线的相邻格（还原 colSpan/rowSpan 与空网格） */
+function buildBorderedTable(
+    rgba: Uint8ClampedArray | undefined, origW: number, origH: number, items: OcrRecItem[], lines: TableGridLines
+): OcrTableResult | null {
+    const rowYs = lines.hLines.slice().sort((a, b) => a - b);
+    const colXs = lines.vLines.slice().sort((a, b) => a - b);
+    const nRows = rowYs.length - 1, nCols = colXs.length - 1;
+    if (nRows < 1 || nCols < 1) return null;
+    const posTol = Math.max(2, Math.min(8, Math.round(Math.min(origW, origH) * 0.008)));
+    const coverTol = Math.max(3, Math.min(12, Math.round(Math.min(origW, origH) * 0.012)));
+    // 线段按所在坐标归组，避免逐格重复扫描全部线段
+    const groupByPos = (bands: number[], segs: GridLineSegment[]): GridLineSegment[][] => {
+        const groups: GridLineSegment[][] = Array.from({ length: bands.length }, () => []);
+        for (const s of segs) {
+            let best = -1, bestD = Infinity;
+            for (let i = 0; i < bands.length; i++) {
+                const d = Math.abs(bands[i] - s.pos);
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            if (best >= 0 && bestD <= posTol) groups[best].push(s);
+        }
+        return groups;
+    };
+    const hByRow = groupByPos(rowYs, lines.hSegments);
+    const vByCol = groupByPos(colXs, lines.vSegments);
+    // 某条横/竖分隔线是否完整覆盖对应基本格边界
+    const hasH = (ri: number, ci: number): boolean => {
+        const x0 = colXs[ci], x1 = colXs[ci + 1];
+        return hByRow[ri].some(s => s.start <= x0 + coverTol && s.end >= x1 - coverTol);
+    };
+    const hasV = (ci: number, ri: number): boolean => {
+        const y0 = rowYs[ri], y1 = rowYs[ri + 1];
+        return vByCol[ci].some(s => s.start <= y0 + coverTol && s.end >= y1 - coverTol);
+    };
+    // 并查集：相邻基本格之间没有分隔线段 → 合并为同一真实单元格
+    const total = nRows * nCols;
+    const parent = new Int32Array(total);
+    for (let i = 0; i < total; i++) parent[i] = i;
+    const find = (a: number): number => {
+        let r = a;
+        while (parent[r] !== r) r = parent[r];
+        while (parent[a] !== r) { const next = parent[a]; parent[a] = r; a = next; }
+        return r;
+    };
+    const union = (a: number, b: number): void => {
+        const ra = find(a), rb = find(b);
+        if (ra !== rb) parent[rb] = ra;
+    };
+    for (let r = 0; r < nRows; r++) {
+        for (let c = 0; c < nCols; c++) {
+            const id = r * nCols + c;
+            if (c + 1 < nCols && !hasV(c + 1, r)) union(id, id + 1);
+            if (r + 1 < nRows && !hasH(r + 1, c)) union(id, id + nCols);
+        }
+    }
+    // OCR 项按中心点落入的基本格归组（合并格内文字随后按锚点矩形聚合）
+    const cellItems: OcrRecItem[][] = Array.from({ length: total }, () => []);
+    const bandIndex = (bands: number[], v: number): number => {
+        let lo = 0, hi = bands.length - 2;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (v < bands[mid]) hi = mid - 1;
+            else if (v > bands[mid + 1]) lo = mid + 1;
+            else return mid;
+        }
+        return -1;
+    };
+    for (const it of items) {
+        const cx = it.rcx ?? 0, cy = it.rcy ?? 0;
+        const r = bandIndex(rowYs, cy), c = bandIndex(colXs, cx);
+        if (r >= 0 && c >= 0) cellItems[r * nCols + c].push(it);
+    }
+    interface Comp { root: number; r0: number; c0: number; r1: number; c1: number; count: number; }
+    const compMap = new Map<number, Comp>();
+    for (let r = 0; r < nRows; r++) {
+        for (let c = 0; c < nCols; c++) {
+            const root = find(r * nCols + c);
+            const cp = compMap.get(root);
+            if (!cp) compMap.set(root, { root, r0: r, c0: c, r1: r, c1: c, count: 1 });
+            else {
+                cp.r0 = Math.min(cp.r0, r); cp.c0 = Math.min(cp.c0, c);
+                cp.r1 = Math.max(cp.r1, r); cp.c1 = Math.max(cp.c1, c);
+                cp.count++;
             }
         }
-        if (cuts.length < 1) return null;
-        colXs = [0, ...cuts, origW];
-        rowYs = [rows[0].y0 - 4];
-        for (let i = 0; i < rows.length - 1; i++) rowYs.push((rows[i].y1 + rows[i + 1].y0) * 0.5);
-        rowYs.push(rows[rows.length - 1].y1 + 4);
     }
+    const matrix: OcrTableCell[][] = Array.from({ length: nRows }, (_, ri) =>
+        Array.from({ length: nCols }, (_, ci) => ({
+            text: '', origIdx: -1, row: ri, col: ci, rowSpan: 1, colSpan: 1, hidden: false
+        })));
+    let filledCount = 0;
+    const setAnchor = (r0: number, c0: number, r1: number, c1: number, list: OcrRecItem[]): void => {
+        list.sort((a, b) => (a.ry0 || 0) - (b.ry0 || 0) || (a.rx0 || 0) - (b.rx0 || 0));
+        const text = normalizeCellText(list.reduce((acc, x) => smartJoin(acc, x.normText || ''), ''));
+        if (text) filledCount++;
+        const bg = rgba ? sampleCellBg(rgba, origW, origH, colXs[c0], rowYs[r0], colXs[c1 + 1], rowYs[r1 + 1]) : undefined;
+        const anchor = matrix[r0][c0];
+        anchor.text = text;
+        anchor.origIdx = list.length ? (list[0].origIdx ?? -1) : -1;
+        anchor.rowSpan = r1 - r0 + 1;
+        anchor.colSpan = c1 - c0 + 1;
+        anchor.hidden = false;
+        anchor.bgColor = bg;
+        anchor.anchorRow = undefined;
+        anchor.anchorCol = undefined;
+        for (let rr = r0; rr <= r1; rr++) {
+            for (let cc = c0; cc <= c1; cc++) {
+                if (rr === r0 && cc === c0) continue;
+                const covered = matrix[rr][cc];
+                covered.text = '';
+                covered.origIdx = -1;
+                covered.rowSpan = 1;
+                covered.colSpan = 1;
+                covered.hidden = true;
+                covered.anchorRow = r0;
+                covered.anchorCol = c0;
+                covered.bgColor = bg;
+            }
+        }
+    };
+    const comps = Array.from(compMap.values()).sort((a, b) => a.r0 - b.r0 || a.c0 - b.c0);
+    for (const cp of comps) {
+        const rows = cp.r1 - cp.r0 + 1, cols = cp.c1 - cp.c0 + 1;
+        if (cp.count !== rows * cols) {
+            // 非矩形合并区（L 形等无法用 rowSpan/colSpan 表达）：拆回基本格，保证结构合法
+            for (let rr = cp.r0; rr <= cp.r1; rr++) {
+                for (let cc = cp.c0; cc <= cp.c1; cc++) {
+                    if (find(rr * nCols + cc) !== cp.root) continue;
+                    setAnchor(rr, cc, rr, cc, cellItems[rr * nCols + cc].slice());
+                }
+            }
+            continue;
+        }
+        const compCells: { r: number; c: number; items: OcrRecItem[] }[] = [];
+        for (let rr = cp.r0; rr <= cp.r1; rr++) {
+            for (let cc = cp.c0; cc <= cp.c1; cc++) {
+                const list = cellItems[rr * nCols + cc];
+                if (list.length) compCells.push({ r: rr, c: cc, items: list });
+            }
+        }
+        // 兼容旧行为：整行合并但两段文字分置左右两端（页脚/合计行）时，按文字位置在最后一列切分
+        if (cp.r0 === cp.r1 && cols >= 4 && compCells.length === 2
+            && compCells[0].c <= cp.c0 + 1 && compCells[1].c === cp.c1) {
+            setAnchor(cp.r0, cp.c0, cp.r1, cp.c1 - 1, compCells[0].items.slice());
+            setAnchor(cp.r0, cp.c1, cp.r1, cp.c1, compCells[1].items.slice());
+        } else {
+            setAnchor(cp.r0, cp.c0, cp.r1, cp.c1, compCells.flatMap(x => x.items));
+        }
+    }
+    if (filledCount < 4) return null;
+    const headerRows = inferTableHeaderRows(matrix, nRows, nCols, rowYs, items);
+    return finalizeTable('bordered', nRows, nCols, rowYs, colXs, matrix, filledCount, headerRows, lines.hSegments, lines.vSegments);
+}
+
+/** 无线表：对一段连续多格行带做列投影谷值切列，生成单个表格结果 */
+function buildBorderlessBand(
+    origW: number, rows: { items: OcrRecItem[]; y0: number; y1: number }[], items: OcrRecItem[]
+): OcrTableResult | null {
+    if (rows.length < 3) return null;
+    const tableItems = rows.flatMap(r => r.items);
+    const bins = 200, scale = bins / origW;
+    const occ = new Int32Array(bins);
+    for (const it of tableItems) {
+        const b0 = Math.max(0, Math.floor((it.rx0 || 0) * scale));
+        const b1 = Math.min(bins - 1, Math.ceil((it.rx1 || 0) * scale));
+        for (let b = b0; b <= b1; b++) occ[b]++;
+    }
+    const cuts: number[] = [];
+    let start = -1;
+    for (let b = 0; b < bins; b++) {
+        if (occ[b] === 0) { if (start === -1) start = b; }
+        else if (start !== -1) {
+            // 忽略首尾页边空白，仅内部谷值作为列分隔
+            if (start > 0 && b < bins && b - start >= 3) cuts.push(((start + b) * 0.5) / scale);
+            start = -1;
+        }
+    }
+    if (cuts.length < 1) return null;
+    const colXs = [0, ...cuts, origW];
+    const rowYs = [rows[0].y0 - 4];
+    for (let i = 0; i < rows.length - 1; i++) rowYs.push((rows[i].y1 + rows[i + 1].y0) * 0.5);
+    rowYs.push(rows[rows.length - 1].y1 + 4);
     const nRows = rowYs.length - 1, nCols = colXs.length - 1;
     if (nRows < 2 || nCols < 2) return null;
-
     const cells: OcrRecItem[][][] = Array.from({ length: nRows }, () =>
         Array.from({ length: nCols }, () => [] as OcrRecItem[]));
     for (const it of items) {
@@ -1585,75 +1938,136 @@ export function recognizeTableStructure(
     let filledCount = 0;
     const matrix: OcrTableCell[][] = cells.map((row, ri) => row.map((list, ci) => {
         list.sort((a, b) => (a.ry0 || 0) - (b.ry0 || 0) || (a.rx0 || 0) - (b.rx0 || 0));
-        const text = list.reduce((acc, x) => smartJoin(acc, x.normText || ''), '');
+        const text = normalizeCellText(list.reduce((acc, x) => smartJoin(acc, x.normText || ''), ''));
         if (text) filledCount++;
         return {
             text, origIdx: list.length ? (list[0].origIdx ?? -1) : -1,
-            row: ri, col: ci, colSpan: 1, hidden: false
+            row: ri, col: ci, rowSpan: 1, colSpan: 1, hidden: false
         };
     }));
-    if (method === 'bordered') {
-        for (let ri = 0; ri < nRows; ri++) {
-            const nonEmpty = matrix[ri].filter(c => c.text.length > 0);
-            // 页脚/汇总行文本中心可能落在第 1 列（左对齐短文本），允许 col <= 1
-            if (nonEmpty.length === 2 && nCols >= 4 && nonEmpty[0].col <= 1 && nonEmpty[1].col === nCols - 1) {
-                const src = matrix[ri][nonEmpty[0].col];
-                matrix[ri][0].text = src.text;
-                matrix[ri][0].origIdx = src.origIdx;
-                matrix[ri][0].colSpan = nCols - 1;
-                for (let ci = 1; ci < nCols - 1; ci++) matrix[ri][ci].hidden = true;
-            } else if (nonEmpty.length === 1 && nCols >= 3 && nonEmpty[0].col <= 1) {
-                const src = matrix[ri][nonEmpty[0].col];
-                matrix[ri][0].text = src.text;
-                matrix[ri][0].origIdx = src.origIdx;
-                matrix[ri][0].colSpan = nCols;
-                for (let ci = 1; ci < nCols; ci++) matrix[ri][ci].hidden = true;
+    for (let ri = 0; ri < nRows; ri++) {
+        const nonEmpty = matrix[ri].filter(c => c.text.length > 0);
+        // 页脚/汇总行文本中心可能落在第 1 列（左对齐短文本），允许 col <= 1
+        if (nonEmpty.length === 2 && nCols >= 4 && nonEmpty[0].col <= 1 && nonEmpty[1].col === nCols - 1) {
+            const src = matrix[ri][nonEmpty[0].col];
+            matrix[ri][0].text = src.text;
+            matrix[ri][0].origIdx = src.origIdx;
+            matrix[ri][0].colSpan = nCols - 1;
+            for (let ci = 1; ci < nCols - 1; ci++) {
+                matrix[ri][ci].hidden = true;
+                matrix[ri][ci].anchorRow = ri;
+                matrix[ri][ci].anchorCol = 0;
+            }
+        } else if (nonEmpty.length === 1 && nCols >= 3 && nonEmpty[0].col <= 1) {
+            const src = matrix[ri][nonEmpty[0].col];
+            matrix[ri][0].text = src.text;
+            matrix[ri][0].origIdx = src.origIdx;
+            matrix[ri][0].colSpan = nCols;
+            for (let ci = 1; ci < nCols; ci++) {
+                matrix[ri][ci].hidden = true;
+                matrix[ri][ci].anchorRow = ri;
+                matrix[ri][ci].anchorCol = 0;
             }
         }
     }
     if (filledCount < 4) return null;
-    const csvText = '\uFEFF' + matrix.map(row =>
-        row.map(c => `"${(c.hidden ? '' : c.text).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const mdRows: string[] = [];
-    matrix.forEach((row, ri) => {
-        const vals = row.map(c => (c.hidden ? '' : c.text).replace(/\|/g, '\\|'));
-        mdRows.push(`| ${vals.join(' | ')} |`);
-        if (ri === 0) mdRows.push(`| ${vals.map(() => '---').join(' | ')} |`);
+    const headerRows = inferTableHeaderRows(matrix, nRows, nCols, rowYs, items);
+    return finalizeTable('borderless', nRows, nCols, rowYs, colXs, matrix, filledCount, headerRows);
+}
+
+/** 无线表回退：提取所有连续多格行带（不再只取最长一段），每段独立投影成表，支持单图多表格区块 */
+function buildBorderlessTables(origW: number, items: OcrRecItem[]): OcrTableResult[] {
+    const allRows = clusterIntoLines(items, 0.45);
+    if (allRows.length < 3) return [];
+    // 跨全宽标题/备注行会打断行带，剔除后再按连续多格行带分段
+    const isRowCandidate = (ln: { items: OcrRecItem[] }): boolean =>
+        ln.items.length >= 2
+        && Math.max(...ln.items.map(it => (it.rx1 || 0) - (it.rx0 || 0))) < origW * 0.78;
+    const bands: { start: number; len: number }[] = [];
+    let curStart = -1, curLen = 0;
+    allRows.forEach((ln, i) => {
+        if (isRowCandidate(ln)) {
+            if (curStart < 0) { curStart = i; curLen = 0; }
+            curLen++;
+        } else {
+            if (curLen >= 3) bands.push({ start: curStart, len: curLen });
+            curStart = -1; curLen = 0;
+        }
     });
-    return { method, nRows, nCols, rowYs, colXs, matrix, csvText, mdTable: mdRows.join('\n'), filledCount };
+    if (curLen >= 3) bands.push({ start: curStart, len: curLen });
+    const out: OcrTableResult[] = [];
+    for (const b of bands) {
+        const table = buildBorderlessBand(origW, allRows.slice(b.start, b.start + b.len), items);
+        if (table) out.push(table);
+    }
+    return out;
+}
+
+/** 双策略表格识别（可多表）：有线表分段网格重建（并查集还原合并单元格）+ 无线表多段行带投影；结果按 Y 排序 */
+export function recognizeTableStructures(
+    rgba: Uint8ClampedArray | undefined, origW: number, origH: number, items: OcrRecItem[],
+    skewDeg = 0
+): OcrTableResult[] {
+    if (items.length < 4 || origW <= 0 || origH <= 0) return [];
+    if (rgba) {
+        const lines = detectTableGridLinesPixels(rgba, origW, origH, 960, skewDeg);
+        if (lines.hLines.length >= 3 && lines.vLines.length >= 3 && lines.hSegments.length && lines.vSegments.length) {
+            const table = buildBorderedTable(rgba, origW, origH, items, lines);
+            if (table) return [table];
+        }
+    }
+    return buildBorderlessTables(origW, items);
+}
+
+/** 双策略表格识别（兼容入口）：返回第一个/主表格 */
+export function recognizeTableStructure(
+    rgba: Uint8ClampedArray | undefined, origW: number, origH: number, items: OcrRecItem[], skewDeg = 0
+): OcrTableResult | null {
+    return recognizeTableStructures(rgba, origW, origH, items, skewDeg)[0] ?? null;
 }
 
 /**
- * 混合版面智能解析：按 Y 阅读顺序把自由文本行与内嵌表格融合为统一文档流，
- * 标题/日期/备注等表格外文字不再丢失，Markdown 同步输出内嵌表格。
+ * 混合版面智能解析：按 Y 阅读顺序把自由文本行与内嵌表格（可多张）融合为统一文档流，
+ * 标题/日期/备注等表格外文字不再丢失，Markdown 同步按序输出内嵌表格。
  */
 export function buildHybridDocument(
-    structuredLines: OcrStructuredLine[], tableResult: OcrTableResult | null, orderedItems: OcrRecItem[]
+    structuredLines: OcrStructuredLine[], tableResult: OcrTableResult | OcrTableResult[] | null | undefined,
+    orderedItems: OcrRecItem[]
 ): { blocks: OcrHybridBlock[]; markdown: string } {
     const blocks: OcrHybridBlock[] = [];
     // 预建 id → item 映射，消除逐行 orderedItems.find() 的 O(N²) 查找
     const itemById = new Map<number, OcrRecItem>();
     for (const it of orderedItems) if (!itemById.has(it.id)) itemById.set(it.id, it);
-    if (tableResult) {
-        const ty0 = tableResult.rowYs[0];
-        const ty1 = tableResult.rowYs[tableResult.nRows];
-        const tx0 = tableResult.colXs[0];
-        const tx1 = tableResult.colXs[tableResult.nCols];
-        const aboveLines: OcrStructuredLine[] = [];
-        const belowLines: OcrStructuredLine[] = [];
+    const tables = (Array.isArray(tableResult) ? tableResult : tableResult ? [tableResult] : [])
+        .filter((t): t is OcrTableResult => !!t && t.rowYs.length > 0 && t.colXs.length > 0)
+        .slice()
+        .sort((a, b) => a.rowYs[0] - b.rowYs[0]);
+    if (tables.length) {
+        // 每条自由文本行按 Y 归入：第一张表之前 / 相邻两表之间 / 最后一张表之后
+        const segments: OcrStructuredLine[][] = Array.from({ length: tables.length + 1 }, () => []);
         for (const ln of structuredLines) {
             const matched = ln.entries.map(en => itemById.get(en.id)).filter((x): x is OcrRecItem => !!x);
             if (!matched.length) continue;
             const ly = matched.reduce((s, it) => s + (it.rcy ?? 0), 0) / matched.length;
-            const insideX = matched.every(it => (it.rcx ?? 0) >= tx0 - 8 && (it.rcx ?? 0) <= tx1 + 8);
-            const insideY = ly >= ty0 - 6 && ly <= ty1 + 6;
-            if (insideX && insideY) continue;
-            if (ly < ty0) aboveLines.push(ln);
-            else belowLines.push(ln);
+            let inside = false;
+            let seg = 0;
+            for (let ti = 0; ti < tables.length; ti++) {
+                const t = tables[ti];
+                const tx0 = t.colXs[0], tx1 = t.colXs[t.nCols];
+                const ty0 = t.rowYs[0], ty1 = t.rowYs[t.nRows];
+                const insideX = matched.every(it => (it.rcx ?? 0) >= tx0 - 8 && (it.rcx ?? 0) <= tx1 + 8);
+                const insideY = ly >= ty0 - 6 && ly <= ty1 + 6;
+                if (insideX && insideY) { inside = true; break; }
+                if (ly > ty1) seg = ti + 1;
+            }
+            if (inside) continue;
+            segments[seg].push(ln);
         }
-        if (aboveLines.length) blocks.push({ type: 'text', lines: aboveLines });
-        blocks.push({ type: 'table', table: tableResult });
-        if (belowLines.length) blocks.push({ type: 'text', lines: belowLines });
+        for (let ti = 0; ti < tables.length; ti++) {
+            if (segments[ti].length) blocks.push({ type: 'text', lines: segments[ti] });
+            blocks.push({ type: 'table', table: tables[ti] });
+        }
+        if (segments[tables.length].length) blocks.push({ type: 'text', lines: segments[tables.length] });
     } else if (structuredLines.length) {
         blocks.push({ type: 'text', lines: structuredLines });
     }
@@ -1779,8 +2193,9 @@ export function postProcessOcr(
         }
         mdLines.push(p.text);
     }
-    const tableResult = recognizeTableStructure(rgba, origW, origH, deskewed, skewDeg);
-    const hybrid = buildHybridDocument(structuredLines, tableResult, orderedItems);
+    const tableResults = recognizeTableStructures(rgba, origW, origH, deskewed, skewDeg);
+    const tableResult = tableResults[0] ?? null;
+    const hybrid = buildHybridDocument(structuredLines, tableResults, orderedItems);
     const { entities, redacted } = extractEntities(plainText);
     const jsonObj = {
         model: `PP-OCRv6_${tier}`,
@@ -1789,8 +2204,11 @@ export function postProcessOcr(
         columns_detected: colResult.dividers.length + 1,
         table: tableResult ? {
             method: tableResult.method, rows: tableResult.nRows, cols: tableResult.nCols,
-            cells: tableResult.matrix.map(r => r.filter(c => !c.hidden).map(c => ({ text: c.text, colSpan: c.colSpan })))
+            cells: tableResult.matrix.map(r => r.filter(c => !c.hidden).map(c => ({
+                text: c.text, colSpan: c.colSpan, rowSpan: c.rowSpan || 1
+            })))
         } : null,
+        table_count: tableResults.length,
         entities,
         lines: orderedItems.map(it => ({
             order: it.order, text: it.normText,
@@ -1801,9 +2219,9 @@ export function postProcessOcr(
         }))
     };
     return {
-        skewDeg, columns: colResult.groups, colDividers: colResult.dividers, tableResult,
+        skewDeg, columns: colResult.groups, colDividers: colResult.dividers, tableResult, tableResults,
         orderedItems, paragraphs, structuredLines, hybridBlocks: hybrid.blocks, entities,
-        plainText, markdown: tableResult ? hybrid.markdown : mdLines.join('\n\n').trim(), redactedText: redacted,
+        plainText, markdown: tableResults.length ? hybrid.markdown : mdLines.join('\n\n').trim(), redactedText: redacted,
         jsonText: JSON.stringify(jsonObj, null, 2)
     };
 }
@@ -1940,20 +2358,77 @@ export function sampleTextStyle(rgba: Uint8ClampedArray, sw: number, sh: number,
     };
 }
 
+/** 多行段落视觉聚合：字号取单行中位数、颜色/底色取加权众数，避免用整段包围盒高度放大字号 */
+function aggregateParagraphVisual(
+    lineVisuals: OcrVisualStyle[], lineWeights: number[], fallback: OcrVisualStyle
+): OcrVisualStyle {
+    if (!lineVisuals.length) return fallback;
+    const sizes = lineVisuals.map(v => v.fontSize).sort((a, b) => a - b);
+    const fontSize = sizes[Math.floor(sizes.length / 2)];
+    const pickMode = (key: 'textColor' | 'bgColor'): string => {
+        const counts = new Map<string, number>();
+        for (let i = 0; i < lineVisuals.length; i++) {
+            const c = lineVisuals[i][key];
+            if (!/^#[0-9a-fA-F]{6}$/.test(c)) continue;
+            counts.set(c, (counts.get(c) || 0) + Math.max(1, lineWeights[i] || 1));
+        }
+        let best = fallback[key], bestN = -1;
+        counts.forEach((n, c) => { if (n > bestN) { bestN = n; best = c; } });
+        return best;
+    };
+    let boldWeight = 0, totalWeight = 0;
+    for (let i = 0; i < lineVisuals.length; i++) {
+        const w = Math.max(1, lineWeights[i] || 1);
+        totalWeight += w;
+        if (lineVisuals[i].fontWeight >= 700) boldWeight += w;
+    }
+    const densities = lineVisuals.map(v => v.inkDensity).sort((a, b) => a - b);
+    return {
+        textColor: pickMode('textColor'),
+        bgColor: pickMode('bgColor'),
+        fontSize: clamp(Math.round(fontSize), 6, 240),
+        fontWeight: boldWeight * 2 > totalWeight ? 700 : 400,
+        inkDensity: densities[Math.floor(densities.length / 2)] ?? fallback.inkDensity
+    };
+}
+
 /** 按 XY-Cut 分栏 + 行聚类 + 段落间距聚类为段落文本框区域 */
 export function clusterBoxesToParagraphs(
     items: OcrRecItem[], origW: number, origH: number, pp: OcrPostParams,
     rgba?: Uint8ClampedArray, postOverride?: OcrPostResult
 ): OcrParagraphRegion[] {
     const post = postOverride || postProcessOcr(items, origW, origH, pp, 'small', true);
-    const chunks: { text: string; entries: OcrStructuredLine['entries'] }[] = [];
+    interface Chunk {
+        text: string;
+        entries: OcrStructuredLine['entries'];
+        lineVisuals: OcrVisualStyle[];
+        lineWeights: number[];
+        lineCount: number;
+    }
+    const chunks: Chunk[] = [];
     for (const ln of post.structuredLines) {
+        const text = ln.entries.map(e => e.text).join(' ');
+        // 关键修复：逐“行”采样单行样式，绝不能用合并后的整段大包围盒高度估算字号
+        let lineVisual: OcrVisualStyle | null = null;
+        if (rgba) {
+            const lineItems = ln.entries.map(e => items[e.origIdx]).filter((it): it is OcrRecItem => !!it);
+            if (lineItems.length) {
+                const lbb = bboxOfQuad(lineItems.flatMap(it => it.unclipQuad));
+                const lquad = orderPointsClockwise([[lbb.x0, lbb.y0], [lbb.x1, lbb.y0], [lbb.x1, lbb.y1], [lbb.x0, lbb.y1]]);
+                lineVisual = sampleTextStyle(rgba, origW, origH, lquad);
+            }
+        }
         const last = chunks[chunks.length - 1];
         if (last && !ln.isNewPara) {
-            last.text = last.text ? smartJoin(last.text, ln.entries.map(e => e.text).join(' ')) : ln.entries.map(e => e.text).join(' ');
+            last.text = last.text ? smartJoin(last.text, text) : text;
             last.entries.push(...ln.entries);
+            if (lineVisual) { last.lineVisuals.push(lineVisual); last.lineWeights.push(text.length); }
+            last.lineCount++;
         } else {
-            chunks.push({ text: ln.entries.map(e => e.text).join(' '), entries: ln.entries.slice() });
+            chunks.push({
+                text, entries: ln.entries.slice(),
+                lineVisuals: lineVisual ? [lineVisual] : [], lineWeights: [text.length], lineCount: 1
+            });
         }
     }
     const out: OcrParagraphRegion[] = [];
@@ -1963,11 +2438,13 @@ export function clusterBoxesToParagraphs(
         const bb = bboxOfQuad(partItems.flatMap(it => it.unclipQuad));
         const quad = orderPointsClockwise([[bb.x0, bb.y0], [bb.x1, bb.y0], [bb.x1, bb.y1], [bb.x0, bb.y1]]);
         const angle = partItems.reduce((s, it) => s + it.angle, 0) / partItems.length;
-        const rowH = Math.max(1, bb.h / Math.max(1, partItems.length));
-        const visual = rgba ? sampleTextStyle(rgba, origW, origH, quad) : {
+        // 回退估算按“实际行数”均分高度，而非按文本框个数（一行多框时会把字号算小）
+        const rowH = Math.max(1, bb.h / Math.max(1, chunk.lineCount));
+        const fallback: OcrVisualStyle = {
             textColor: '#111827', bgColor: '#ffffff', fontSize: clamp(Math.round(rowH * 0.8), 8, 120),
-            fontWeight: 400 as const, inkDensity: 0.2
+            fontWeight: 400, inkDensity: 0.2
         };
+        const visual = rgba ? aggregateParagraphVisual(chunk.lineVisuals, chunk.lineWeights, fallback) : fallback;
         out.push({
             text: chunk.text, quad, bbox: bb, angle, visual,
             itemIndices: chunk.entries.map(e => e.origIdx).filter(i => i >= 0)

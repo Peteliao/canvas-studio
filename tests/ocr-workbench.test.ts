@@ -120,6 +120,108 @@ describe('OCR 工作台回归测试（fake DOM）', () => {
         expect(state.model.elements.length).toBe(2);
     });
 
+    it('importOcrTableOverlay 按独立 OCR 框还原表外文字，非画布导入保持等比缩放对齐', () => {
+        resetOcrState();
+        resetFakeDom(['toast']);
+        const visual = (fontSize: number) => ({ textColor: '#111827', bgColor: '#ffffff', fontSize, fontWeight: 400, inkDensity: 0.2 });
+        S.rec.items = [
+            makeRecItem({ id: 1, text: '姓名', origIdx: 0, unclipQuad: [[60, 105], [100, 105], [100, 125], [60, 125]], visual: visual(14) }),
+            makeRecItem({ id: 2, text: '张三', origIdx: 1, unclipQuad: [[150, 105], [200, 105], [200, 125], [150, 125]], visual: visual(14) }),
+            // 表格上方标题与下方备注（表外）
+            makeRecItem({ id: 3, text: '个人信息表', origIdx: 2, unclipQuad: [[60, 40], [200, 40], [200, 62], [60, 62]], visual: visual(20) }),
+            makeRecItem({ id: 4, text: '备注：仅用于登记', origIdx: 3, unclipQuad: [[60, 240], [220, 240], [220, 260], [60, 260]], visual: visual(16) })
+        ] as never;
+        const tr = {
+            method: 'bordered', nRows: 2, nCols: 2, rowYs: [100, 150, 200], colXs: [50, 250, 450],
+            headerRows: 0,
+            matrix: [
+                [
+                    { text: '姓名', origIdx: 0, row: 0, col: 0, colSpan: 1, rowSpan: 1, hidden: false },
+                    { text: '张三', origIdx: 1, row: 0, col: 1, colSpan: 1, rowSpan: 1, hidden: false }
+                ],
+                [
+                    { text: '', origIdx: -1, row: 1, col: 0, colSpan: 1, rowSpan: 1, hidden: false },
+                    { text: '', origIdx: -1, row: 1, col: 1, colSpan: 1, rowSpan: 1, hidden: false }
+                ]
+            ],
+            csvText: '', mdTable: '', filledCount: 2
+        };
+        S.post = {
+            skewDeg: 0, columns: [], colDividers: [], tableResult: tr, orderedItems: [
+                makeRecItem({ id: 1, origIdx: 0, rcx: 80, rcy: 115, order: 2 }),
+                makeRecItem({ id: 2, origIdx: 1, rcx: 175, rcy: 115, order: 3 }),
+                makeRecItem({ id: 3, origIdx: 2, rcx: 130, rcy: 51, order: 1 }),
+                makeRecItem({ id: 4, origIdx: 3, rcx: 140, rcy: 250, order: 4 })
+            ],
+            paragraphs: [], structuredLines: [], hybridBlocks: [], entities: [], plainText: '', markdown: '', redactedText: '', jsonText: '{}'
+        } as never;
+        S.paragraphs = []; // 即便段落列表为空，也应从独立 OCR 框还原表外文字
+        importOcrTableOverlay();
+        const tableEl = state.model.elements.find(e => e.type === 'table')!;
+        const texts = state.model.elements.filter(e => e.type === 'text');
+        // 表外文字保留半角化结果（toHalfWidth 将全角冒号转为半角）
+        expect(texts.map(e => e.text!.runs[0].text)).toEqual(['个人信息表', '备注:仅用于登记']);
+        // 表格保持像素宽高比 400:100 = 4:1（旧实现高度被画布限制时会被拉伸变形；宽高落盘保留 2 位小数）
+        expect(tableEl.w / tableEl.h).toBeCloseTo(4, 2);
+        const scale = tableEl.w / 400;
+        const [title, note] = texts;
+        // 表外文字与表格共用同一比例：标题在表格左上角上方 (40-100)*scale，备注在下方 (240-100)*scale
+        expect(title.x - tableEl.x).toBeCloseTo((60 - 50) * scale, 1);
+        expect(title.y - tableEl.y).toBeCloseTo((40 - 100) * scale, 1);
+        expect(note.y - tableEl.y).toBeCloseTo((240 - 100) * scale, 1);
+        expect(title.text!.fontSize).toBe(Math.max(8, Math.round(20 * scale)));
+        expect(note.text!.fontSize).toBe(Math.max(8, Math.round(16 * scale)));
+    });
+
+    it('importOcrTableOverlay 支持一次导入多个表格区块，表外文字仅还原一次', () => {
+        resetOcrState();
+        resetFakeDom(['toast']);
+        const visual = { textColor: '#111827', bgColor: '#ffffff', fontSize: 14, fontWeight: 400, inkDensity: 0.2 };
+        const mkTable = (y0: number, idx: number) => ({
+            method: 'bordered', nRows: 2, nCols: 2, rowYs: [y0, y0 + 30, y0 + 60], colXs: [50, 250, 450],
+            headerRows: 0,
+            matrix: [
+                [
+                    { text: `格${idx}`, origIdx: idx, row: 0, col: 0, colSpan: 1, rowSpan: 1, hidden: false },
+                    { text: '', origIdx: -1, row: 0, col: 1, colSpan: 1, rowSpan: 1, hidden: false }
+                ],
+                [
+                    { text: `格${idx + 1}`, origIdx: idx + 1, row: 1, col: 0, colSpan: 1, rowSpan: 1, hidden: false },
+                    { text: '', origIdx: -1, row: 1, col: 1, colSpan: 1, rowSpan: 1, hidden: false }
+                ]
+            ],
+            csvText: '', mdTable: '', filledCount: 2
+        });
+        S.rec.items = [
+            makeRecItem({ id: 1, text: '格0', origIdx: 0, unclipQuad: [[60, 105], [140, 105], [140, 125], [60, 125]], visual }),
+            makeRecItem({ id: 2, text: '格1', origIdx: 1, unclipQuad: [[60, 135], [140, 135], [140, 155], [60, 155]], visual }),
+            makeRecItem({ id: 3, text: '格2', origIdx: 2, unclipQuad: [[60, 305], [140, 305], [140, 325], [60, 325]], visual }),
+            makeRecItem({ id: 4, text: '格3', origIdx: 3, unclipQuad: [[60, 335], [140, 335], [140, 355], [60, 355]], visual }),
+            makeRecItem({ id: 5, text: '两表之间的说明', origIdx: 4, unclipQuad: [[60, 220], [200, 220], [200, 240], [60, 240]], visual })
+        ] as never;
+        S.post = {
+            skewDeg: 0, columns: [], colDividers: [],
+            tableResult: mkTable(100, 0), tableResults: [mkTable(100, 0), mkTable(300, 2)],
+            orderedItems: [
+                makeRecItem({ id: 1, origIdx: 0, rcx: 100, rcy: 115, order: 1 }),
+                makeRecItem({ id: 2, origIdx: 1, rcx: 100, rcy: 145, order: 2 }),
+                makeRecItem({ id: 5, origIdx: 4, rcx: 130, rcy: 230, order: 3 }),
+                makeRecItem({ id: 3, origIdx: 2, rcx: 100, rcy: 315, order: 4 }),
+                makeRecItem({ id: 4, origIdx: 3, rcx: 100, rcy: 345, order: 5 })
+            ],
+            paragraphs: [], structuredLines: [], hybridBlocks: [], entities: [], plainText: '', markdown: '', redactedText: '', jsonText: '{}'
+        } as never;
+        S.paragraphs = [];
+        importOcrTableOverlay();
+        const tableEls = state.model.elements.filter(e => e.type === 'table');
+        const textEls = state.model.elements.filter(e => e.type === 'text');
+        expect(tableEls).toHaveLength(2);
+        expect(textEls.map(e => e.text!.runs[0].text)).toEqual(['两表之间的说明']);
+        // 两张表共用同一比例并保持原始相对位置：表二 y - 表一 y ≈ (300-100)*scale
+        const scale = tableEls[0].w / 400;
+        expect(tableEls[1].y - tableEls[0].y).toBeCloseTo((300 - 100) * scale, 1);
+    });
+
     it('importOcrTextOverlay 与 buildCadCanvasElements 在 crop 与 imgEl.w !== natW 下比例正确', () => {
         resetOcrState();
         resetFakeDom(['toast']);

@@ -10,7 +10,7 @@ import { createTable, normalizeRatios } from './table-core';
 import { analyzeCadDrawing, cadAnnotationHitCount, cadStrongAnnotationCount, exportCadToDXF, exportCadToSVG, isRectEdgeLine } from './ocr-cad-core';
 import type { OcrCadResult } from './ocr-cad-core';
 import { round2, uid } from './utils';
-import type { OcrTableResult } from './ocr-core';
+import type { OcrTableCell, OcrTableResult } from './ocr-core';
 import type { TableSpec } from './types';
 import { putAsset } from './db';
 import { loadImage, toast } from './utils';
@@ -137,6 +137,12 @@ let probPreviewCache: {
 const resUrl = (rel: string): string => new URL(rel, document.baseURI).href;
 const elById = <T extends HTMLElement = HTMLElement>(id: string): T | null => document.getElementById(id) as T | null;
 const esc = (s: string): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** 当前识别结果中的全部表格区块（兼容只有单个 tableResult 的旧数据） */
+function allOcrTables(): OcrTableResult[] {
+    const list = w.post?.tableResults;
+    if (list && list.length) return list;
+    return w.post?.tableResult ? [w.post.tableResult] : [];
+}
 
 function log(msg: string): void {
     w.logs.unshift(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${msg}`);
@@ -922,7 +928,10 @@ function showSceneBadge(): void {
         if (pr) {
             const textCount = pr.hybridBlocks.filter(b => b.type === 'text').reduce((s, b) => s + (b.lines?.length || 0), 0);
             if (textCount) parts.push(`${textCount} 行文字`);
-            if (pr.tableResult) parts.push(`表格 ${pr.tableResult.nRows}×${pr.tableResult.nCols}`);
+            if (pr.tableResult) {
+                const n = pr.tableResults?.length || 1;
+                parts.push(n > 1 ? `${n} 个表格` : `表格 ${pr.tableResult.nRows}×${pr.tableResult.nCols}`);
+            }
             if (pr.colDividers.length) parts.push(`${pr.colDividers.length + 1} 栏`);
             if (w.det.tiles > 1) parts.push(`${w.det.tiles} 段长图`);
         }
@@ -1496,30 +1505,45 @@ function drawOcrPreview(): void {
             ctx.restore();
         }
     }
-    if (w.showTable && w.activeLayer === 'raw' && w.post?.tableResult) {
-        const tb = w.post.tableResult;
-        ctx.save(); ctx.strokeStyle = 'rgba(13,148,136,.85)'; ctx.lineWidth = 2;
-        tb.rowYs.forEach((y, ri) => {
-            ctx.beginPath(); ctx.moveTo(tb.colXs[0], y); ctx.lineTo(tb.colXs[tb.nCols], y); ctx.stroke();
-            if (ri < tb.nRows) {
-                const cy = (y + tb.rowYs[ri + 1]) / 2;
-                ctx.fillStyle = 'rgba(13,148,136,.9)';
-                ctx.fillRect(Math.max(0, tb.colXs[0] - 24), cy - 8, 21, 16);
-                ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillText(`R${ri + 1}`, Math.max(10.5, tb.colXs[0] - 13.5), cy);
+    if (w.showTable && w.activeLayer === 'raw' && w.post) {
+        const tables = allOcrTables();
+        if (tables.length) {
+            ctx.save();
+            for (const tb of tables) {
+                ctx.strokeStyle = 'rgba(13,148,136,.85)'; ctx.lineWidth = 2;
+                // 有线表按实际线段绘制（含分段竖线与跨行合并留白），无线表仍按整行/整列投影线绘制
+                const hSegs = tb.hSegments || [], vSegs = tb.vSegments || [];
+                if (hSegs.length) {
+                    for (const s of hSegs) { ctx.beginPath(); ctx.moveTo(s.start, s.pos); ctx.lineTo(s.end, s.pos); ctx.stroke(); }
+                } else {
+                    tb.rowYs.forEach(y => { ctx.beginPath(); ctx.moveTo(tb.colXs[0], y); ctx.lineTo(tb.colXs[tb.nCols], y); ctx.stroke(); });
+                }
+                if (vSegs.length) {
+                    for (const s of vSegs) { ctx.beginPath(); ctx.moveTo(s.pos, s.start); ctx.lineTo(s.pos, s.end); ctx.stroke(); }
+                } else {
+                    tb.colXs.forEach(x => { ctx.beginPath(); ctx.moveTo(x, tb.rowYs[0]); ctx.lineTo(x, tb.rowYs[tb.nRows]); ctx.stroke(); });
+                }
+                tb.rowYs.forEach((y, ri) => {
+                    if (ri < tb.nRows) {
+                        const cy = (y + tb.rowYs[ri + 1]) / 2;
+                        ctx.fillStyle = 'rgba(13,148,136,.9)';
+                        ctx.fillRect(Math.max(0, tb.colXs[0] - 24), cy - 8, 21, 16);
+                        ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                        ctx.fillText(`R${ri + 1}`, Math.max(10.5, tb.colXs[0] - 13.5), cy);
+                    }
+                });
+                tb.colXs.forEach((x, ci) => {
+                    if (ci < tb.nCols) {
+                        const cx = (x + tb.colXs[ci + 1]) / 2;
+                        ctx.fillStyle = 'rgba(13,148,136,.9)';
+                        ctx.fillRect(cx - 11, Math.max(0, tb.rowYs[0] - 19), 22, 16);
+                        ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                        ctx.fillText(`C${ci + 1}`, cx, Math.max(8, tb.rowYs[0] - 11));
+                    }
+                });
             }
-        });
-        tb.colXs.forEach((x, ci) => {
-            ctx.beginPath(); ctx.moveTo(x, tb.rowYs[0]); ctx.lineTo(x, tb.rowYs[tb.nRows]); ctx.stroke();
-            if (ci < tb.nCols) {
-                const cx = (x + tb.colXs[ci + 1]) / 2;
-                ctx.fillStyle = 'rgba(13,148,136,.9)';
-                ctx.fillRect(cx - 11, Math.max(0, tb.rowYs[0] - 19), 22, 16);
-                ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillText(`C${ci + 1}`, cx, Math.max(8, tb.rowYs[0] - 11));
-            }
-        });
-        ctx.restore();
+            ctx.restore();
+        }
     }
     if (w.showCad && w.activeLayer === 'raw' && w.cad) {
         const cad = w.cad;
@@ -1788,9 +1812,11 @@ function renderOcrResults(): void {
                     const tbody = document.createElement('tbody');
                     tr.matrix.forEach((row, ri) => {
                         const trEl = document.createElement('tr');
+                        const isHead = ri < (tr.headerRows ?? 0);
                         row.filter(c => !c.hidden).forEach(c => {
-                            const cell = document.createElement(ri === 0 ? 'th' : 'td');
+                            const cell = document.createElement(isHead ? 'th' : 'td');
                             if (c.colSpan > 1) cell.colSpan = c.colSpan;
+                            if ((c.rowSpan || 1) > 1) cell.rowSpan = c.rowSpan!;
                             cell.textContent = c.text || '';
                             if (c.origIdx >= 0) {
                                 cell.dataset.idx = String(c.origIdx);
@@ -1841,20 +1867,25 @@ function renderOcrResults(): void {
         if (w.outTab === 'table' && tableWrap) {
             tableWrap.classList.remove('hidden');
             out?.classList.add('hidden');
-            const tr = w.post?.tableResult;
-            if (!tr) {
+            const tables = allOcrTables();
+            if (!tables.length) {
                 tableWrap.innerHTML = '<div class="ocr-empty-hint">当前图片未检测到结构化表格，可点击「表格报表」样本体验</div>';
             } else {
-                const rowsHtml = tr.matrix.map((row, ri) => {
-                    const cellsHtml = row.filter(c => !c.hidden).map(c => {
-                        const tag = ri === 0 ? 'th' : 'td';
-                        const spanAttr = c.colSpan > 1 ? ` colspan="${c.colSpan}"` : '';
-                        const clickCls = c.origIdx >= 0 ? 'ocr-table-cell clickable' : 'ocr-table-cell';
-                        return `<${tag}${spanAttr} data-cell-idx="${c.origIdx}" class="${clickCls} ${ri === 0 ? 'head' : ''}">${esc(c.text || '')}</${tag}>`;
+                tableWrap.innerHTML = tables.map((tr, ti) => {
+                    const rowsHtml = tr.matrix.map((row, ri) => {
+                        const isHead = ri < (tr.headerRows ?? 0);
+                        const cellsHtml = row.filter(c => !c.hidden).map(c => {
+                            const tag = isHead ? 'th' : 'td';
+                            const spanAttr = (c.colSpan > 1 ? ` colspan="${c.colSpan}"` : '')
+                                + ((c.rowSpan || 1) > 1 ? ` rowspan="${c.rowSpan}"` : '');
+                            const clickCls = c.origIdx >= 0 ? 'ocr-table-cell clickable' : 'ocr-table-cell';
+                            return `<${tag}${spanAttr} data-cell-idx="${c.origIdx}" class="${clickCls} ${isHead ? 'head' : ''}">${esc(c.text || '')}</${tag}>`;
+                        }).join('');
+                        return `<tr>${cellsHtml}</tr>`;
                     }).join('');
-                    return `<tr>${cellsHtml}</tr>`;
+                    const cap = tables.length > 1 ? `表格 ${ti + 1}/${tables.length} · ` : '';
+                    return `<div class="ocr-table-meta"><span>${cap}识别方式: ${tr.method === 'bordered' ? '形态学线检测 (有线表)' : '投影聚类 (无线表)'}</span><span>${tr.nRows} 行 × ${tr.nCols} 列 · 点击单元格跳转</span></div><table class="ocr-table">${rowsHtml}</table>`;
                 }).join('');
-                tableWrap.innerHTML = `<div class="ocr-table-meta"><span>识别方式: ${tr.method === 'bordered' ? '形态学线检测 (有线表)' : '投影聚类 (无线表)'}</span><span>${tr.nRows} 行 × ${tr.nCols} 列 · 点击单元格跳转</span></div><table class="ocr-table">${rowsHtml}</table>`;
                 tableWrap.querySelectorAll<HTMLElement>('[data-cell-idx]').forEach(td => {
                     td.addEventListener('click', () => focusOcrBox(Number(td.dataset.cellIdx)));
                 });
@@ -1863,9 +1894,10 @@ function renderOcrResults(): void {
             tableWrap?.classList.add('hidden');
             out?.classList.remove('hidden');
             if (out) {
+                const tables = allOcrTables();
                 out.textContent = w.outTab === 'text' ? (w.post?.plainText || '(无文本)')
                     : w.outTab === 'md' ? (w.post?.markdown || '(无内容)')
-                    : w.outTab === 'csv' ? (w.post?.tableResult ? w.post.tableResult.csvText.replace(/^\uFEFF/, '') : '(未检测到表格)')
+                    : w.outTab === 'csv' ? (tables.length ? tables.map(t => t.csvText.replace(/^\uFEFF/, '')).join('\n\n') : '(未检测到表格)')
                     : w.outTab === 'redact' ? (w.post?.redactedText || '(无内容)')
                     : (w.post?.jsonText || '{}');
             }
@@ -2015,15 +2047,40 @@ export function importOcrTextOverlay(): void {
     toast(`已叠加 ${created.length} 个原生可编辑文本图层，Ctrl+Z 可整体撤销`, 'success');
 }
 
-/** OCR 表格结构 → 原生可编辑 TableSpec（保留列宽/行高占比、跨列合并与单元格文字） */
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+/** 兼容旧数据/手写结果：未携带 headerRows 时按首行通栏标题或明显更深的底色推断表头 */
+function resolveHeaderRows(tr: OcrTableResult): number {
+    if (tr.headerRows !== undefined) return Math.max(0, Math.min(tr.nRows, Math.round(tr.headerRows)));
+    if (tr.nRows < 2) return 0;
+    const visible0 = (tr.matrix[0] || []).filter(c => !c.hidden);
+    if (tr.nCols >= 2 && visible0.length === 1 && (visible0[0].colSpan || 1) >= tr.nCols && visible0[0].text) return 1;
+    const lumOf = (c: OcrTableCell): number => {
+        const m = c.bgColor ? /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(c.bgColor) : null;
+        return m ? 0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16) : 255;
+    };
+    const rowLum = (ri: number): number => {
+        const lums = (tr.matrix[ri] || []).filter(c => !c.hidden).map(lumOf).sort((a, b) => a - b);
+        return lums.length ? lums[Math.floor(lums.length / 2)] : 255;
+    };
+    const rest: number[] = [];
+    for (let r = 1; r < tr.nRows; r++) rest.push(rowLum(r));
+    rest.sort((a, b) => a - b);
+    return rest.length && rest[Math.floor(rest.length / 2)] - rowLum(0) >= 12 ? 1 : 0;
+}
+
+/** OCR 表格结构 → 原生可编辑 TableSpec（保留列宽/行高占比、rowSpan/colSpan 合并、底色与表头） */
 export function ocrTableToSpec(tr: OcrTableResult, visual: OcrVisualStyle): TableSpec {
     const spec = createTable(tr.nRows, tr.nCols, tr.method === 'bordered' ? 'grid' : 'minimal');
+    // createTable 会把行列夹到 MAX_TABLE_ROWS / MAX_TABLE_COLS；按实际规格裁剪，避免越界访问
+    const rows = Math.min(tr.nRows, spec.rows), cols = Math.min(tr.nCols, spec.cols);
     const colDelta: number[] = [], rowDelta: number[] = [];
-    for (let c = 0; c < tr.nCols; c++) colDelta.push(Math.max(1, tr.colXs[c + 1] - tr.colXs[c]));
-    for (let r = 0; r < tr.nRows; r++) rowDelta.push(Math.max(1, tr.rowYs[r + 1] - tr.rowYs[r]));
-    spec.colWidths = normalizeRatios(colDelta, tr.nCols);
-    spec.rowHeights = normalizeRatios(rowDelta, tr.nRows);
-    spec.headerRows = 1;
+    for (let c = 0; c < cols; c++) colDelta.push(Math.max(1, tr.colXs[c + 1] - tr.colXs[c]));
+    for (let r = 0; r < rows; r++) rowDelta.push(Math.max(1, tr.rowYs[r + 1] - tr.rowYs[r]));
+    spec.colWidths = normalizeRatios(colDelta, cols);
+    spec.rowHeights = normalizeRatios(rowDelta, rows);
+    // 表头不再硬编码为 1：仅当首行为通栏标题、底色明显更深或字高显著更大时才设为表头
+    spec.headerRows = Math.min(rows, resolveHeaderRows(tr));
     spec.fontSize = Math.max(11, Math.min(36, Math.round(visual.fontSize)));
     spec.cellPadding = Math.max(4, Math.min(12, Math.round(spec.fontSize * 0.4)));
     spec.textColor = visual.textColor || '#1f2937';
@@ -2034,20 +2091,50 @@ export function ocrTableToSpec(tr: OcrTableResult, visual: OcrVisualStyle): Tabl
     const allText = tr.matrix.map(r => r.map(c => c.text).join('')).join('');
     spec.fontFamily = /[\u4e00-\u9fff]/.test(allText)
         ? '"Noto Sans SC", "Microsoft YaHei", sans-serif' : 'Inter, "Noto Sans", sans-serif';
-    for (let r = 0; r < tr.nRows; r++) {
-        let anchorCol = -1;
-        for (let c = 0; c < tr.nCols; c++) {
+    // 先落锚点单元格的 rowSpan/colSpan/底色/文字，并同步标记被覆盖格；再兜底修复旧数据里仅有 hidden 标记的覆盖格
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
             const oc = tr.matrix[r]?.[c];
-            const cell = spec.cells[r][c];
-            if (!oc || (oc.hidden && anchorCol >= 0)) {
-                cell.mergedBy = anchorCol >= 0 ? [r, anchorCol] : null;
-                cell.runs = [];
-                continue;
-            }
-            anchorCol = c;
-            cell.colSpan = Math.max(1, oc.colSpan || 1);
+            const cell = spec.cells[r]?.[c];
+            if (!oc || !cell || oc.hidden) continue;
+            const rowSpan = Math.max(1, Math.min(rows - r, Math.round(oc.rowSpan || 1)));
+            const colSpan = Math.max(1, Math.min(cols - c, Math.round(oc.colSpan || 1)));
+            cell.rowSpan = rowSpan;
+            cell.colSpan = colSpan;
+            if (oc.bgColor && HEX_COLOR_RE.test(oc.bgColor)) cell.bgColor = oc.bgColor;
             const text = toHalfWidth(oc.text || '').trim();
             cell.runs = text ? [{ text, bold: false, italic: false, underline: false, color: '' }] : [];
+            for (let rr = r; rr < r + rowSpan; rr++) {
+                for (let cc = c; cc < c + colSpan; cc++) {
+                    if (rr === r && cc === c) continue;
+                    const covered = spec.cells[rr]?.[cc];
+                    if (!covered) continue;
+                    covered.mergedBy = [r, c];
+                    covered.rowSpan = 1;
+                    covered.colSpan = 1;
+                    covered.runs = [];
+                }
+            }
+        }
+    }
+    // 旧版无线表仅用 hidden 标记覆盖格：按同排左侧 / 同列上方最近的锚点补齐 mergedBy
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            const oc = tr.matrix[r]?.[c];
+            const cell = spec.cells[r]?.[c];
+            if (!oc || !cell || !oc.hidden || cell.mergedBy) continue;
+            let fixed = false;
+            for (let cc = c - 1; cc >= 0 && !fixed; cc--) {
+                const a = spec.cells[r][cc];
+                if (a.mergedBy || (a.colSpan || 1) <= 1) continue;
+                if (cc + a.colSpan > c) { cell.mergedBy = [r, cc]; fixed = true; }
+            }
+            for (let rr = r - 1; rr >= 0 && !fixed; rr--) {
+                const a = spec.cells[rr][c];
+                if (a.mergedBy || (a.rowSpan || 1) <= 1) continue;
+                if (rr + a.rowSpan > r) { cell.mergedBy = [rr, c]; fixed = true; }
+            }
+            cell.runs = [];
         }
     }
     return spec;
@@ -2070,25 +2157,24 @@ function medianOcrVisual(): OcrVisualStyle {
     };
 }
 
-/** 导入方式 4：将 OCR 混合版面整体导入——原生可编辑表格 + 表格外全部文字层，Ctrl+Z 整体撤销 */
+/** 导入方式 4：将 OCR 混合版面整体导入——原生可编辑表格（可多张）+ 表格外全部文字层，Ctrl+Z 整体撤销 */
 export function importOcrTableOverlay(): void {
-    const tr = w.post?.tableResult;
-    if (!tr) { toast('当前图片未检测到结构化表格，可点击「表格报表」样本体验', 'error'); return; }
+    const tables = allOcrTables();
+    if (!tables.length) { toast('当前图片未检测到结构化表格，可点击「表格报表」样本体验', 'error'); return; }
     const map = sourceMapping();
-    const tx0 = tr.colXs[0], ty0 = tr.rowYs[0];
-    const tx1 = tr.colXs[tr.nCols], ty1 = tr.rowYs[tr.nRows];
-    const pixelW = Math.max(1, tx1 - tx0), pixelH = Math.max(1, ty1 - ty0);
-    const tableQuad: Quad = [[tx0, ty0], [tx1, ty0], [tx1, ty1], [tx0, ty1]];
+    // 所有表格外框的并集：作为非画布导入的定位基准（单表时即表格外框）
+    const ux0 = Math.min(...tables.map(t => t.colXs[0])), uy0 = Math.min(...tables.map(t => t.rowYs[0]));
+    const ux1 = Math.max(...tables.map(t => t.colXs[t.nCols])), uy1 = Math.max(...tables.map(t => t.rowYs[t.nRows]));
+    const unionW = Math.max(1, ux1 - ux0), unionH = Math.max(1, uy1 - uy0);
+    const unionQuad: Quad = [[ux0, uy0], [ux1, uy0], [ux1, uy1], [ux0, uy1]];
     let x = 0, y = 0, width = 0, height = 0, fontScale = 1;
     const mapQuadToWorld = (q: Quad): Quad | null => {
         if (map) return boxToWorldQuad(q, map);
-        return q.map(([px, py]) => [
-            x + (px - tx0) * width / pixelW,
-            y + (py - ty0) * height / pixelH
-        ] as Pair) as Quad;
+        // 非画布图片：整图与表格共用同一等比缩放，表外文字位置/字号严格跟随表格外框
+        return q.map(([px, py]) => [x + (px - ux0) * fontScale, y + (py - uy0) * fontScale] as Pair) as Quad;
     };
     if (map) {
-        const quad = boxToWorldQuad(tableQuad, map);
+        const quad = boxToWorldQuad(unionQuad, map);
         if (!quad) { toast('坐标映射失败，请重新从画布图片载入', 'error'); return; }
         const xs = quad.map(p => p[0]), ys = quad.map(p => p[1]);
         x = Math.min(...xs); y = Math.min(...ys);
@@ -2096,35 +2182,50 @@ export function importOcrTableOverlay(): void {
         height = Math.max(40, Math.max(...ys) - y);
         fontScale = ocrToCanvasScale(map).scale;
     } else {
-        width = Math.min(state.model.canvas.w * 0.82, 960);
-        height = Math.min(state.model.canvas.h * 0.7, width * pixelH / pixelW);
-        if (height < 80) {
-            height = 80;
-            width = Math.min(state.model.canvas.w * 0.82, 80 * pixelW / pixelH);
-        }
+        const fitW = Math.min(state.model.canvas.w * 0.82, 960);
+        let s = Math.min(fitW / unionW, (state.model.canvas.h * 0.7) / unionH);
+        if (unionH * s < 80) s = Math.min(fitW / unionW, 80 / unionH);
+        s = Math.max(1e-4, s);
+        width = unionW * s;
+        height = unionH * s;
         x = (state.model.canvas.w - width) / 2;
         y = (state.model.canvas.h - height) / 2;
-        fontScale = height / pixelH;
+        fontScale = s;
     }
     const visual = medianOcrVisual();
-    const spec = ocrTableToSpec(tr, { ...visual, fontSize: Math.round(visual.fontSize * fontScale) });
     const baseZ = map ? map.imgEl.zIndex : nextZIndex();
-    const el = buildElement('table', Math.round(x * 100) / 100, Math.round(y * 100) / 100);
-    el.w = Math.round(width * 100) / 100;
-    el.h = Math.round(height * 100) / 100;
-    el.table = spec;
-    el.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: true });
-    el.zIndex = baseZ + 1;
-    el.name = `OCR · 表格 ${tr.nRows}×${tr.nCols}`;
-    const created: CanvasElement[] = [el];
+    const created: CanvasElement[] = [];
+    for (const tr of tables) {
+        const tx0 = tr.colXs[0], ty0 = tr.rowYs[0], tx1 = tr.colXs[tr.nCols], ty1 = tr.rowYs[tr.nRows];
+        const quad = map
+            ? boxToWorldQuad([[tx0, ty0], [tx1, ty0], [tx1, ty1], [tx0, ty1]], map)
+            : mapQuadToWorld([[tx0, ty0], [tx1, ty0], [tx1, ty1], [tx0, ty1]]);
+        if (!quad) { toast('坐标映射失败，请重新从画布图片载入', 'error'); return; }
+        const xs = quad.map(p => p[0]), ys = quad.map(p => p[1]);
+        const ex = Math.min(...xs), ey = Math.min(...ys);
+        const ew = Math.max(40, Math.max(...xs) - ex), eh = Math.max(40, Math.max(...ys) - ey);
+        const spec = ocrTableToSpec(tr, { ...visual, fontSize: Math.round(visual.fontSize * fontScale) });
+        const el = buildElement('table', Math.round(ex * 100) / 100, Math.round(ey * 100) / 100);
+        el.w = Math.round(ew * 100) / 100;
+        el.h = Math.round(eh * 100) / 100;
+        el.table = spec;
+        el.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: true });
+        el.zIndex = baseZ + 1;
+        el.name = `OCR · 表格 ${tr.nRows}×${tr.nCols}`;
+        created.push(el);
+    }
 
-    // 表格外文字（标题 / 日期 / 备注等）：按识别段落与视觉样式原位还原为可编辑文本层
+    // 表格外文字（标题 / 日期 / 备注等）：按独立 OCR 框还原，不按段落合并，
+    // 避免不同列的表单标签被拼成一段，也避免旧逻辑 some(...) 误删整段
     const tableItemIdx = new Set<number>();
-    tr.matrix.forEach(row => row.forEach(c => { if (c.origIdx >= 0) tableItemIdx.add(c.origIdx); }));
+    for (const tr of tables) tr.matrix.forEach(row => row.forEach(c => { if (c.origIdx >= 0) tableItemIdx.add(c.origIdx); }));
     // postProcessOcr 是纯函数，不会把 rcx/rcy 回写到 w.rec.items；优先从后处理结果按 origIdx 取坐标
     const postByOrigIdx = new Map<number, OcrRecItem>();
     (w.post?.orderedItems || []).forEach(o => { if (o.origIdx !== undefined) postByOrigIdx.set(o.origIdx, o); });
-    w.rec.items.forEach((it, idx) => {
+    const outside: { idx: number; it: OcrRecItem; order: number }[] = [];
+    for (let idx = 0; idx < w.rec.items.length; idx++) {
+        const it = w.rec.items[idx];
+        if (it.dropped || !(it.text || '').trim() || tableItemIdx.has(idx)) continue;
         const postIt = postByOrigIdx.get(idx);
         let cx: number, cy: number;
         if (postIt && postIt.rcx !== undefined && postIt.rcy !== undefined) {
@@ -2133,20 +2234,28 @@ export function importOcrTableOverlay(): void {
             const bb = bboxOfQuad(it.unclipQuad);
             cx = (bb.x0 + bb.x1) * 0.5; cy = (bb.y0 + bb.y1) * 0.5;
         }
-        if (cx >= tx0 - 4 && cx <= tx1 + 4 && cy >= ty0 - 4 && cy <= ty1 + 4) tableItemIdx.add(idx);
-    });
-    for (const para of w.paragraphs) {
-        if (!para.text.trim() || para.itemIndices.some(i => tableItemIdx.has(i))) continue;
-        const q = mapQuadToWorld(para.quad);
+        // 中心落在任一表格外框内（含残余未入矩阵的项）一律不重复还原为表外文字
+        const inTable = tables.some(tr => {
+            const tx0 = tr.colXs[0], ty0 = tr.rowYs[0], tx1 = tr.colXs[tr.nCols], ty1 = tr.rowYs[tr.nRows];
+            return cx >= tx0 - 4 && cx <= tx1 + 4 && cy >= ty0 - 4 && cy <= ty1 + 4;
+        });
+        if (inTable) continue;
+        outside.push({ idx, it, order: postIt?.order ?? idx });
+    }
+    outside.sort((a, b) => a.order - b.order || a.idx - b.idx);
+    for (const { it } of outside) {
+        const q = mapQuadToWorld(it.unclipQuad as Quad);
         if (!q) continue;
-        const pv = { ...para.visual, fontSize: Math.max(8, Math.round(para.visual.fontSize * fontScale)) };
-        created.push(createTextEl(q, toHalfWidth(para.text), pv, baseZ + 1));
+        const iv = it.visual || visual;
+        const pv: OcrVisualStyle = { ...iv, fontSize: Math.max(8, Math.round(iv.fontSize * fontScale)) };
+        created.push(createTextEl(q, toHalfWidth(it.text || ''), pv, baseZ + 1));
     }
     state.model.elements.push(...created);
     sanitizeTextZ(created);
     setSelection(created.map(e => e.id));
     renderAll(); updateUI(); commit();
-    toast(`已导入 ${tr.nRows} 行 × ${tr.nCols} 列原生可编辑表格及 ${created.length - 1} 段表格外文字，Ctrl+Z 可整体撤销`, 'success');
+    const tableDesc = tables.length === 1 ? `${tables[0].nRows} 行 × ${tables[0].nCols} 列` : `${tables.length} 张`;
+    toast(`已导入 ${tableDesc}原生可编辑表格及 ${created.length - tables.length} 处表格外文字，Ctrl+Z 可整体撤销`, 'success');
 }
 
 function sanitizeTextZ(created: CanvasElement[]): void {
@@ -2330,11 +2439,12 @@ export async function importOcrEraseAndReplace(): Promise<void> {
 
 export function ocrOutputText(tab: OcrWorkState['outTab']): string {
     if (!w.post) return '';
+    const tables = allOcrTables();
     return tab === 'cad' ? w.post.plainText
         : tab === 'text' ? w.post.plainText
         : tab === 'md' ? w.post.markdown
-        : tab === 'csv' ? (w.post.tableResult ? w.post.tableResult.csvText.replace(/^\uFEFF/, '') : '')
-        : tab === 'table' ? (w.post.tableResult?.csvText || '')
+        : tab === 'csv' ? tables.map(t => t.csvText.replace(/^\uFEFF/, '')).join('\n\n')
+        : tab === 'table' ? tables.map(t => t.csvText).join('\n\n')
         : tab === 'redact' ? w.post.redactedText : w.post.jsonText;
 }
 
