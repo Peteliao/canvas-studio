@@ -65,6 +65,17 @@ function bezierAt(p0: Pt, c1: Pt, c2: Pt, p3: Pt, t: number): Pt {
     ];
 }
 
+function newton(p: Pt, p0: Pt, c1: Pt, c2: Pt, p3: Pt, t: number): number {
+    const m = 1 - t, q = bezierAt(p0, c1, c2, p3, t);
+    let num = 0, den = 0;
+    for (let k = 0; k < 2; k++) {
+        const d1 = 3 * (m * m * (c1[k] - p0[k]) + 2 * m * t * (c2[k] - c1[k]) + t * t * (p3[k] - c2[k]));
+        const d2 = 6 * (m * (c2[k] - 2 * c1[k] + p0[k]) + t * (p3[k] - 2 * c2[k] + c1[k]));
+        num += (q[k] - p[k]) * d1; den += d1 * d1 + (q[k] - p[k]) * d2;
+    }
+    return den <= 1e-9 ? t : Math.max(0, Math.min(1, t - num / den));
+}
+
 /** 给定两端切向与弦长参数，最小二乘求 α1 / α2 得到首尾控制点 */
 function generateBezier(pts: readonly Pt[], u: readonly number[], tHat1: Pt, tHat2: Pt): [Pt, Pt] {
     let a1 = 0, a2 = 0, b1 = 0, b2 = 0, c00 = 0, c01 = 0, c11 = 0;
@@ -133,9 +144,19 @@ export function fitCubicBezierSchneider(
         const t1 = th1 || unit(a, seg[Math.min(2, seg.length - 1)]);
         const t2 = th2 || unit(seg[Math.max(0, seg.length - 3)], b);
         const straight = maxPerpDeviation(seg) < maxError * 0.7;
-        const u = chordLengthParameterize(seg);
+        let u = chordLengthParameterize(seg);
         let [c1, c2] = generateBezier(seg, u, t1, t2);
-        const { err, split } = maxErrorAndSplit(seg, u, c1, c2);
+        let { err, split } = maxErrorAndSplit(seg, u, c1, c2);
+        // Newton 重参数化：仅在误差严格下降时接受新拟合，避免拐点/非凸步使曲线变差
+        if (!straight && seg.length > 3) {
+            for (let it = 0; it < 6 && err > maxError * maxError && err < 25 * maxError * maxError; it++) {
+                const nextU = u.map((t, i) => newton(seg[i], a, c1, c2, b, t));
+                const [nextC1, nextC2] = generateBezier(seg, nextU, t1, t2);
+                const next = maxErrorAndSplit(seg, nextU, nextC1, nextC2);
+                if (next.err >= err) break;
+                u = nextU; c1 = nextC1; c2 = nextC2; err = next.err; split = next.split;
+            }
+        }
         if (straight || err <= maxError * maxError || seg.length <= 3 || split <= 0 || split >= seg.length - 1) {
             const first = out[out.length - 1];
             if (first && dist([first.x, first.y], a) < 1e-4) {
@@ -160,7 +181,13 @@ export function fitClosedRingBeziers(pts: readonly Pt[], maxError = 0.45, angleD
     const n = ring.length;
     if (n < 4) return [];
     let corners = detectSharpCorners(ring, angleDegThreshold, 3);
-    if (corners.length < 2) corners = [0, Math.floor(n / 2)];
+    const real = new Set(corners);
+    // 无角点拆 4 段、单角点拆 3 段，确保圆/水滴环始终 ≥3 节点（兼容 normalizeRingsWinding / groupContourRings）且圆弧精度更高
+    if (!corners.length) corners = [0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((n * 3) / 4)];
+    else if (corners.length === 1) {
+        const c0 = corners[0];
+        corners = [c0, (c0 + Math.floor(n / 3)) % n, (c0 + Math.floor((n * 2) / 3)) % n].sort((x, y) => x - y);
+    }
     const nodes: QrPathNode[] = [];
     const total = corners.length;
     for (let k = 0; k < total; k++) {
@@ -173,12 +200,15 @@ export function fitClosedRingBeziers(pts: readonly Pt[], maxError = 0.45, angleD
             i = (i + 1) % n;
         }
         if (seg.length < 2) continue;
-        const t1 = unit(seg[0], seg[Math.min(2, seg.length - 1)]);
-        const t2 = unit(seg[Math.max(0, seg.length - 3)], seg[seg.length - 1]);
+        // 非真实角点用中心差分切向（窗口随环长夹紧），接缝处保持 G1 平滑
+        const wMid = Math.min(3, Math.floor((n - 1) / 2));
+        const mid = (j: number): Pt => unit(ring[(j - wMid + n) % n], ring[(j + wMid) % n]);
+        const t1 = real.has(start) ? unit(seg[0], seg[Math.min(4, seg.length - 1)]) : mid(start);
+        const t2 = real.has(end) ? unit(seg[Math.max(0, seg.length - 5)], seg[seg.length - 1]) : mid(end);
         const fitted = fitCubicBezierSchneider(seg, maxError, t1, t2);
         if (!fitted.length) continue;
-        fitted[0].nodeType = 'cusp';
-        fitted[fitted.length - 1].nodeType = 'cusp';
+        fitted[0].nodeType = real.has(start) ? 'cusp' : 'smooth';
+        fitted[fitted.length - 1].nodeType = real.has(end) ? 'cusp' : 'smooth';
         // 与上一分段末端重合的角点合并入/出柄，保证闭合环节点不重复
         const last = nodes[nodes.length - 1];
         if (last && dist([last.x, last.y], [fitted[0].x, fitted[0].y]) < 1e-4) {

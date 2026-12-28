@@ -194,7 +194,10 @@ export function fitBackgroundGradient(
     const col = (c: Rgb): string => hex(c.r, c.g, c.b);
     const baseColor = col(evalAt(cx, cy));
     const c0 = evalAt(box.x0, box.y0), c1 = evalAt(box.x1, box.y1);
-    const span = Math.max(Math.abs(c0.r - c1.r), Math.abs(c0.g - c1.g), Math.abs(c0.b - c1.b));
+    // 两条对角线都要量色差，只量主对角线会把反对角渐变判成纯色
+    const c2 = evalAt(box.x1, box.y0), c3 = evalAt(box.x0, box.y1);
+    const span = Math.max(Math.abs(c0.r - c1.r), Math.abs(c0.g - c1.g), Math.abs(c0.b - c1.b),
+        Math.abs(c2.r - c3.r), Math.abs(c2.g - c3.g), Math.abs(c2.b - c3.b));
     if (useR) {
         const rr = Math.sqrt(Math.max(0.01, coef[0][1] ** 2 + coef[1][1] ** 2 + coef[2][1] ** 2));
         const radial: QrRadialGradient = {
@@ -208,9 +211,12 @@ export function fitBackgroundGradient(
     }
     const bx = coef[0][1], by = coef[0][2], gx = coef[1][1], gy = coef[1][2], rrx = coef[2][1], rry = coef[2][2];
     // 主色差方向（RGB 三通道梯度范数加权）
-    let dx = bx * bx + gx * gx + rrx * rrx;
-    let dy = by * by + gy * gy + rry * rry;
-    if (Math.hypot(dx, dy) < 1e-6) { dx = 0; dy = 1; }
+    // 结构张量取主方向，保留斜率正负号（否则反对角渐变会丢失）
+    const jxx = bx * bx + gx * gx + rrx * rrx, jyy = by * by + gy * gy + rry * rry;
+    const jxy = bx * by + gx * gy + rrx * rry;
+    const zero = jxx + jyy < 1e-6;
+    const th = 0.5 * Math.atan2(2 * jxy, jxx - jyy);
+    const dx = zero ? 0 : Math.cos(th), dy = zero ? 1 : Math.sin(th);
     const angleDeg = ((Math.atan2(dy, dx) * 180 / Math.PI) % 360 + 360) % 360;
     // 视觉上无渐变（色差 < 8）直接输出纯色，避免噪点导致伪渐变
     if (span < 8) {

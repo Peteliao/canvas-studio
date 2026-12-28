@@ -25,6 +25,7 @@ import {
     DEFAULT_VECTORIZE_OPTIONS, DetectedCode, PixelImage, QrImageInfo, QrVectorizeOptions, QrVectorizeResult, VectorEngine,
     analyzePixels, classifyAutoEngine, computeLogoWorkArgs, createSamplePosterPixels,
     createSampleWxacodePixels, createTinyDotWxacodePixels, detectAllCodesPixels, detectQrCenterBadge,
+    pickPreferredCodeIndex, resolveAutoLogoMode,
     rasterizeQrMatrix, vectorizeCenterLogoCircle, vectorizeImage
 } from './qr-vectorize';
 
@@ -82,6 +83,12 @@ let draggingRoi = false;
 
 const fullCanvas = document.createElement('canvas');
 const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: true })!;
+/** 未压缩（或 2560 限边内）原始分辨率原图画布，供高清中心 Logo ROI 直采，避免小标徽在 1280 图上只剩几十像素 */
+const origCanvas = document.createElement('canvas');
+const origCtx = origCanvas.getContext('2d', { willReadFrequently: true })!;
+let sourceVersion = 0;
+/** 用户本次载入图片后是否手动点选过 Logo 模式；未手动指定时才允许自动按徽章检测结果切换 */
+let logoModeManual = false;
 /** 当前 ROI 裁剪图（原图坐标系下），workCanvas 由其缩放到最长边 512 */
 const sourceCanvas = document.createElement('canvas');
 const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true })!;
@@ -475,6 +482,10 @@ export function setQrEngine(engine: string): void {
     // 引擎切换时分别记忆并切换保护区半径（太阳码 21% / 常规码 11%）
     const isQr = ok === 'qr' || (ok === 'auto' && !!sourceInfo?.likelyQr);
     scanOpts.logoRadiusPct = isQr ? scanOpts.qrLogoRadiusPct : scanOpts.wxaLogoRadiusPct;
+    if (isQr && sourceInfo) {
+        const autoLogo = resolveAutoLogoMode(true, detectCenterBadge(), logoModeManual);
+        if (autoLogo) scanOpts.logoMode = autoLogo;
+    }
     syncSeg('qrEngineSeg', 'data-engine', ok);
     syncScanUiFromState();
     // 自动框出的错类型小框（如 77×39 假条形码）在手动切到太阳码/二维码时切回整张原图重识别
@@ -496,6 +507,7 @@ export function setQrEngine(engine: string): void {
 
 export function setQrLogoMode(mode: string): void {
     const modes = ['original', 'none', 'vector', 'blank', 'custom'];
+    logoModeManual = true;
     scanOpts.logoMode = (modes.includes(mode) ? mode : 'original') as QrVectorizeOptions['logoMode'];
     syncSeg('qrLogoModeSeg', 'data-logo', scanOpts.logoMode);
     $('qrCustomLogoRow').style.display = scanOpts.logoMode === 'custom' ? '' : 'none';
@@ -787,13 +799,12 @@ function applyRoi(x: number, y: number, w: number, h: number, forcedEngine: 'qr'
         : sourceInfo.likelyQr;
     const hasCenterBadge = isQr ? detectCenterBadge() : false;
     scanOpts.logoRadiusPct = isQr ? scanOpts.qrLogoRadiusPct : scanOpts.wxaLogoRadiusPct;
-    if (forcedEngine) {
-        scanOpts.engine = forcedEngine;
-        if (forcedEngine !== 'auto') {
-            scanOpts.logoMode = isQr ? (hasCenterBadge ? 'vector' : 'none') : 'vector';
-        }
-        syncScanUiFromState();
-    }
+    if (forcedEngine) scanOpts.engine = forcedEngine;
+    // 未手动锁定 Logo 模式时始终按当前目标是否含徽章自动选择（含手动框选 forcedEngine='auto'）：
+    // 避免此前无徽章二维码/整张海报留下的 'none' 让当前有徽章二维码把 Logo 画成普通码点
+    const autoLogo = resolveAutoLogoMode(isQr, hasCenterBadge, logoModeManual);
+    if (autoLogo) scanOpts.logoMode = autoLogo;
+    if (forcedEngine) syncScanUiFromState();
     runScan();
 }
 
@@ -868,9 +879,9 @@ export function qrRescan(): void {
     if (!fullCanvas.width) { toast('请先载入一张图片', 'error'); return; }
     scanAllCodes();
     if (detectedCodes.length >= 1) {
-        activeCodeIdx = 0;
+        activeCodeIdx = pickPreferredCodeIndex(detectedCodes);
         renderDetectedList();
-        const b = detectedCodes[0];
+        const b = detectedCodes[activeCodeIdx];
         applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : b.type === 'barcode' ? 'barcode' : 'parametric');
         if (detectedCodes.length >= 2) { viewMode = 'crop'; applyViewMode(); }
         renderCropStage();
@@ -905,6 +916,17 @@ function setSourceDrawable(drawable: HTMLImageElement | HTMLCanvasElement, _name
     fullCanvas.width = fw; fullCanvas.height = fh;
     fullCtx.clearRect(0, 0, fw, fh);
     fullCtx.drawImage(drawable, 0, 0, fw, fh);
+    const oScale = Math.min(1, 2560 / Math.max(w0, h0));
+    origCanvas.width = Math.max(1, Math.round(w0 * oScale));
+    origCanvas.height = Math.max(1, Math.round(h0 * oScale));
+    origCtx.imageSmoothingEnabled = true;
+    origCtx.imageSmoothingQuality = 'high';
+    origCtx.clearRect(0, 0, origCanvas.width, origCanvas.height);
+    origCtx.drawImage(drawable, 0, 0, origCanvas.width, origCanvas.height);
+    sourceVersion++;
+    logoModeManual = false;
+    logoRoiCache = null;
+    logoV9Cache = null;
     fullPreviewUrl = fullCanvas.toDataURL('image/png');
     $('qrOrigDimLabel').textContent = `${w0}×${h0}`;
 
@@ -921,13 +943,13 @@ function setSourceDrawable(drawable: HTMLImageElement | HTMLCanvasElement, _name
     // 新版：完整原图自动检测所有常规二维码与太阳码（多码海报自动切换原图/框选视图）
     scanAllCodes();
     if (detectedCodes.length >= 1) {
-        activeCodeIdx = 0;
+        activeCodeIdx = pickPreferredCodeIndex(detectedCodes);
         renderDetectedList();
         if (detectedCodes.length >= 2) {
             viewMode = 'crop';
             applyViewMode();
         }
-        const b = detectedCodes[0];
+        const b = detectedCodes[activeCodeIdx];
         applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : b.type === 'barcode' ? 'barcode' : 'parametric');
     } else {
         activeCodeIdx = -1;
@@ -966,29 +988,35 @@ function cropCircularLogoFromSource(cxNorm: number, cyNorm: number, radiusNorm: 
     return c.toDataURL('image/png');
 }
 
-/** 直接从全分辨率原图裁取中心 Logo ROI，避免 512px 工作图缩小后细线缝隙丢失 */
+/** 直接从原始未压缩分辨率原图裁取中心 Logo ROI（小标徽放大到 192–384px），避免 1280 工作原图与 512 工作图双重降采样丢失眼睛/细线 */
 function attachHighResLogoRoi(info: QrImageInfo): QrImageInfo {
     const { x: rx, y: ry, w: rw, h: rh } = activeRoi;
-    if (!fullCanvas.width || !rw || !rh) return info;
-    const roiKey = `${fullCanvas.width}x${fullCanvas.height}|${rx},${ry},${rw},${rh}|${info.cx.toFixed(1)},${info.cy.toFixed(1)},${info.outerR.toFixed(1)}|${scanOpts.logoRadiusPct}`;
+    if (!fullCanvas.width || !origCanvas.width || !rw || !rh) return info;
+    const roiKey = `v${sourceVersion}|${fullCanvas.width}x${fullCanvas.height}|${rx},${ry},${rw},${rh}|${info.cx.toFixed(1)},${info.cy.toFixed(1)},${info.outerR.toFixed(1)}|${scanOpts.logoRadiusPct}`;
     if (logoRoiCache?.key === roiKey) return { ...info, logoRoi: logoRoiCache.roi };
     const k = scanOpts.logoRadiusPct / 100;
     const fcx = rx + (info.cx / Math.max(1, info.w)) * rw;
     const fcy = ry + (info.cy / Math.max(1, info.h)) * rh;
-    const fr = ((info.outerR * 2 * k) / Math.max(1, Math.min(info.w, info.h))) * Math.min(rw, rh) * 1.22;
-    if (fr < 12) return info;
+    // 1.32 倍半径留白：保证 v9 外环背景采样落在底板外白边而非周围深色码点上
+    const fr = ((info.outerR * 2 * k) / Math.max(1, Math.min(info.w, info.h))) * Math.min(rw, rh) * 1.32;
+    if (fr < 6) return info;
     const cx0 = Math.max(0, Math.floor(fcx - fr)), cy0 = Math.max(0, Math.floor(fcy - fr));
     const cx1 = Math.min(fullCanvas.width, Math.ceil(fcx + fr)), cy1 = Math.min(fullCanvas.height, Math.ceil(fcy + fr));
     const cw = cx1 - cx0, ch = cy1 - cy0;
-    if (cw < 24 || ch < 24) return info;
-    const s = Math.min(1, 512 / Math.max(cw, ch));
-    const dw = Math.max(16, Math.round(cw * s)), dh = Math.max(16, Math.round(ch * s));
+    if (cw < 12 || ch < 12) return info;
+    const kOrig = origCanvas.width / fullCanvas.width;
+    const ox0 = Math.max(0, Math.floor(cx0 * kOrig)), oy0 = Math.max(0, Math.floor(cy0 * kOrig));
+    const ox1 = Math.min(origCanvas.width, Math.ceil(cx1 * kOrig)), oy1 = Math.min(origCanvas.height, Math.ceil(cy1 * kOrig));
+    const ow = Math.max(1, ox1 - ox0), oh = Math.max(1, oy1 - oy0);
+    const dw = Math.round(Math.min(384, Math.max(192, Math.max(ow, oh) * 2)));
+    const dh = Math.max(16, Math.round(dw * oh / ow));
     logoSourceCanvas.width = dw; logoSourceCanvas.height = dh;
     logoSourceCtx.imageSmoothingEnabled = true;
     logoSourceCtx.imageSmoothingQuality = 'high';
     logoSourceCtx.clearRect(0, 0, dw, dh);
-    logoSourceCtx.drawImage(fullCanvas, cx0, cy0, cw, ch, 0, 0, dw, dh);
+    logoSourceCtx.drawImage(origCanvas, ox0, oy0, ow, oh, 0, 0, dw, dh);
     const data = logoSourceCtx.getImageData(0, 0, dw, dh).data;
+    // srcX0/srcY0/srcW/srcH 保持为 info 工作图坐标（物理位置映射），logoRoi.data 内部像素坐标由采样端固定取整块 0..width/height
     const roi: NonNullable<QrImageInfo['logoRoi']> = {
         data, width: dw, height: dh,
         srcX0: (cx0 - rx) / rw * info.w, srcY0: (cy0 - ry) / rh * info.h,
@@ -1029,7 +1057,7 @@ function runScan(): void {
     const pad = Math.max(0, Math.min(256, scanOpts.padding));
     const scale = Math.min(512 / info.w, 512 / info.h);
     const v9Key = [
-        logoRoiCache?.key || `work:${info.w}x${info.h}`, engineForCache,
+        sourceVersion, logoRoiCache?.key || `work:${info.w}x${info.h}`, engineForCache,
         info.cx.toFixed(1), info.cy.toFixed(1), info.outerR.toFixed(1),
         info.minX, info.minY, info.maxX, info.maxY,
         scanOpts.logoRadiusPct, scanResult?.center?.cx.toFixed(2) || '', scanResult?.center?.cy.toFixed(2) || '', scale.toFixed(5)
