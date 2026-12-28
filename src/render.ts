@@ -888,7 +888,7 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
         const defs = cv.querySelector('defs');
         if (defs) {
             defs.innerHTML = (fd ? fd.def : '') + (sg ? strokeDefMarkup('csg_' + el.id, sg) : '')
-                + (imgURL ? `<clipPath id="${clipId}" clipPathUnits="userSpaceOnUse"><path d="${d}" fill-rule="${c.subpaths?.length ? 'evenodd' : 'nonzero'}"/></clipPath>` : '');
+                + (imgURL ? `<clipPath id="${clipId}" clipPathUnits="userSpaceOnUse"><path d="${d}" fill-rule="${c.fillRule || (c.subpaths?.length ? 'evenodd' : 'nonzero')}"/></clipPath>` : '');
         }
         // 只取顶层可见路径：defs 的 clipPath 内也有 <path>，用泛匹配 insertBefore 会抛 NotFoundError
         let path = cv.querySelector<SVGPathElement>(':scope > path.curve-path');
@@ -915,7 +915,7 @@ export function syncCurveNode(el: CanvasElement, d: HTMLDivElement, h: number): 
         } else if (image) image.style.display = 'none';
         if (path) {
             path.setAttribute('d', d);
-            path.setAttribute('fill-rule', c.subpaths?.length ? 'evenodd' : 'nonzero');
+            path.setAttribute('fill-rule', c.fillRule || (c.subpaths?.length ? 'evenodd' : 'nonzero'));
             path.setAttribute('fill', imgURL ? 'none' : (fd ? fd.ref : 'none'));
             path.setAttribute('stroke', sg ? `url(#csg_${el.id})` : ln.color);
             path.setAttribute('stroke-width', String(curveStrokeOn(el) ? ln.width : 0));

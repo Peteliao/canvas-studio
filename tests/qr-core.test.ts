@@ -623,7 +623,7 @@ describe('新版算法：圆弧转三次贝塞尔 / S 曲线 / 真镂空徽章 /
         expect(thin!.primitive.kind).toBe('path');
         if (thin!.primitive.kind !== 'path') return;
         expect(thin!.primitive.rings.length).toBeGreaterThanOrEqual(2); // 外圆环 + S 孔洞环
-        expect(thin!.primitive.rings[0].length).toBeGreaterThanOrEqual(60); // 72 边形完美外圆
+        expect(thin!.primitive.rings[0].length).toBe(4); // 4 节点三次贝塞尔精确外圆（原 72 边形升阶）
         expect(Math.abs(thin!.r - 60)).toBeLessThan(3);
         expect(thin!.iou).toBeGreaterThan(0.55);
 

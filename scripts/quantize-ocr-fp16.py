@@ -6,9 +6,18 @@
     python scripts/quantize-ocr-fp16.py                 # 转换 small + medium
     python scripts/quantize-ocr-fp16.py --tiers small   # 仅转换指定档位
     python scripts/quantize-ocr-fp16.py --check-only    # 仅校验现有模型，不替换
+    python scripts/quantize-ocr-fp16.py --samples-dir ./samples  # 用真实图片做 FP16 精度回归校验
 
 推荐依赖（可选，缺失时自动启用等效内置 Cast 实现）：
     python -m pip install onnxconverter_common
+    python -m pip install pillow   # 仅 --samples-dir 读取图片时使用
+
+重要说明（体积与运行时收益边界）：
+  * 当前内置 Cast(FP16 -> FP32) 方案只减小**磁盘与下载体积**（约减半），
+    运行时权重会被 Cast 回 FP32，**运行时内存不会减半**，WebGPU 也无法直接启用原生 shader-f16 加速；
+    若需运行时半精度加速，需要浏览器/ORT WebGPU 完整支持 shader-f16 并使用 keep_io_types=False 的原生 FP16 模型；
+  * 无 --samples-dir 时 validate() 使用随机噪声输入做冒烟校验：rec 在纯噪声下多预测为 blank，
+    Top-1 100% 仅作等价性冒烟验证，不代表真实图片识别精度。
 
 规范：
   * Tiny (1.5M) 保持原版 FP32，绝不转换；
@@ -16,8 +25,8 @@
     其余 BatchNormalization / LayerNormalization / Softmax / Resize / LSTM / ReduceMean /
     Pow / Sqrt 等敏感与归约算子一律列入 op_block_list 保留 FP32；
   * keep_io_types=True，模型输入输出始终 FP32；
-  * 转换后立即 onnx.checker.check_model()，并用 onnxruntime CPU 对比 FP32/FP16：
-    det 概率图 MSE + 最大绝对误差，rec Top-1 字符序列 100% 一致；
+  * 转换后立即 onnx.checker.check_model()，审计 SENSITIVE_OPS 确认未被误转为 FP16，
+    并用 onnxruntime CPU 对比 FP32/FP16：det 概率图 MSE + 最大绝对误差，rec Top-1 字符序列 100% 一致；
   * 先写临时文件、校验通过再原子替换，任何异常都不破坏现有可用模型。
 """
 
@@ -164,6 +173,75 @@ def check_model(path: Path) -> onnx.ModelProto:
     return model
 
 
+def audit_sensitive_ops(path: Path) -> dict:
+    """校验敏感/归约算子（SENSITIVE_OPS）未被误转为 FP16（检查其直接消费的初始化器类型）。"""
+    model = onnx.load(str(path), load_external_data=False)
+    init_types = {t.name: t.data_type for t in model.graph.initializer}
+    present = 0
+    violations: list[str] = []
+    for node in model.graph.node:
+        if node.op_type not in SENSITIVE_OPS:
+            continue
+        present += 1
+        for inp in node.input:
+            if init_types.get(inp) == onnx.TensorProto.FLOAT16:
+                violations.append(f"{node.op_type}:{node.name or inp}")
+    return {"present": present, "violations": violations}
+
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def session_input_hw(session: ort.InferenceSession, kind: str) -> tuple[int, int]:
+    inp = session.get_inputs()[0]
+    shape = list(inp.shape)
+    if len(shape) == 4:
+        h = shape[2] if isinstance(shape[2], int) and shape[2] > 0 else (320 if kind == "det" else 48)
+        w = shape[3] if isinstance(shape[3], int) and shape[3] > 0 else 320
+        return int(h), int(w)
+    return (320, 320) if kind == "det" else (48, 320)
+
+
+def load_sample_feeds(samples_dir: Path, session: ort.InferenceSession, kind: str) -> list[dict[str, np.ndarray]]:
+    """从 --samples-dir 读取真实图片并构造模型输入（需要 Pillow；缺失时回退随机输入）。"""
+    try:
+        from PIL import Image
+    except ImportError:
+        print("[提示] 未安装 Pillow，无法读取 --samples-dir 图片，回退随机输入。可执行：python -m pip install pillow")
+        return []
+    if not samples_dir.exists() or not samples_dir.is_dir():
+        print(f"[提示] --samples-dir {samples_dir} 不存在或不是目录，回退随机输入")
+        return []
+    files = sorted(p for p in samples_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
+    if not files:
+        print(f"[提示] --samples-dir {samples_dir} 中未找到图片文件，回退随机输入")
+        return []
+    h, w = session_input_hw(session, kind)
+    inp = session.get_inputs()[0]
+    feeds: list[dict[str, np.ndarray]] = []
+    for path in files:
+        try:
+            img = Image.open(path).convert("RGB").resize((w, h))
+            arr = np.asarray(img, dtype=np.float32) / 255.0
+        except Exception as exc:
+            print(f"[提示] 读取样本 {path.name} 失败，已跳过：{exc}")
+            continue
+        arr = arr[:, :, ::-1]  # RGB -> BGR，与 ocr-core.ts 的 CHW BGR 归一化一致
+        if kind == "det":
+            mean = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 1, 3)
+            std = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 1, 3)
+            norm = (arr - mean) / std
+        else:
+            norm = (arr - 0.5) / 0.5
+        tensor = np.transpose(norm, (2, 0, 1))[None, ...].astype(np.float32)
+        feeds.append({inp.name: tensor})
+    if not feeds:
+        print("[提示] 未能读取任何样本图片，回退随机输入")
+    else:
+        print(f"[校验] 使用 {len(feeds)} 张真实样本图片（{w}x{h}）进行 FP16 回归校验")
+    return feeds
+
+
 def make_inputs(inputs: Iterable, kind: str, seed: int) -> dict[str, np.ndarray]:
     rng = np.random.default_rng(seed)
     feeds: dict[str, np.ndarray] = {}
@@ -196,33 +274,57 @@ def top1_sequence(logits: np.ndarray) -> list[int]:
     return np.argmax(arr.reshape(-1, arr.shape[-1]), axis=1).tolist()
 
 
-def validate(fp32_path: Path, fp16_path: Path, kind: str) -> dict:
+def validate(fp32_path: Path, fp16_path: Path, kind: str, samples_dir: Path | None = None) -> dict:
     opts = ort.SessionOptions()
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     provider = ["CPUExecutionProvider"]
     sess32 = ort.InferenceSession(str(fp32_path), sess_options=opts, providers=provider)
     sess16 = ort.InferenceSession(str(fp16_path), sess_options=opts, providers=provider)
-    feeds = make_inputs(sess32.get_inputs(), kind, seed=20261228)
-    out32 = sess32.run(None, feeds)
-    out16 = sess16.run(None, feeds)
-    if len(out32) != len(out16):
-        raise ValueError(f"{kind}: 输出数量不一致")
+    sample_feeds = load_sample_feeds(samples_dir, sess32, kind) if samples_dir else []
+    if sample_feeds:
+        feeds_list = sample_feeds
+        source = f"samples-dir({len(feeds_list)}张真实图片)"
+    else:
+        feeds_list = [make_inputs(sess32.get_inputs(), kind, seed=20261228)]
+        source = "随机输入"
+        print(
+            f"[提示] {kind}: 未提供 --samples-dir，使用随机输入做冒烟校验；"
+            "纯噪声下 rec 多预测为 blank，Top-1 100% 仅作冒烟验证，不代表真实图片精度"
+        )
 
-    a = np.asarray(out32[0], dtype=np.float32)
-    b = np.asarray(out16[0], dtype=np.float32)
-    if a.shape != b.shape:
-        raise ValueError(f"{kind}: 输出形状不一致 {a.shape} vs {b.shape}")
-    max_abs = float(np.max(np.abs(a - b)))
-    mse = float(np.mean((a - b) ** 2))
+    max_abs = 0.0
+    mse_sum = 0.0
+    seq_match = 0
+    seq_total = 0
+    for feeds in feeds_list:
+        out32 = sess32.run(None, feeds)
+        out16 = sess16.run(None, feeds)
+        if len(out32) != len(out16):
+            raise ValueError(f"{kind}: 输出数量不一致")
+        for o32, o16 in zip(out32, out16):
+            a = np.asarray(o32, dtype=np.float32)
+            b = np.asarray(o16, dtype=np.float32)
+            if a.shape != b.shape:
+                raise ValueError(f"{kind}: 输出形状不一致 {a.shape} vs {b.shape}")
+            if a.size:
+                max_abs = max(max_abs, float(np.max(np.abs(a - b))))
+                mse_sum += float(np.mean((a - b) ** 2))
+        if kind == "rec":
+            a0 = np.asarray(out32[0], dtype=np.float32)
+            b0 = np.asarray(out16[0], dtype=np.float32)
+            s32 = top1_sequence(a0)
+            s16 = top1_sequence(b0)
+            seq_total += len(s32)
+            seq_match += sum(1 for x, y in zip(s32, s16) if x == y)
 
-    result = {"kind": kind, "maxAbsError": max_abs, "mse": mse}
+    result = {
+        "kind": kind, "source": source, "samples": len(feeds_list),
+        "maxAbsError": max_abs, "mse": mse_sum / max(1, len(feeds_list) * max(1, len(out32) if feeds_list else 1)),
+    }
     if kind == "rec":
-        seq32 = top1_sequence(a)
-        seq16 = top1_sequence(b)
-        match = sum(1 for x, y in zip(seq32, seq16) if x == y)
-        ratio = match / max(1, len(seq32))
+        ratio = seq_match / max(1, seq_total)
         result["top1Match"] = ratio
-        result["top1MatchCount"] = f"{match}/{len(seq32)}"
+        result["top1MatchCount"] = f"{seq_match}/{seq_total}"
         if ratio < 1.0:
             raise ValueError(f"rec Top-1 字符序列一致性仅 {ratio:.2%}，未达 100%，拒绝替换模型")
     return result
@@ -232,6 +334,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Small / Medium PP-OCRv6 FP16 权重离线转换与精度校验")
     parser.add_argument("--tiers", nargs="+", default=["small", "medium"], choices=["small", "medium"])
     parser.add_argument("--check-only", action="store_true", help="仅校验目录下已有模型，不执行转换")
+    parser.add_argument("--samples-dir", type=Path, default=None,
+                        help="可选：真实图片目录，用于 FP16 精度回归校验（未提供时使用随机输入冒烟校验）")
     args = parser.parse_args()
 
     try:
@@ -259,7 +363,11 @@ def main() -> int:
                 before_size = source.stat().st_size
                 if args.check_only:
                     check_model(source)
-                    print(f"[校验] {tier}/{kind}.onnx: {mib(before_size)} · onnx.checker 通过")
+                    audit = audit_sensitive_ops(source)
+                    print(
+                        f"[校验] {tier}/{kind}.onnx: {mib(before_size)} · onnx.checker 通过 · "
+                        f"敏感算子 {audit['present']} 个 · FP16 违规 {len(audit['violations'])}"
+                    )
                     continue
 
                 fd, out_tmp = tempfile.mkstemp(prefix=f"{kind}.fp16.", suffix=".onnx")
@@ -268,7 +376,10 @@ def main() -> int:
                 temp_files.append(out_path)
                 method = convert_with_onnxconverter(source, out_path) if has_converter else convert_with_builtin_cast(source, out_path)
                 check_model(out_path)
-                metrics = validate(source, out_path, kind)
+                audit = audit_sensitive_ops(out_path)
+                if audit["violations"]:
+                    raise ValueError(f"{tier}/{kind}.onnx 敏感算子被误转为 FP16：{audit['violations'][:5]}")
+                metrics = validate(source, out_path, kind, args.samples_dir)
                 after_size = out_path.stat().st_size
                 if after_size >= before_size:
                     raise ValueError(f"{tier}/{kind}.onnx 转换后体积未减小：{mib(before_size)} → {mib(after_size)}")
@@ -286,12 +397,15 @@ def main() -> int:
                     "before": before_size,
                     "after": after_size,
                     "ratio": round(after_size / before_size, 4),
+                    "sensitiveOps": audit["present"],
+                    "sensitiveViolations": len(audit["violations"]),
                     **metrics,
                 }
                 report.append(entry)
                 print(
                     f"[FP16] {tier}/{kind}.onnx: {mib(before_size)} → {mib(after_size)} "
-                    f"({entry['ratio']:.1%}) · maxErr={metrics['maxAbsError']:.3e} · MSE={metrics['mse']:.3e}"
+                    f"({entry['ratio']:.1%}) · maxErr={metrics['maxAbsError']:.3e} · MSE={metrics['mse']:.3e} · "
+                    f"敏感算子 {audit['present']} 个未误转"
                     + (f" · Top-1={metrics['top1Match']:.1%}" if "top1Match" in metrics else "")
                 )
     finally:
@@ -301,6 +415,7 @@ def main() -> int:
 
     if report:
         print("\n[汇总] 转换完成，请运行：node scripts/split-ocr-models.mjs")
+        print("[说明] 内置 Cast(FP16→FP32) 方案仅减小磁盘与下载体积；运行时内存不减半，WebGPU 也不可直接启用原生 shader-f16 加速。")
         print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

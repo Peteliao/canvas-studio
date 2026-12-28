@@ -13,7 +13,8 @@ import {
     buildRecTensorCHW, pointInQuad, clusterBoxesToParagraphs, findBottomUncoveredInk,
     boxScoreFast, connectedComponents8, preClassifyImagePixels
 } from '../src/ocr-core';
-import type { OcrBox, OcrPostResult, OcrRecItem, Pair, Quad } from '../src/ocr-core';
+import type { OcrBox, OcrChar, OcrPostResult, OcrRecItem, Pair, Quad } from '../src/ocr-core';
+import { cadAnnotationHitCount } from '../src/ocr-cad-core';
 
 function makeLogits(T: number, C: number, seq: number[]): Float32Array {
     const out = new Float32Array(T * C);
@@ -885,3 +886,142 @@ describe('真实中英文场景识别与视觉预判', () => {
         expect(avgMs).toBeLessThan(4);
     });
 });
+
+describe('阶段一~三回归测试（P0 Bug 修复与算法精进）', () => {
+    it('extractEntities 完整匹配无千分位大额金额，不残留截断尾数', () => {
+        const { entities, redacted } = extractEntities('金额 ¥1060.00 税额 ¥60.00 另付 ¥100');
+        const amounts = entities.filter(e => e.type === 'AMOUNT').map(e => e.value);
+        expect(amounts).toContain('¥1060.00');
+        expect(amounts).toContain('¥60.00');
+        expect(redacted).not.toContain('0.00');
+        expect(redacted).not.toContain('¥106');
+        // YYYY/MM/DD 与 YYYY.MM.DD 不被误判为电话
+        const dates = extractEntities('日期 2026/01/02 与 2026.01.03 以及 2026-01-04');
+        expect(dates.entities.some(e => e.type === 'PHONE')).toBe(false);
+    });
+
+    it('warpPerspectiveBilinearPixels 竖排框 flip180 保持原始长宽比', () => {
+        const sw = 100, sh = 160;
+        const rgba = new Uint8ClampedArray(sw * sh * 4).fill(255);
+        const vertical: Quad = [[28, 10], [50, 10], [50, 150], [28, 150]];
+        const flip = warpPerspectiveBilinearPixels(rgba, sw, sh, vertical, 48, 2400, 1.5, 'flip180');
+        expect(flip.rotated).toBe(false);
+        expect(flip.orientLabel).toBe('flip180');
+        expect(flip.width).toBeLessThanOrEqual(48);
+        expect(flip.width).toBe(32);
+    });
+
+    it('groupRecBatches 单批总宽度预算 <= 3200，宽行单独成批', () => {
+        const widths = [2400, 2400, 60, 70, 80];
+        const batches = groupRecBatches(widths.map(width => ({ width })));
+        for (const b of batches) {
+            const ws = b.map(i => widths[i]);
+            expect(Math.max(...ws) * ws.length).toBeLessThanOrEqual(3200);
+        }
+        expect(batches.filter(b => b.some(i => widths[i] === 2400)).every(b => b.length === 1)).toBe(true);
+        const narrow = Array.from({ length: 12 }, () => ({ width: 100 }));
+        expect(groupRecBatches(narrow).length).toBe(1);
+    });
+
+    it('detectColumnsXYCut 识别 4-6% 窄沟槽双栏并保留中/底部通栏标题阅读顺序', () => {
+        const items: OcrRecItem[] = [];
+        let id = 1;
+        items.push(makeItem(id++, 40, 20, 760, 48, 'Paper Title Full Width'));
+        for (let r = 0; r < 4; r++) {
+            items.push(makeItem(id++, 40, 80 + r * 28, 380, 100 + r * 28, `Left column body line ${r}`));
+            items.push(makeItem(id++, 420, 80 + r * 28, 760, 100 + r * 28, `Right column body line ${r}`));
+        }
+        items.push(makeItem(id++, 40, 300, 760, 328, 'Section Heading Full Width'));
+        for (let r = 0; r < 2; r++) {
+            items.push(makeItem(id++, 40, 360 + r * 28, 380, 380 + r * 28, `Left lower line ${r}`));
+            items.push(makeItem(id++, 420, 360 + r * 28, 760, 380 + r * 28, `Right lower line ${r}`));
+        }
+        items.push(makeItem(id++, 40, 520, 760, 548, 'Footer Note Full Width'));
+        const res = detectColumnsXYCut(items, 800, 1.8);
+        expect(res.dividers.length).toBe(1);
+        expect(res.dividers[0]).toBeGreaterThan(380);
+        expect(res.dividers[0]).toBeLessThan(420);
+        expect(res.groups.length).toBe(7);
+        expect(res.meta?.map(m => m.kind)).toEqual(['span', 'column', 'column', 'span', 'column', 'column', 'span']);
+        expect(res.groups[0][0].text).toContain('Paper Title');
+        expect(res.groups[3][0].text).toContain('Section Heading');
+        expect(res.groups[6][0].text).toContain('Footer Note');
+        expect(res.groups[1].map(i => i.text)).toEqual([0, 1, 2, 3].map(r => `Left column body line ${r}`));
+        expect(res.groups[2].map(i => i.text)).toEqual([0, 1, 2, 3].map(r => `Right column body line ${r}`));
+    });
+
+    it('buildDetTensorCHW 面积平均下采样保留 1px 细线', () => {
+        const sw = 8, sh = 8;
+        const rgba = new Uint8ClampedArray(sw * sh * 4).fill(255);
+        for (let x = 0; x < sw; x++) {
+            const i = (3 * sw + x) * 4;
+            rgba[i] = 0; rgba[i + 1] = 0; rgba[i + 2] = 0;
+        }
+        const det = buildDetTensorCHW(rgba, sw, sh, 4, 4, 4, 4);
+        let minVal = Infinity;
+        for (let i = 0; i < 16; i++) minVal = Math.min(minVal, det[i], det[16 + i], det[32 + i]);
+        expect(minVal).toBeLessThan(1.6);
+    });
+
+    it('buildHybridDocument 中文 smartJoin、段落空行与栏标题', () => {
+        const lines = [
+            { groupIndex: 0, isNewPara: false, isNewCol: true, colLabel: '第 1 栏', entries: [{ id: 1, origIdx: 0, order: 1, text: '中文', score: 0.9, dropped: false }] },
+            { groupIndex: 0, isNewPara: false, isNewCol: false, colLabel: '第 1 栏', entries: [{ id: 2, origIdx: 1, order: 2, text: '续行', score: 0.9, dropped: false }] },
+            { groupIndex: 0, isNewPara: true, isNewCol: false, colLabel: '第 1 栏', entries: [{ id: 3, origIdx: 2, order: 3, text: 'English', score: 0.9, dropped: false }] },
+            { groupIndex: 0, isNewPara: false, isNewCol: false, colLabel: '第 1 栏', entries: [{ id: 4, origIdx: 3, order: 4, text: 'next', score: 0.9, dropped: false }] }
+        ];
+        const { markdown } = buildHybridDocument(lines, null, []);
+        expect(markdown).toContain('### 第 1 栏');
+        expect(markdown).toContain('中文续行');
+        expect(markdown).toContain('中文续行\n\nEnglish next');
+    });
+
+    it('ctcDecodeReal beam 代理对字符不重复、合并时保留最佳路径概率', () => {
+        const dict = ['𠀀', 'A'];
+        const C = dict.length + 2;
+        const seq = [0, 1, 1, 0];
+        const logits = makeLogits(seq.length, C, seq);
+        for (const mode of ['beam3', 'beam5'] as const) {
+            const res = ctcDecodeReal(logits, seq.length, C, dict, mode);
+            expect(res.text).toBe('𠀀');
+        }
+        // 高概率路径 A(t0)->blank(t1) 应覆盖低概率路径 blank(t0)->A(t1) 的 chars
+        const dictA = ['A'];
+        const CA = 3;
+        const probs = new Float32Array(2 * CA);
+        probs[0] = 0.55; probs[1] = 0.45; probs[2] = 0;   // t0: blank .55, A .45
+        probs[3] = 0.85; probs[4] = 0.15; probs[5] = 0;   // t1: blank .85, A .15
+        const beam = ctcDecodeReal(probs, 2, CA, dictA, 'beam3');
+        expect(beam.text).toBe('A');
+        expect(beam.chars[0].t).toBe(0);
+    });
+
+    it('connectedComponents8 超上限按面积保留大图元而非扫描序早退', () => {
+        const w = 20, h = 20;
+        const bin = new Uint8Array(w * h);
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) bin[y * w + x] = 1; // count 16
+        for (let y = 10; y < 18; y++) for (let x = 10; x < 18; x++) bin[y * w + x] = 1; // count 64
+        const comps = connectedComponents8(bin, w, h, 1);
+        expect(comps.length).toBe(1);
+        expect(comps[0].count).toBe(64);
+    });
+
+    it('cadAnnotationHitCount 不误判 PCB 位号与普通短文本', () => {
+        expect(cadAnnotationHitCount('R1 C2 M3 R2 C1 M4')).toBe(0);
+        expect(cadAnnotationHitCount('r 5 普通文本')).toBe(0);
+        expect(cadAnnotationHitCount('Ø48 H7 C2×45° Ra 1.6 4-M6')).toBeGreaterThanOrEqual(4);
+    });
+
+    it('detectColumnsXYCut 不对“左品名右金额”发票/票据误分栏', () => {
+        const items: OcrRecItem[] = [];
+        let id = 1;
+        for (let r = 0; r < 4; r++) {
+            items.push(makeItem(id++, 30, 60 + r * 28, 410, 82 + r * 28, `商品名称第${r}项`));
+            items.push(makeItem(id++, 620, 60 + r * 28, 700, 82 + r * 28, `¥${100 + r}.00`));
+        }
+        const res = detectColumnsXYCut(items, 760, 1.8);
+        expect(res.dividers.length).toBe(0);
+        expect(res.groups.length).toBe(1);
+    });
+});
+

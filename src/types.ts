@@ -233,7 +233,7 @@ export interface CurveNode {
     /** Corner treatment used when radius is greater than zero. */
     cornerMode?: 'fillet' | 'scallop' | 'chamfer';
 }
-export interface Curve { nodes: CurveNode[]; closed: boolean; filled: boolean; strokeOn: boolean; subpaths?: { nodes: CurveNode[] }[]; /** 开放路径端点样式：缺省沿用钢笔的 butt，'round' 用于弯曲胶囊 / 圆弧描边 */ lineCap?: 'round' | 'butt'; }
+export interface Curve { nodes: CurveNode[]; closed: boolean; filled: boolean; strokeOn: boolean; subpaths?: { nodes: CurveNode[] }[]; /** 开放路径端点样式：缺省沿用钢笔的 butt，'round' 用于弯曲胶囊 / 圆弧描边 */ lineCap?: 'round' | 'butt'; /** 复合路径填充规则，缺省按是否有 subpaths 推断（evenodd / nonzero） */ fillRule?: 'evenodd' | 'nonzero'; }
 export interface CropRect { x: number; y: number; w: number; h: number; }
 /** 图片填充方式：fill = 拉伸铺满（默认），contain = 完整显示，cover = 裁切铺满 */
 export type ImageFit = 'fill' | 'contain' | 'cover';

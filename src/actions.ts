@@ -64,7 +64,7 @@ import { createClipMask, releaseClipMask } from './clip-actions';
 import { openArrayModal, applyArrayDuplicate } from './array';
 import { openDivideModal, applyDivideGuides } from './divide';
 import {
-    openQrModal, insertQr, insertQrScan, insertQrActive, switchQrTab, setQrGenStyle,
+    openQrModal, insertQr, insertQrScan, insertQrActive, switchQrTab, setQrGenKind, setQrGenStyle,
     setQrEngine, setQrLogoMode, setQrView, qrPickImage, qrPickCustomLogo, qrLoadSelectedImage,
     qrUseSample, qrAutoColor, qrSwitchToBlocks, downloadQrSvg, copyQrSvg, downloadQrPng,
     selectDetectedCode, qrRescan, qrUseFullImage
@@ -277,6 +277,7 @@ export const ACTIONS: Record<string, ActionFn> = {
     insertQrScan: () => { void insertQrScan(); },
     qrInsertActive: () => { void insertQrActive(); },
     switchQrTab: arg => switchQrTab(arg || 'gen'),
+    setQrGenKind: arg => setQrGenKind(arg || 'qr'),
     setQrGenStyle: arg => setQrGenStyle(arg || 'blocks'),
     setQrEngine: arg => setQrEngine(arg || 'auto'),
     setQrLogoMode: arg => setQrLogoMode(arg || 'original'),

@@ -1,15 +1,18 @@
 /* 图片识码转矢量引擎：太阳码混合重建 / 常规 QR 矩阵重建 / 通用曲线矢量化
  * 严格模式纯函数模块：不依赖 DOM / Canvas，输入输出均为纯数据，便于单元测试与离线运行。 */
 import clipping from 'polygon-clipping';
+import { detectBarcodeRegions, vectorizeBarcodeRegion } from './barcode-vectorize';
+import { fitClosedRingBeziers } from './bezier-fit';
+import { bilateralFilterRgb, fitBackgroundGradient, quantizeLabColors, srgbToLab, type BgSample } from './logo-core';
 import {
-    QrFill, QrMatrix, QrPathNode, QrPrimitive, QrVectorScene,
+    GridCell, QrFill, QrMatrix, QrPathNode, QrPrimitive, QrVectorScene,
     QR_DEMO_URL, circleRing, finderPrimitives, isFinderCell, matrixBlockContours, qrMatrix
 } from './qr-core';
 import type { QrModuleStyle } from './qr-core';
 
-export type VectorEngine = 'auto' | 'parametric' | 'qr' | 'contour';
+export type VectorEngine = 'auto' | 'parametric' | 'qr' | 'contour' | 'barcode';
 export type LogoMode = 'original' | 'none' | 'vector' | 'blank' | 'custom';
-export type QrScanStyle = 'square' | 'rounded' | 'dots';
+export type QrScanStyle = 'square' | 'rounded' | 'dots' | 'liquid';
 
 export interface QrImageInfo {
     w: number; h: number;
@@ -24,6 +27,11 @@ export interface QrImageInfo {
     bgColor: string;
     /** 工作分辨率 RGBA 原始像素（供纯矢量中心 Logo 采样真实颜色） */
     rgba?: ArrayLike<number>;
+    /** 高清原图 Logo ROI 直采数据（srcX0/srcY0/srcW/srcH 为相对 info 工作分辨率坐标） */
+    logoRoi?: {
+        data: ArrayLike<number>; width: number; height: number;
+        srcX0: number; srcY0: number; srcW: number; srcH: number;
+    };
 }
 
 export interface QrVectorizeOptions {
@@ -37,7 +45,9 @@ export interface QrVectorizeOptions {
     primitiveType: 'rect' | 'line';
     detectLocators: boolean;
     preserveEmblem: boolean;
-    qrStyle: QrScanStyle;
+    qrStyle: QrScanStyle | 'auto';
+    /** 定位框风格与码点风格解耦：auto 跟随有效码点风格 */
+    qrFinderStyle?: 'auto' | QrModuleStyle;
     qrOrderOverride: number;
     qrRedrawFinders: boolean;
     taubinIters: number;
@@ -54,6 +64,8 @@ export interface QrVectorizeOptions {
     qrLogoRadiusPct: number;
     /** 已准备好的圆形 Logo 图片地址（dataURL 或 asset URL），由浏览器层负责裁剪/存储 */
     logoHref: string | null;
+    /** 已缓存的中心 Logo v9 矢量结果（仅 padding 变化时平移坐标，避免重复双边滤波与 CIELAB 聚类） */
+    logoVectorCache?: { primitives: QrPrimitive[]; logoTypeHint?: 'vector' | 'photo'; pad: number };
 }
 
 export const DEFAULT_VECTORIZE_OPTIONS: QrVectorizeOptions = {
@@ -67,6 +79,7 @@ export const DEFAULT_VECTORIZE_OPTIONS: QrVectorizeOptions = {
     detectLocators: true,
     preserveEmblem: true,
     qrStyle: 'square',
+    qrFinderStyle: 'auto',
     qrOrderOverride: 0,
     qrRedrawFinders: true,
     taubinIters: 4,
@@ -91,7 +104,7 @@ export interface LocatorInfo {
 
 export interface QrVectorizeResult {
     scene: QrVectorScene;
-    engineUsed: 'parametric' | 'qr' | 'contour';
+    engineUsed: 'parametric' | 'qr' | 'contour' | 'barcode';
     likelyQr: boolean;
     order: number | null;
     matrix: boolean[][] | null;
@@ -101,6 +114,14 @@ export interface QrVectorizeResult {
     /** 用于从原始分辨率图片裁剪圆形 Logo 的归一化参数（相对源图） */
     logoCrop: { cxNorm: number; cyNorm: number; radiusNorm: number };
     logoSvgCenter: { cx: number; cy: number; r: number };
+    /** 常规 QR 三回字锚点（供滑块对比精确对齐原图码区） */
+    anchor?: QrFinderAnchor | null;
+    /** 常规码保护区实际生效半径（百分比；上限 11.5%，避免静默截断） */
+    effectiveLogoRadiusPct?: number;
+    /** 复杂照片/3D 头像提示：vector 建议纯矢量，photo 推荐保留原图高清圆形裁切 */
+    logoTypeHint?: 'vector' | 'photo';
+    /** 太阳码吸附到的官方射线网格（36/54/72） */
+    rayGrid?: RayGridFit | null;
 }
 
 /* -------------------- 基础数值工具 -------------------- */
@@ -349,15 +370,15 @@ export function detectQrFindersAndOrder(
                 const fAvg = (sizes[0] + sizes[1] + sizes[2]) / 3;
                 if (pair.da < fAvg * 1.6 || pair.db < fAvg * 1.6) continue;
                 const ratio = Math.max(pair.da, pair.db) / Math.max(1, Math.min(pair.da, pair.db));
-                if (ratio > 1.18) continue;
+                if (ratio > 1.24) continue;
                 const C = p[pair.c], A = p[pair.a], B = p[pair.b];
                 const cosAng = Math.abs(((A.cx - C.cx) * (B.cx - C.cx) + (A.cy - C.cy) * (B.cy - C.cy)) / (pair.da * pair.db));
-                if (cosAng > 0.22) continue;
+                if (cosAng > 0.30) continue;
                 // (TL->TR) x (TL->BL) > 0 判定右手/左手方向，锁定 TR 与 BL
                 const cross = (A.cx - C.cx) * (B.cy - C.cy) - (A.cy - C.cy) * (B.cx - C.cx);
                 const TR = cross > 0 ? A : B;
                 const BL = cross > 0 ? B : A;
-                const score = pair.da + pair.db - Math.abs(pair.da - pair.db) * 2 - cosAng * 100;
+                const score = pair.da + pair.db - Math.abs(pair.da - pair.db) * 2 - cosAng * 80;
                 if (!best || score > best.score) best = { TL: C, TR, BL, fSize: fAvg, score };
             }
         }
@@ -375,26 +396,128 @@ export function detectQrFindersAndOrder(
     return { ...best, N };
 }
 
+/* ---------- 4 点单应透视矫正 + 5×5 校正图形 + 时序图形校验 ---------- */
+
+/** 求解 8 未知数单应矩阵 H（行优先 3×3，H[8]=1），把模块坐标 (c,r) 映射到图像坐标 (x,y) */
+export function solveHomography(src: readonly [number, number][], dst: readonly [number, number][]): number[] | null {
+    if (src.length < 4 || dst.length < 4) return null;
+    const A: number[][] = [];
+    for (let i = 0; i < 4; i++) {
+        const [u, v] = src[i], [x, y] = dst[i];
+        A.push([u, v, 1, 0, 0, 0, -x * u, -x * v, x]);
+        A.push([0, 0, 0, u, v, 1, -y * u, -y * v, y]);
+    }
+    for (let col = 0; col < 8; col++) {
+        let piv = col;
+        for (let row = col + 1; row < 8; row++) if (Math.abs(A[row][col]) > Math.abs(A[piv][col])) piv = row;
+        if (Math.abs(A[piv][col]) < 1e-9) return null;
+        if (piv !== col) { const t = A[col]; A[col] = A[piv]; A[piv] = t; }
+        const div = A[col][col];
+        for (let j = col; j <= 8; j++) A[col][j] /= div;
+        for (let row = 0; row < 8; row++) {
+            if (row === col) continue;
+            const f = A[row][col];
+            if (Math.abs(f) < 1e-12) continue;
+            for (let j = col; j <= 8; j++) A[row][j] -= f * A[col][j];
+        }
+    }
+    return [A[0][8], A[1][8], A[2][8], A[3][8], A[4][8], A[5][8], A[6][8], A[7][8], 1];
+}
+
+export function applyHomography(H: readonly number[], x: number, y: number): [number, number] {
+    const w = H[6] * x + H[7] * y + H[8];
+    const k = Math.abs(w) < 1e-9 ? 1 : 1 / w;
+    return [(H[0] * x + H[1] * y + H[2]) * k, (H[3] * x + H[4] * y + H[5]) * k];
+}
+
+/** 在理论位置 (N-7, N-7) 附近搜索 5×5 右下校正图形（中心 1 黑、内 3×3 白、外 5×5 黑） */
+export function findAlignmentPattern(
+    field: Float32Array, w: number, h: number, thresh: number, anchor: QrFinderAnchor, N: number
+): { cx: number; cy: number; score: number } | null {
+    if (N < 25) return null;
+    const span = N - 7;
+    const ux = (anchor.TR.cx - anchor.TL.cx) / span, uy = (anchor.TR.cy - anchor.TL.cy) / span;
+    const vx = (anchor.BL.cx - anchor.TL.cx) / span, vy = (anchor.BL.cy - anchor.TL.cy) / span;
+    const m = (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5;
+    const tx = anchor.TL.cx + (N - 7) * ux + (N - 7) * vx;
+    const ty = anchor.TL.cy + (N - 7) * uy + (N - 7) * vy;
+    let best = { cx: tx, cy: ty, score: -1 };
+    const step = Math.max(0.3, m * 0.16);
+    const range = m * 2.2;
+    for (let dy = -range; dy <= range; dy += step) {
+        for (let dx = -range; dx <= range; dx += step) {
+            const cx = tx + dx, cy = ty + dy;
+            const at = (mx: number, my: number): number => sampleBilinear(field, w, h, cx + mx * m, cy + my * m);
+            let score = 0;
+            score += at(0, 0) >= thresh ? 1 : -2;                    // 中心黑
+            for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+                score += at(ox, oy) < thresh ? 1 : -1;               // 3×3 白环
+            }
+            for (const [ox, oy] of [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, -2], [2, -2], [-2, 2], [2, 2]]) {
+                score += at(ox, oy) >= thresh ? 1 : -1;              // 外 5×5 黑框
+            }
+            if (score > best.score) best = { cx, cy, score };
+        }
+    }
+    return best.score >= 11 ? best : null;
+}
+
+/** 第 6 行 / 第 6 列时序图形黑白交替吻合度（交叉验证 17+4V 阶数） */
+export function timingPatternScore(matrix: readonly (readonly boolean[])[]): number {
+    const N = matrix.length;
+    if (N < 21) return 0;
+    let hit = 0, tot = 0;
+    for (let c = 8; c <= N - 9; c++) { if (matrix[6][c] === (c % 2 === 0)) hit++; tot++; }
+    for (let r = 8; r <= N - 9; r++) { if (matrix[r][6] === (r % 2 === 0)) hit++; tot++; }
+    return tot ? hit / tot : 0;
+}
+
 export interface QrAnchorSampleResult {
     matrix: boolean[][];
     order: number;
     anchor: QrFinderAnchor | null;
     /** 自动识别相邻深色块间存在白色间隙的圆角间距码（如微信好友二维码） */
     detectedSpacedRounded: boolean;
+    /** 实测模块风格（square / rounded / dots） */
+    detectedStyle?: QrScanStyle;
+    /** 从原墨量场反推的模块占格比（夹紧到 [0.45, 1]） */
+    measuredDotScale?: number;
+    /** 从原墨量场反推的圆角半径比例（夹紧到 [0, 0.5]） */
+    measuredRoundedRadius?: number;
 }
 
-/** 回字锚定 6 点加权采样 + ISO 7×7 回字/白边强制 + 圆角间距码检测 */
+/** 回字/校正图形锚定采样 + 4 点单应透视矫正 + 时序图形阶数校验 + 局部自适应双路优选 */
 export function sampleQrMatrixAnchored(info: QrImageInfo, thresh: number, orderOverride = 0): QrAnchorSampleResult {
     const { w, h, field, minX, minY, maxX, maxY } = info;
     const qrW = maxX - minX + 1, qrH = maxY - minY + 1;
     const anchor = detectQrFindersAndOrder(field, w, h, thresh);
-    const N = orderOverride >= 21
+    let N = orderOverride >= 21
         ? Math.min(177, Math.round(orderOverride))
         : (anchor ? anchor.N : estimateQrModuleCount(field, w, h, minX, minY, maxX, maxY, thresh));
 
-    const modCoord = (r: number, c: number): { x: number; y: number; dx: number; dy: number } => {
-        if (anchor && N > 7) {
-            const span = N - 7;
+    const buildHom = (n: number): { H: number[] | null; align: { cx: number; cy: number; score: number } | null } => {
+        if (!anchor || n < 25) return { H: null, align: null };
+        const align = findAlignmentPattern(field, w, h, thresh, anchor, n);
+        if (!align) return { H: null, align: null };
+        const H = solveHomography(
+            [[3, 3], [n - 4, 3], [3, n - 4], [n - 7, n - 7]],
+            [[anchor.TL.cx, anchor.TL.cy], [anchor.TR.cx, anchor.TR.cy], [anchor.BL.cx, anchor.BL.cy], [align.cx, align.cy]]
+        );
+        return { H, align };
+    };
+    let { H } = buildHom(N);
+
+    const makeModCoord = (n: number, hom: number[] | null) => (r: number, c: number): { x: number; y: number; dx: number; dy: number } => {
+        const span = n - 7;
+        if (hom) {
+            const [x, y] = applyHomography(hom, c, r);
+            return {
+                x, y,
+                dx: Math.hypot(hom[0], hom[3]) || Math.max(1, qrW / n),
+                dy: Math.hypot(hom[1], hom[4]) || Math.max(1, qrH / n)
+            };
+        }
+        if (anchor && n > 7) {
             const u = (c - 3) / span, v = (r - 3) / span;
             return {
                 x: anchor.TL.cx + u * (anchor.TR.cx - anchor.TL.cx) + v * (anchor.BL.cx - anchor.TL.cx),
@@ -403,36 +526,69 @@ export function sampleQrMatrixAnchored(info: QrImageInfo, thresh: number, orderO
                 dy: Math.hypot(anchor.BL.cx - anchor.TL.cx, anchor.BL.cy - anchor.TL.cy) / span
             };
         }
-        const cw = qrW / N, ch = qrH / N;
+        const cw = qrW / n, ch = qrH / n;
         return { x: minX + (c + 0.5) * cw, y: minY + (r + 0.5) * ch, dx: cw, dy: ch };
     };
 
-    const matrix: boolean[][] = [];
-    for (let r = 0; r < N; r++) {
-        const row: boolean[] = [];
-        for (let c = 0; c < N; c++) {
-            const pt = modCoord(r, c);
-            const ox = pt.dx * 0.14, oy = pt.dy * 0.14;
-            const avg = (
-                sampleBilinear(field, w, h, pt.x, pt.y) * 2 +
-                sampleBilinear(field, w, h, pt.x - ox, pt.y) +
-                sampleBilinear(field, w, h, pt.x + ox, pt.y) +
-                sampleBilinear(field, w, h, pt.x, pt.y - oy) +
-                sampleBilinear(field, w, h, pt.x, pt.y + oy)
-            ) / 6;
-            row.push(avg >= thresh);
+    const sampleWith = (srcField: Float32Array, srcThresh: number, n: number, hom: number[] | null): boolean[][] => {
+        const coord = makeModCoord(n, hom);
+        const m: boolean[][] = [];
+        for (let r = 0; r < n; r++) {
+            const row: boolean[] = [];
+            for (let c = 0; c < n; c++) {
+                const pt = coord(r, c);
+                const ox = pt.dx * 0.14, oy = pt.dy * 0.14;
+                const avg = (
+                    sampleBilinear(srcField, w, h, pt.x, pt.y) * 2 +
+                    sampleBilinear(srcField, w, h, pt.x - ox, pt.y) +
+                    sampleBilinear(srcField, w, h, pt.x + ox, pt.y) +
+                    sampleBilinear(srcField, w, h, pt.x, pt.y - oy) +
+                    sampleBilinear(srcField, w, h, pt.x, pt.y + oy)
+                ) / 6;
+                row.push(avg >= srcThresh);
+            }
+            m.push(row);
         }
-        matrix.push(row);
-    }
+        return m;
+    };
 
-    // 强制 ISO/IEC 18004 三个 7×7 回字与 1 模块白边完整性（保证可扫）
-    for (const [r0, c0] of [[0, 0], [0, N - 7], [N - 7, 0]]) {
-        for (let dr = 0; dr < 7; dr++) for (let dc = 0; dc < 7; dc++) {
-            const onOuter = dr === 0 || dr === 6 || dc === 0 || dc === 6;
-            const onInner = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
-            matrix[r0 + dr][c0 + dc] = onOuter || onInner;
+    const forceFinders = (m: boolean[][]): boolean[][] => {
+        const n = m.length;
+        // 强制 ISO/IEC 18004 三个 7×7 回字与 1 模块白边分隔符完整性（保证可扫）
+        for (const [r0, c0] of [[0, 0], [0, n - 7], [n - 7, 0]]) {
+            for (let dr = 0; dr < 7; dr++) for (let dc = 0; dc < 7; dc++) {
+                const onOuter = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+                const onInner = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+                m[r0 + dr][c0 + dc] = onOuter || onInner;
+            }
         }
+        for (let i = 0; i <= 7; i++) {
+            m[7][i] = false; m[i][7] = false;                        // TL 分隔符
+            m[7][n - 8 + i] = false; m[i][n - 8] = false;            // TR 分隔符
+            m[n - 8][i] = false; m[n - 8 + i][7] = false;            // BL 分隔符
+        }
+        return m;
+    };
+
+    let matrix = forceFinders(sampleWith(field, thresh, N, H));
+    // 时序图形交叉验证阶数，避免定位框胀缩导致吸附错 17+4V
+    if (!orderOverride && anchor) {
+        let bestN = N, bestScore = timingPatternScore(matrix);
+        for (const cand of [N - 4, N + 4]) {
+            if (cand < 21 || cand > 177) continue;
+            const next = buildHom(cand);
+            const s = timingPatternScore(forceFinders(sampleWith(field, thresh, cand, next.H)));
+            if (s > bestScore + 0.22) { bestScore = s; bestN = cand; H = next.H; }
+        }
+        if (bestN !== N) { N = bestN; matrix = forceFinders(sampleWith(field, thresh, N, H)); }
     }
+    // 全局墨量场结构较弱时，用积分图局部自适应场双路优选（阴影 / 渐变 / 照片背景）
+    if (info.rgba && timingPatternScore(matrix) < 0.78) {
+        const adapt = buildAdaptiveFieldAndBin(info.rgba, w, h);
+        const adaptiveMatrix = forceFinders(sampleWith(adapt.field, 0.5, N, H));
+        if (timingPatternScore(adaptiveMatrix) > timingPatternScore(matrix) + 0.04) matrix = adaptiveMatrix;
+    }
+    const modCoord = makeModCoord(N, H);
 
     // 间隙检测：双向相对谷值 + 2×2 斜角白菱形，识别微信好友等圆角间距码
     let hvGap = 0, hvTot = 0, diagGap = 0, diagTot = 0;
@@ -479,7 +635,92 @@ export function sampleQrMatrixAnchored(info: QrImageInfo, thresh: number, orderO
     const hvRatio = hvGap / Math.max(1, hvTot);
     const diagRatio = diagGap / Math.max(1, diagTot);
     const detectedSpacedRounded = (hvTot >= 8 && hvRatio > 0.30) || (diagTot >= 4 && diagRatio > 0.32);
-    return { matrix, order: N, anchor, detectedSpacedRounded };
+    const measured = measureModuleStyle(info, matrix, modCoord, thresh, detectedSpacedRounded);
+    return { matrix, order: N, anchor, detectedSpacedRounded, ...measured };
+}
+
+/**
+ * 在孤立深色模块（4-邻域全白）上沿水平/对角射线探测半阈值等值线，反推真实码点占格比与圆角半径，
+ * 严格区分 square / rounded / dots，避免把所有带白缝的码归为 rounded。
+ */
+export function measureModuleStyle(
+    info: QrImageInfo, matrix: readonly (readonly boolean[])[],
+    modCoord: (r: number, c: number) => { x: number; y: number; dx: number; dy: number },
+    thresh: number, spaced = false
+): { detectedStyle: QrScanStyle; measuredDotScale: number; measuredRoundedRadius: number } {
+    const { w, h, field } = info;
+    const N = matrix.length;
+    const dotScales: number[] = [], cornerRatios: number[] = [], diagRatios: number[] = [], radii: number[] = [];
+    let diagSamples = 0;
+    const rayCross = (x: number, y: number, ux: number, uy: number, step: number, half: number): number => {
+        let prev = sampleBilinear(field, w, h, x, y);
+        for (let t = step; t <= step * 20; t += step) {
+            const v = sampleBilinear(field, w, h, x + ux * t, y + uy * t);
+            if (prev >= half && v < half) return t - step * (v - half) / Math.max(1e-6, prev - v);
+            prev = v;
+        }
+        return step * 20;
+    };
+    for (let r = 1; r < N - 1; r++) {
+        for (let c = 1; c < N - 1; c++) {
+            if (!matrix[r][c] || isFinderCell(r, c, N)) continue;
+            if ((r <= 7 && c <= 7) || (r <= 7 && c >= N - 8) || (r >= N - 8 && c <= 7)) continue;
+            // 4-邻域全白：孤立深色模块；对角统计仅在斜对角也全白时采信
+            const diagOk = !matrix[r - 1][c - 1] && !matrix[r - 1][c + 1] &&
+                !matrix[r + 1][c - 1] && !matrix[r + 1][c + 1];
+            const p = modCoord(r, c);
+            const m = (p.dx + p.dy) * 0.5;
+            if (m < 2) continue;
+            const v0 = sampleBilinear(field, w, h, p.x, p.y);
+            if (v0 < Math.max(0.5, thresh + 0.05)) continue;
+            const white = Math.min(
+                sampleBilinear(field, w, h, p.x - m * 0.54, p.y),
+                sampleBilinear(field, w, h, p.x + m * 0.54, p.y),
+                sampleBilinear(field, w, h, p.x, p.y - m * 0.54),
+                sampleBilinear(field, w, h, p.x, p.y + m * 0.54)
+            );
+            if (white > thresh) continue;
+            const half = Math.max(thresh * 0.9, (v0 + white) * 0.5);
+            const rx = rayCross(p.x, p.y, 1, 0, m * 0.025, half);
+            const ry = rayCross(p.x, p.y, 0, 1, m * 0.025, half);
+            const halfSize = ((rx + ry) * 0.5) / m;
+            dotScales.push(Math.max(0.45, Math.min(1, halfSize * 2)));
+            if (diagOk) {
+                diagSamples++;
+                const corner = sampleBilinear(field, w, h, p.x + m * 0.44, p.y + m * 0.44);
+                const diag = sampleBilinear(field, w, h, p.x + m * 0.28, p.y + m * 0.28);
+                const cr = corner / Math.max(0.1, v0);
+                cornerRatios.push(cr);
+                diagRatios.push(diag / Math.max(0.1, v0));
+                // 直角方块角点有墨，对角射线不会穿越；仅圆角/圆点在无墨角上计算圆角半径
+                if (cr < 0.5) {
+                    const rd = rayCross(p.x, p.y, Math.SQRT1_2, Math.SQRT1_2, m * 0.025, half);
+                    const diagCoord = rd / (m * Math.SQRT2);
+                    radii.push(Math.max(0, Math.min(0.5, (halfSize - diagCoord) / 0.2929)));
+                }
+            }
+        }
+    }
+    if (dotScales.length < 4) {
+        return spaced
+            ? { detectedStyle: 'rounded', measuredDotScale: 0.84, measuredRoundedRadius: 0.24 }
+            : { detectedStyle: 'square', measuredDotScale: 1, measuredRoundedRadius: 0 };
+    }
+    const med = (a: number[], fb: number): number => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)] ?? fb; };
+    const dotScale = Math.max(0.45, Math.min(1, med(dotScales, 1)));
+    const cornerRatio = med(cornerRatios, 1);
+    const diagRatio = med(diagRatios, 1);
+    const roundedRadius = Math.max(0, Math.min(0.5, med(radii, 0)));
+    const circular = diagSamples >= 2 && cornerRatio < 0.35 && diagRatio < 0.45;
+    const rounded = diagSamples >= 2 && cornerRatio < 0.45 && (diagRatio < 0.82 || dotScale < 0.92);
+    const detectedStyle: QrScanStyle = (dotScale < 0.82 && circular)
+        ? 'dots'
+        : (rounded || (spaced && dotScale < 0.85)) ? 'rounded' : 'square';
+    return {
+        detectedStyle,
+        measuredDotScale: dotScale,
+        measuredRoundedRadius: detectedStyle === 'rounded' ? roundedRadius : 0
+    };
 }
 
 /* =========================================================================
@@ -697,7 +938,9 @@ export function findAllConcentricRingLocators(
             if (circOut.rmsRel > 0.058 || circOut.maxMinRatio > 1.22 || circOut.harm4Rel > 0.042) continue;
             if (circIn.rmsRel > 0.075 || circIn.harm4Rel > 0.055) continue;
 
-            const score = Math.max(0, 1 - circOut.rmsRel * 10 - circOut.harm4Rel * 8);
+            const score = Math.max(0.05, Math.min(1,
+                1 - circOut.rmsRel * 8 - circOut.harm4Rel * 6 - circIn.rmsRel * 3
+                - Math.abs(stdD / meanD - 0.14) * 0.4 + (diam / Math.max(1, maxRingDiam)) * 0.05));
             found.push({
                 cx: fcx, cy: fcy, innerR, ringMidR, ringStrokeW,
                 ringOutR: fitOut.r,
@@ -775,17 +1018,78 @@ function crossCheckHorizontalFinder(bin: Uint8Array, w: number, h: number, start
     return { cx: j - c[4] - c[3] - c[2] * 0.5, size: total };
 }
 
-/** 对角 45°/135° 探针：方形 finder 对角有墨（r≈0.56·size），圆形环对角是白的（r≤0.50·size） */
+/** 方形结构元素形态学闭运算（膨胀→腐蚀）：把圆点回字 / 大间隙圆角回字连成实心回字供辅助检测 */
+export function morphologicalClosing(bin: Uint8Array, w: number, h: number, radius: number): Uint8Array {
+    const r = Math.max(1, Math.round(radius));
+    const tmp1 = new Uint8Array(w * h), tmp2 = new Uint8Array(w * h), out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            let hit = 0;
+            for (let dx = -r; dx <= r && !hit; dx++) {
+                const nx = x + dx;
+                if (nx >= 0 && nx < w && bin[y * w + nx]) hit = 1;
+            }
+            tmp1[y * w + x] = hit;
+        }
+    }
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            let hit = 0;
+            for (let dy = -r; dy <= r && !hit; dy++) {
+                const ny = y + dy;
+                if (ny >= 0 && ny < h && tmp1[ny * w + x]) hit = 1;
+            }
+            tmp2[y * w + x] = hit;
+        }
+    }
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            let all = 1;
+            for (let dx = -r; dx <= r && all; dx++) {
+                const nx = x + dx;
+                if (nx < 0 || nx >= w || !tmp2[y * w + nx]) all = 0;
+            }
+            tmp1[y * w + x] = all;
+        }
+    }
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            let all = 1;
+            for (let dy = -r; dy <= r && all; dy++) {
+                const ny = y + dy;
+                if (ny < 0 || ny >= h || !tmp1[ny * w + x]) all = 0;
+            }
+            out[y * w + x] = all;
+        }
+    }
+    return out;
+}
+
+/** 3×3 邻域均值：对圆角/轻微模糊边缘更稳健 */
+function avg3(bin: Uint8Array, w: number, h: number, x: number, y: number): number {
+    let s = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) { s += bin[ny * w + nx]; n++; }
+    }
+    return n ? s / n : 0;
+}
+
+/** 对角 45°/135° + 圆角轮廓采样：方形 finder 对角有墨，圆形环四角留白；3×3 均值容忍圆角与圆点回字 */
 function verifySquareCorners(bin: Uint8Array, w: number, h: number, cx: number, cy: number, size: number): boolean {
-    const rSq = size * 0.56, rEdge = size * 0.45;
+    const rCorner = size * 0.54, rEdge = size * 0.45;
     let cornerInk = 0, edgeInk = 0;
     for (let k = 0; k < 4; k++) {
-        const angD = (k * 90 + 45) * Math.PI / 180;
-        const dx = Math.round(cx + Math.cos(angD) * rSq), dy = Math.round(cy + Math.sin(angD) * rSq);
-        if (dx >= 0 && dx < w && dy >= 0 && dy < h && bin[dy * w + dx]) cornerInk++;
+        let bestCorner = 0;
+        for (const angD of [-10, 0, 10]) {
+            const ang = (k * 90 + 45 + angD) * Math.PI / 180;
+            const dx = Math.round(cx + Math.cos(ang) * rCorner), dy = Math.round(cy + Math.sin(ang) * rCorner);
+            if (dx >= 0 && dx < w && dy >= 0 && dy < h) bestCorner = Math.max(bestCorner, avg3(bin, w, h, dx, dy));
+        }
+        if (bestCorner >= 0.34) cornerInk++;
         const angE = (k * 90) * Math.PI / 180;
         const ex = Math.round(cx + Math.cos(angE) * rEdge), ey = Math.round(cy + Math.sin(angE) * rEdge);
-        if (ex >= 0 && ex < w && ey >= 0 && ey < h && bin[ey * w + ex]) edgeInk++;
+        if (ex >= 0 && ex < w && ey >= 0 && ey < h && avg3(bin, w, h, ex, ey) >= 0.34) edgeInk++;
     }
     return cornerInk >= 2 && edgeInk >= 2;
 }
@@ -860,51 +1164,114 @@ export function findSquareFinderCandidates(bin: Uint8Array, w: number, h: number
         }
     }
 
-    // Pass 2：ISO/IEC 18004 1:1:3:1:1 横纵交叉扫描（模块贴连或照片背景上同样有效）
+    // Pass 2：ISO/IEC 18004 1:1:3:1:1 横纵交叉扫描 + 轻度闭运算辅助副本（兼容圆点/圆角/大间隙回字）
+    const closed = morphologicalClosing(bin, w, h, Math.max(1, Math.min(3, Math.round(Math.min(w, h) / 200))));
     const step = Math.max(1, Math.min(3, Math.floor(h / 240)));
-    for (let y = 2; y < h - 2; y += step) {
-        const c = [0, 0, 0, 0, 0];
-        let stateIdx = 0;
-        for (let x = 0; x < w; x++) {
-            const isDark = bin[y * w + x] === 1;
-            if (isDark) {
-                if ((stateIdx & 1) === 1) stateIdx++;
-                c[stateIdx]++;
-            } else {
-                if ((stateIdx & 1) === 0) {
-                    if (stateIdx === 4) {
-                        if (matchFinderRatio(c)) {
-                            const total = c[0] + c[1] + c[2] + c[3] + c[4];
-                            if (total >= 14 && total <= Math.min(w, h) * 0.45) {
-                                const cx0 = x - c[4] - c[3] - c[2] * 0.5;
-                                const v = crossCheckVerticalFinder(bin, w, h, cx0, y, c[2], total);
-                                if (v) {
-                                    const hz = crossCheckHorizontalFinder(bin, w, h, cx0, v.cy, c[2], v.size);
-                                    if (hz) {
-                                        const avgSize = (v.size + hz.size) * 0.5;
-                                        if (verifySquareCorners(bin, w, h, hz.cx, v.cy, avgSize)) addCandidate(hz.cx, v.cy, avgSize, 0.92);
+    const scanPass = (src: Uint8Array, score: number): void => {
+        for (let y = 2; y < h - 2; y += step) {
+            const c = [0, 0, 0, 0, 0];
+            let stateIdx = 0;
+            for (let x = 0; x < w; x++) {
+                const isDark = src[y * w + x] === 1;
+                if (isDark) {
+                    if ((stateIdx & 1) === 1) stateIdx++;
+                    c[stateIdx]++;
+                } else {
+                    if ((stateIdx & 1) === 0) {
+                        if (stateIdx === 4) {
+                            if (matchFinderRatio(c)) {
+                                const total = c[0] + c[1] + c[2] + c[3] + c[4];
+                                if (total >= 14 && total <= Math.min(w, h) * 0.45) {
+                                    const cx0 = x - c[4] - c[3] - c[2] * 0.5;
+                                    const v = crossCheckVerticalFinder(src, w, h, cx0, y, c[2], total);
+                                    if (v) {
+                                        const hz = crossCheckHorizontalFinder(src, w, h, cx0, v.cy, c[2], v.size);
+                                        if (hz) {
+                                            const avgSize = (v.size + hz.size) * 0.5;
+                                            if (verifySquareCorners(bin, w, h, hz.cx, v.cy, avgSize)) addCandidate(hz.cx, v.cy, avgSize, score);
+                                        }
                                     }
                                 }
+                                c[0] = c[2]; c[1] = c[3]; c[2] = c[4]; c[3] = 1; c[4] = 0; stateIdx = 3;
+                            } else {
+                                c[0] = c[2]; c[1] = c[3]; c[2] = c[4]; c[3] = 1; c[4] = 0; stateIdx = 3;
                             }
-                            c[0] = c[2]; c[1] = c[3]; c[2] = c[4]; c[3] = 1; c[4] = 0; stateIdx = 3;
                         } else {
-                            c[0] = c[2]; c[1] = c[3]; c[2] = c[4]; c[3] = 1; c[4] = 0; stateIdx = 3;
+                            c[++stateIdx]++;
                         }
                     } else {
-                        c[++stateIdx]++;
+                        c[stateIdx]++;
                     }
-                } else {
-                    c[stateIdx]++;
                 }
             }
         }
-    }
+    };
+    scanPass(bin, 0.92);
+    scanPass(closed, 0.86);
     return clusters.filter(cl => cl.size >= 14);
 }
 
-export interface DetectedCode { type: 'wxacode' | 'qr'; score: number; x: number; y: number; w: number; h: number; }
+export interface DetectedCode { type: 'wxacode' | 'qr' | 'barcode'; score: number; x: number; y: number; w: number; h: number; angle?: number; }
 
 type FinderLike = { cx: number; cy: number; score?: number; size?: number; ringOutR?: number };
+
+export interface OrderedLocatorTriplet<T extends FinderLike> {
+    TL: T; TR: T; BL: T;
+    /** 直角斜边 TR–BL 中点（太阳码精确圆心） */
+    cx: number; cy: number;
+    /** 由 TL→TR 计算的整体旋转角（弧度） */
+    theta: number;
+    score: number;
+}
+
+/**
+ * 按置信度降序筛选构成直角的三个定位点，并返回 TL / TR / BL 顺序。
+ * 同时用于太阳码定位环优选与 groupRightAngleTriplets 多码分组，避免仅按扫描顺序取前 3 个。
+ */
+export function selectRightAngleLocatorTriplet<T extends FinderLike>(pts: readonly T[]): OrderedLocatorTriplet<T> | null {
+    const sorted = pts.slice().sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 16);
+    if (sorted.length < 3) return null;
+    let best: { score: number; C: T; A: T; B: T; da: number; db: number; dh: number } | null = null;
+    for (let i = 0; i < sorted.length; i++) {
+        for (let j = i + 1; j < sorted.length; j++) {
+            for (let k = j + 1; k < sorted.length; k++) {
+                const p = [sorted[i], sorted[j], sorted[k]];
+                const sizes = p.map(a => a.size || (a.ringOutR || 0) * 2);
+                const sMin = Math.min(...sizes), sMax = Math.max(...sizes);
+                if (sMax / Math.max(1e-6, sMin) > 1.36) continue;
+                const d01 = Math.hypot(p[0].cx - p[1].cx, p[0].cy - p[1].cy);
+                const d12 = Math.hypot(p[1].cx - p[2].cx, p[1].cy - p[2].cy);
+                const d02 = Math.hypot(p[0].cx - p[2].cx, p[0].cy - p[2].cy);
+                const pair = [
+                    { c: 0, a: 1, b: 2, da: d01, db: d02, dh: d12 },
+                    { c: 1, a: 0, b: 2, da: d01, db: d12, dh: d02 },
+                    { c: 2, a: 0, b: 1, da: d02, db: d12, dh: d01 }
+                ].sort((x, y) => y.dh - x.dh)[0];
+                const fAvg = sizes.reduce((a, b) => a + b, 0) / 3;
+                if (pair.da < fAvg * 1.6 || pair.db < fAvg * 1.6 || pair.da > fAvg * 12 || pair.db > fAvg * 12) continue;
+                const ratio = Math.max(pair.da, pair.db) / Math.max(1, Math.min(pair.da, pair.db));
+                if (ratio > 1.24) continue;
+                const C = p[pair.c], A = p[pair.a], B = p[pair.b];
+                const v1x = A.cx - C.cx, v1y = A.cy - C.cy, v2x = B.cx - C.cx, v2y = B.cy - C.cy;
+                const cosAng = Math.abs((v1x * v2x + v1y * v2y) / ((pair.da * pair.db) || 1));
+                if (cosAng > 0.24) continue;
+                // y 轴向下：cross > 0 表示 (TL→TR) 顺时针转向 (TL→BL)，故 A 为 TR、B 为 BL
+                const cross = v1x * v2y - v1y * v2x;
+                const TR = cross > 0 ? A : B, BL = cross > 0 ? B : A;
+                const avgScore = ((p[0].score || 0.5) + (p[1].score || 0.5) + (p[2].score || 0.5)) / 3;
+                const score = avgScore * 10 + 1 - cosAng * 3 - (ratio - 1) * 2 - Math.abs(pair.da - pair.db) / Math.max(1, pair.da + pair.db);
+                if (!best || score > best.score) best = { score, C, A: TR, B: BL, da: pair.da, db: pair.db, dh: pair.dh };
+            }
+        }
+    }
+    if (!best) return null;
+    return {
+        TL: best.C, TR: best.A, BL: best.B,
+        cx: (best.A.cx + best.B.cx) * 0.5, cy: (best.A.cy + best.B.cy) * 0.5,
+        theta: Math.atan2(best.A.cy - best.C.cy, best.A.cx - best.C.cx),
+        score: best.score
+    };
+}
 
 /** 把三个定位点（直角三胞胎）组合成码的包围盒：太阳码按圆外径外扩，常规码按直角边计算正方形 */
 export function groupRightAngleTriplets(pts: readonly FinderLike[], isWxacode: boolean): DetectedCode[] {
@@ -1054,6 +1421,17 @@ export function detectAllCodesPixels(
         });
         if (!overlap) dedup.push(box);
     }
+    // 一维条码结构张量检测（排除已命中的 2D 码框，避免重叠）
+    const bars = detectBarcodeRegions(scaled, dw, dh, {
+        invert: !!opts?.invert,
+        exclude: dedup.map(b => ({ x: b.x / s, y: b.y / s, w: b.w / s, h: b.h / s }))
+    }).map(b => ({
+        type: 'barcode' as const, score: b.score,
+        x: Math.round(b.x / s), y: Math.round(b.y / s),
+        w: Math.max(10, Math.round(b.w / s)), h: Math.max(8, Math.round(b.h / s)),
+        angle: b.angle
+    }));
+    dedup.push(...bars);
     dedup.sort((a, b) => (Math.abs(a.y - b.y) > 40 ? a.y - b.y : a.x - b.x));
     return dedup;
 }
@@ -1171,6 +1549,10 @@ export interface HybridRawResult {
     capsules: { cx: number; cy: number; r1: number; r2: number; len: number; angleDeg: number; urx: number; ury: number; utx: number; uty: number; tOffset: number }[];
     emblemPrimitives: QrPrimitive[];
     unitD: number;
+    /** 由三定位点直角斜边中点反推的亚像素圆心与旋转角 */
+    center: { cx: number; cy: number; theta: number };
+    /** 吸附到的官方射线数（36/54/72）与精修起始角 */
+    rayGrid: { K: number; theta: number; strength: number } | null;
 }
 
 /* -------------------- Marching Squares / Taubin / RDP / 贝塞尔拟合 -------------------- */
@@ -1345,6 +1727,36 @@ function nodeInRing(px: number, py: number, ring: readonly QrPathNode[]): boolea
     return inside;
 }
 
+/** 有符号面积：y 轴向下，外环顺时针 > 0、孔洞逆时针 < 0（与 qr-core.ts ringArea 约定一致） */
+export function signedAreaNodes(ring: readonly QrPathNode[]): number {
+    let a = 0;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += ring[j].x * ring[i].y - ring[i].x * ring[j].y;
+    return a / 2;
+}
+
+const reverseNodes = (ring: readonly QrPathNode[]): QrPathNode[] =>
+    ring.slice().reverse().map(n => ({ ...n, ix: n.ox, iy: n.oy, ox: n.ix, oy: n.iy }));
+
+/**
+ * 依据环嵌套深度奇偶归一化复合路径绕向：最外层（偶数深度）signedArea > 0，孔洞（奇数深度）< 0。
+ * 使 fill-rule="nonzero" 与 "evenodd" 在 CorelDRAW / Illustrator / CAD 中表现一致。
+ */
+export function normalizeRingsWinding(rings: readonly (readonly QrPathNode[])[]): QrPathNode[][] {
+    const valid = rings.filter(r => r.length >= 3);
+    const areas = valid.map(signedAreaNodes);
+    return valid.map((ring, i) => {
+        let depth = 0;
+        const probe = ring[0];
+        for (let j = 0; j < valid.length; j++) {
+            if (i === j || Math.abs(areas[j]) <= Math.abs(areas[i])) continue;
+            if (nodeInRing(probe.x, probe.y, valid[j])) depth++;
+        }
+        const a = signedAreaNodes(ring);
+        if (depth % 2 === 0 ? a < 0 : a > 0) return reverseNodes(ring);
+        return ring.map(n => ({ ...n }));
+    });
+}
+
 /** 按几何嵌套深度把多环配对为「外环 + 其直接孔洞」的独立组（不依赖环绕向） */
 export function groupContourRings(rings: QrPathNode[][]): QrPathNode[][][] {
     const valid = rings.filter(r => r.length >= 3);
@@ -1374,7 +1786,7 @@ export function groupContourRings(rings: QrPathNode[][]): QrPathNode[][][] {
             else groups.push({ root: i, rings: [r] });
         }
     });
-    return groups.map(g => g.rings);
+    return groups.map(g => normalizeRingsWinding(g.rings));
 }
 
 function traceMaskedContourRings(field: Float32Array, w: number, h: number, thresh: number, minArea: number, taubin: number, simplify: number, scale: number, offX: number, offY: number): QrPathNode[][] {
@@ -1388,19 +1800,64 @@ function traceMaskedContourRings(field: Float32Array, w: number, h: number, thre
     return rings;
 }
 
+export interface RayGridFit { K: number; theta: number; strength: number; }
+
+/**
+ * 官方微信小程序太阳码射线角网格吸附：在 K ∈ {36,54,72} 上最大化 Rayleigh 集中度
+ * R(K) = |Σ exp(i·K·(θ_i - θ₀))| / N，需达到置信阈值才吸附，避免误伤非标准合成图。
+ */
+export function snapRayGrid(angles: readonly number[], initialTheta: number, minStrength = 0.68): RayGridFit | null {
+    if (angles.length < 10) return null;
+    let best: RayGridFit | null = null;
+    for (const K of [36, 54, 72]) {
+        const period = Math.PI * 2 / K;
+        const coarse = 72;
+        let bestTheta = initialTheta, bestR = -1;
+        for (let s = 0; s < coarse; s++) {
+            const t0 = initialTheta + (s / coarse) * period;
+            let re = 0, im = 0;
+            for (const a of angles) { const ph = K * (a - t0); re += Math.cos(ph); im += Math.sin(ph); }
+            const R = Math.hypot(re, im) / angles.length;
+            if (R > bestR) { bestR = R; bestTheta = t0; }
+        }
+        // 局部精修 θ₀
+        for (let d = -period / coarse; d <= period / coarse + 1e-9; d += period / (coarse * 4)) {
+            const t0 = bestTheta + d;
+            let re = 0, im = 0;
+            for (const a of angles) { const ph = K * (a - t0); re += Math.cos(ph); im += Math.sin(ph); }
+            const R = Math.hypot(re, im) / angles.length;
+            if (R > bestR) { bestR = R; bestTheta = t0; }
+        }
+        if (!best || bestR > best.strength) best = { K, theta: bestTheta, strength: bestR };
+    }
+    return best && best.strength >= minStrength ? best : null;
+}
+
 function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh: number, scale: number, offX: number, offY: number): HybridRawResult {
     const { w, h, field, cx, cy, outerR } = info;
     const bin = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++) bin[i] = field[i] >= thresh ? 1 : 0;
 
-    // 新版：连通域 + Kåsa 最小二乘圆拟合 + 圆度谐波严格判别（兼容真图小圆点大间隙太阳码与经典大圆点太阳码）
-    let locators: LocatorInfo[] = opts.detectLocators
-        ? findAllConcentricRingLocators(bin, field, w, h, thresh, Math.max(18, outerR * 0.14), outerR * 0.52).slice(0, 3)
-        : [];
-    if (opts.detectLocators && !locators.length) {
+    // 连通域 + Kåsa 最小二乘圆拟合 + 圆度谐波严格判别；按置信度筛出直角三胞胎并反推亚像素圆心与旋转角
+    const pickTriplet = (cands: LocatorInfo[]): { locs: LocatorInfo[]; trip: OrderedLocatorTriplet<LocatorInfo> | null } => {
+        const byScore = cands.slice().sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+        const trip = selectRightAngleLocatorTriplet(byScore);
+        return { locs: trip ? [trip.TL, trip.TR, trip.BL] : byScore.slice(0, 3), trip };
+    };
+    let trip: OrderedLocatorTriplet<LocatorInfo> | null = null;
+    let picked = pickTriplet(opts.detectLocators
+        ? findAllConcentricRingLocators(bin, field, w, h, thresh, Math.max(18, outerR * 0.14), outerR * 0.52)
+        : []);
+    let locators = picked.locs;
+    trip = picked.trip;
+    if (opts.detectLocators && locators.length < 3) {
         // 兼容兜底：极特殊图像回退射线法定位
-        locators = detectConcentricLocators(field, w, h, cx, cy, outerR, thresh).slice(0, 3);
+        const ray = pickTriplet(detectConcentricLocators(field, w, h, cx, cy, outerR, thresh));
+        if (ray.locs.length > locators.length) { locators = ray.locs; trip = ray.trip; }
     }
+    // 三定位点直角斜边 (TR–BL) 中点为精确圆心，TL→TR 定旋转角 θ₀（兼容任意旋转拍摄）
+    const ccx = trip ? trip.cx : cx, ccy = trip ? trip.cy : cy;
+    const theta0 = trip ? trip.theta : 0;
     if (locators.length >= 2) {
         const med = (fn: (l: LocatorInfo) => number): number => {
             const s = locators.map(fn).sort((a, b) => a - b);
@@ -1417,7 +1874,7 @@ function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh: numbe
     const masked = new Uint8Array(bin);
     for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-            if (logoClearR > 0 && Math.hypot(x - cx, y - cy) <= logoClearR) { masked[y * w + x] = 0; continue; }
+            if (logoClearR > 0 && Math.hypot(x - ccx, y - ccy) <= logoClearR) { masked[y * w + x] = 0; continue; }
             for (let k = 0; k < locators.length; k++) {
                 const l = locators[k];
                 if (Math.hypot(x - l.cx, y - l.cy) <= l.maskR) { masked[y * w + x] = 0; break; }
@@ -1443,11 +1900,11 @@ function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh: numbe
             }
             if (pxList.length < 4) continue;
             const mx = sumX / pxList.length, my = sumY / pxList.length;
-            const dm = Math.hypot(mx - cx, my - cy) || 1;
-            const urx = (mx - cx) / dm, ury = (my - cy) / dm, utx = -ury, uty = urx;
+            const dm = Math.hypot(mx - ccx, my - ccy) || 1;
+            const urx = (mx - ccx) / dm, ury = (my - ccy) / dm, utx = -ury, uty = urx;
             let rMin = Infinity, rMax = -Infinity, tMin = Infinity, tMax = -Infinity;
             for (const [px, py] of pxList) {
-                const dx = px - cx, dy = py - cy;
+                const dx = px - ccx, dy = py - ccy;
                 const rp = dx * urx + dy * ury, tp = dx * utx + dy * uty;
                 if (rp < rMin) rMin = rp; if (rp > rMax) rMax = rp;
                 if (tp < tMin) tMin = tp; if (tp > tMax) tMax = tp;
@@ -1457,23 +1914,60 @@ function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh: numbe
     }
 
     const widths = rawBlobs.filter(b => b.tSpan >= 2.5 && b.tSpan < outerR * 0.085).map(b => b.tSpan).sort((a, b) => a - b);
-    const rawUnitD = widths.length ? widths[Math.floor(widths.length * 0.38)] : Math.max(4, outerR * 0.03);
+    const widthsMed = widths.length ? widths[Math.floor(widths.length * 0.38)] : Math.max(4, outerR * 0.03);
+    // 横截面 FWHM（半高全宽）稳健估计圆点直径，取代粗糙整数 tSpan
+    const fwhm: number[] = [];
+    for (const b of rawBlobs) {
+        if (b.tSpan < 2.5 || b.tSpan >= outerR * 0.085 || b.rSpan >= outerR * 0.13) continue;
+        const tx = b.mx + b.utx * b.tCenter, ty = b.my + b.uty * b.tCenter;
+        const v0 = sampleBilinear(field, w, h, tx, ty);
+        if (v0 < thresh) continue;
+        const half = v0 * 0.5, maxR = Math.max(4, widthsMed * 1.5);
+        let l = -1, r = -1;
+        for (let t = 0.2; t <= maxR; t += 0.2) {
+            if (l < 0 && sampleBilinear(field, w, h, tx - b.utx * t, ty - b.uty * t) < half) l = t;
+            if (r < 0 && sampleBilinear(field, w, h, tx + b.utx * t, ty + b.uty * t) < half) r = t;
+            if (l > 0 && r > 0) break;
+        }
+        if (l > 0 && r > 0) fwhm.push(l + r);
+    }
+    const rawUnitD = fwhm.length >= 6 ? median(fwhm, widthsMed) : widthsMed;
     const unitD = Math.max(2, rawUnitD * opts.unitScale), unitR = unitD / 2;
 
     const circles: HybridRawResult['circles'] = [], capsules: HybridRawResult['capsules'] = [], emblemPrimitives: QrPrimitive[] = [];
+    const refineEnd = (urx: number, ury: number, r: number, tOffset: number, dir: number): number => {
+        const utx = -ury, uty = urx;
+        for (let s = 0.2; s <= Math.max(2, rawUnitD * 0.6); s += 0.2) {
+            const v = sampleBilinear(field, w, h, ccx + urx * (r + dir * s) + utx * tOffset, ccy + ury * (r + dir * s) + uty * tOffset);
+            if (dir < 0 ? v >= thresh : v < thresh) return r + dir * Math.max(0, s - 0.1);
+        }
+        return r;
+    };
     const emitFromSeg = (urx: number, ury: number, rStart: number, rEnd: number, tOffset: number): void => {
-        const len = rEnd - rStart + 1;
+        const s0 = refineEnd(urx, ury, rStart + 0.5, tOffset, -1);
+        const s1 = refineEnd(urx, ury, rEnd - 0.5, tOffset, 1);
+        const start = Math.min(s0, rEnd - 0.5), end = Math.max(s1, rStart + 0.5);
+        const len = end - start + 1;
         if (len < unitD * 0.45) return;
-        const rMid = (rStart + rEnd) * 0.5;
-        const qx = cx + urx * rMid + (-ury) * tOffset, qy = cy + ury * rMid + urx * tOffset;
+        const rMid = (start + end) * 0.5;
+        const qx = ccx + urx * rMid + (-ury) * tOffset, qy = ccy + ury * rMid + urx * tOffset;
         if (len <= unitD * 1.32) circles.push({ cx: qx, cy: qy, r: unitR });
-        else capsules.push({ cx: qx, cy: qy, r1: rStart + unitR, r2: rEnd - unitR, len, angleDeg: (Math.atan2(ury, urx) * 180) / Math.PI, urx, ury, utx: -ury, uty: urx, tOffset });
+        else capsules.push({ cx: qx, cy: qy, r1: start + unitR, r2: end - unitR, len, angleDeg: (Math.atan2(ury, urx) * 180) / Math.PI, urx, ury, utx: -ury, uty: urx, tOffset });
+    };
+
+    const pcaIsTangential = (b: RawBlob): boolean => {
+        if (b.pixels.length < 8) return false;
+        let mu20 = 0, mu02 = 0, mu11 = 0;
+        for (const [px, py] of b.pixels) { const dx = px - b.mx, dy = py - b.my; mu20 += dx * dx; mu02 += dy * dy; mu11 += dx * dy; }
+        const ang = 0.5 * Math.atan2(2 * mu11, mu20 - mu02);
+        const ax = Math.cos(ang), ay = Math.sin(ang);
+        return Math.abs(ax * b.ury - ay * b.urx) > 0.72;
     };
 
     for (const b of rawBlobs) {
         if (b.area < Math.max(4, unitD * unitD * 0.2)) continue;
         const fillDensity = b.area / (b.rSpan * b.tSpan);
-        const isNonRadialEmblem = opts.preserveEmblem && ((b.tSpan > rawUnitD * 1.75 && fillDensity < 0.72) || b.tSpan > rawUnitD * 2.8);
+        const isNonRadialEmblem = opts.preserveEmblem && ((b.tSpan > rawUnitD * 1.75 && fillDensity < 0.72) || b.tSpan > rawUnitD * 2.8 || pcaIsTangential(b));
         if (isNonRadialEmblem) {
             // 1) 官方小程序圆形徽章 + 参数化 S 曲线真镂空（polygon-clipping evenodd 复合路径）
             const badge = fitMiniProgramOuterBadge(field, w, h, b.pixels, thresh, scale, offX, offY, opts.color, opts.badgeStrokeScale);
@@ -1504,7 +1998,7 @@ function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh: numbe
             for (let ti = 0; ti < numTracks; ti++) {
                 const tLo = b.tMin + ti * trackW, tHi = tLo + trackW, tMid = (tLo + tHi) * 0.5, rVals: number[] = [];
                 for (const [px, py] of b.pixels) {
-                    const dx = px - cx, dy = py - cy, tp = dx * b.utx + dy * b.uty;
+                    const dx = px - ccx, dy = py - ccy, tp = dx * b.utx + dy * b.uty;
                     if (tp >= tLo && tp < tHi) rVals.push(dx * b.urx + dy * b.ury);
                 }
                 if (rVals.length < 3) continue;
@@ -1518,7 +2012,34 @@ function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh: numbe
             }
         }
     }
-    return { locators, circles, capsules, emblemPrimitives, unitD };
+    // 官方 36 / 54 / 72 射线角网格吸附（Rayleigh 集中度达标时才生效）
+    const angles = [...circles, ...capsules].map(o => Math.atan2(o.cy - ccy, o.cx - ccx));
+    const rayGrid = snapRayGrid(angles, theta0);
+    if (rayGrid) {
+        const step = Math.PI * 2 / rayGrid.K;
+        const rotate = (x: number, y: number, d: number): [number, number] => {
+            const c = Math.cos(d), s = Math.sin(d), dx = x - ccx, dy = y - ccy;
+            return [ccx + dx * c - dy * s, ccy + dx * s + dy * c];
+        };
+        for (const o of circles) {
+            const a = Math.atan2(o.cy - ccy, o.cx - ccx);
+            const k = Math.round((a - rayGrid.theta) / step);
+            const [nx, ny] = rotate(o.cx, o.cy, rayGrid.theta + k * step - a);
+            o.cx = nx; o.cy = ny;
+        }
+        for (const c of capsules) {
+            const a = Math.atan2(c.cy - ccy, c.cx - ccx);
+            const k = Math.round((a - rayGrid.theta) / step);
+            const delta = rayGrid.theta + k * step - a;
+            const [nx, ny] = rotate(c.cx, c.cy, delta);
+            c.cx = nx; c.cy = ny;
+            const ca = Math.cos(delta), sa = Math.sin(delta);
+            const ux = c.urx * ca - c.ury * sa, uy = c.urx * sa + c.ury * ca;
+            c.urx = ux; c.ury = uy; c.utx = -uy; c.uty = ux;
+            c.angleDeg = Math.atan2(uy, ux) * 180 / Math.PI;
+        }
+    }
+    return { locators, circles, capsules, emblemPrimitives, unitD, center: { cx: ccx, cy: ccy, theta: theta0 }, rayGrid };
 }
 
 /* =========================================================================
@@ -1963,13 +2484,15 @@ export function knockoutCircleWithStroke(
             if (area > bestArea) { bestArea = area; best = poly; }
         }
         if (!best || !best.length) return null;
-        const rings: QrPathNode[][] = (best as Poly).map(ring => {
+        // 外环直接复用精确 4 节点三次贝塞尔正圆（signedArea > 0）；S 曲线孔洞用 Schneider 最小二乘拟合大幅降点
+        const holeRings: QrPathNode[][] = (best as Poly).slice(1).map(ring => {
             const pts = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
                 ? ring.slice(0, ring.length - 1) : ring;
-            return pts.map(([x, y]) => ({ x, y }));
+            return fitClosedRingBeziers(pts, 0.45, 45);
         }).filter(ring => ring.length >= 3);
-        if (!rings.length) return null;
-        return { kind: 'path', rings, fill: color };
+        const rings = normalizeRingsWinding([circleRing(cx, cy, r), ...holeRings]);
+        if (rings.length < 1) return null;
+        return { kind: 'path', rings, fill: color, fillRule: 'evenodd' };
     } catch { return null; }
 }
 
@@ -2173,13 +2696,310 @@ function resampleRgbaBilinear(
     return out;
 }
 
+export interface LogoVectorizeMeta {
+    logoTypeHint?: 'vector' | 'photo';
+    gradientAngleDeg?: number;
+    colorCount?: number;
+}
+
+/**
+ * v9 中心标徽高级矢量化：双边保边预滤波 + ROI 外环背景色采样 + 正圆/圆角矩形底板稳健检测 +
+ * 任意角度线性/径向渐变最小二乘拟合 + CIELAB 多色量化 Stacking + 硬角点 Schneider 三次贝塞尔拟合。
+ * 全部为纯数据输入输出，无 DOM 依赖；失败时由 vectorizeCenterLogoCircle 回退到 v8 引擎。
+ */
+function vectorizeLogoV9(
+    srcData: ArrayLike<number>, srcW: number, srcH: number,
+    roiX0: number, roiY0: number, roiWW: number, roiHW: number,
+    scale: number, offX: number, offY: number,
+    transparent: boolean, bgColor: string, meta?: LogoVectorizeMeta
+): QrPrimitive[] | null {
+    void transparent; void bgColor;
+    const S = 320;
+    const sup = resampleRgbaBilinear(srcData, srcW, srcH, roiX0, roiY0, roiWW, roiHW, S);
+    const mapX = (lx: number): number => (roiX0 + (lx / S) * roiWW) * scale + offX;
+    const mapY = (ly: number): number => (roiY0 + (ly / S) * roiHW) * scale + offY;
+    const mapS = ((roiWW + roiHW) * 0.5 / S) * scale;
+    const rgb = bilateralFilterRgb(sup, S, S, 2, 1.6, 28);
+    const at = (x: number, y: number): [number, number, number] => {
+        const ix = Math.max(0, Math.min(S - 1, Math.round(x))), iy = Math.max(0, Math.min(S - 1, Math.round(y)));
+        const p = (iy * S + ix) * 3;
+        return [rgb[p], rgb[p + 1], rgb[p + 2]];
+    };
+    const alphaAt = (x: number, y: number): number => {
+        const ix = Math.max(0, Math.min(S - 1, Math.round(x))), iy = Math.max(0, Math.min(S - 1, Math.round(y)));
+        return sup[(iy * S + ix) * 4 + 3] ?? 255;
+    };
+    // 1) ROI 外环背景众数/中位数（不再写死 RGB > 210），支持透明底 Alpha
+    const cxS = S * 0.5, cyS = S * 0.5, half = S * 0.5;
+    const bgBins = new Map<number, { n: number; r: number; g: number; b: number }>();
+    let bgAlpha = 0, bgAlphaN = 0;
+    for (let y = 0; y < S; y += 2) for (let x = 0; x < S; x += 2) {
+        const rr = Math.hypot(x - cxS, y - cyS);
+        if (rr < half * 0.90 || rr > half * 1.38) continue;
+        const a = alphaAt(x, y);
+        if (a < 40) { bgAlpha++; bgAlphaN++; continue; }
+        if (a < 180) continue;
+        bgAlphaN++;
+        const [r, g, b] = at(x, y);
+        const key = (Math.round(r / 8) << 16) | (Math.round(g / 8) << 8) | Math.round(b / 8);
+        const e = bgBins.get(key) || { n: 0, r: 0, g: 0, b: 0 };
+        e.n++; e.r += r; e.g += g; e.b += b; bgBins.set(key, e);
+    }
+    const isTransparent = bgAlphaN > 0 && bgAlpha / bgAlphaN > 0.65;
+    let bestBin: { n: number; r: number; g: number; b: number } | null = null;
+    for (const e of bgBins.values()) if (!bestBin || e.n > bestBin.n) bestBin = e;
+    const bgRef: [number, number, number] = bestBin
+        ? [bestBin.r / bestBin.n, bestBin.g / bestBin.n, bestBin.b / bestBin.n]
+        : [255, 255, 255];
+    const colDistBg = (x: number, y: number): number => {
+        if (alphaAt(x, y) < 120) return isTransparent ? 0 : 255;
+        const [r, g, b] = at(x, y);
+        return Math.hypot(r - bgRef[0], g - bgRef[1], b - bgRef[2]);
+    };
+
+    // 2) 中心徽章底板连通域（过滤角落漏入的 QR 模块）
+    const mask = new Uint8Array(S * S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (colDistBg(x, y) > 34) mask[y * S + x] = 1;
+    const vis = new Uint8Array(S * S);
+    let best: { minX: number; maxX: number; minY: number; maxY: number; area: number; pix: number[] } | null = null;
+    for (let y = Math.max(0, Math.floor(cyS - half * 0.4)); y <= Math.min(S - 1, Math.ceil(cyS + half * 0.4)); y += 3) {
+        for (let x = Math.max(0, Math.floor(cxS - half * 0.4)); x <= Math.min(S - 1, Math.ceil(cxS + half * 0.4)); x += 3) {
+            const st = y * S + x;
+            if (!mask[st] || vis[st]) continue;
+            const q = [st]; vis[st] = 1;
+            let minX = x, maxX = x, minY = y, maxY = y, area = 0;
+            const pix: number[] = [];
+            for (let head = 0; head < q.length; head++) {
+                const idx = q[head], px = idx % S, py = (idx - px) / S;
+                area++; pix.push(idx);
+                if (px < minX) minX = px; if (px > maxX) maxX = px;
+                if (py < minY) minY = py; if (py > maxY) maxY = py;
+                if (px > 0 && mask[idx - 1] && !vis[idx - 1]) { vis[idx - 1] = 1; q.push(idx - 1); }
+                if (px < S - 1 && mask[idx + 1] && !vis[idx + 1]) { vis[idx + 1] = 1; q.push(idx + 1); }
+                if (py > 0 && mask[idx - S] && !vis[idx - S]) { vis[idx - S] = 1; q.push(idx - S); }
+                if (py < S - 1 && mask[idx + S] && !vis[idx + S]) { vis[idx + S] = 1; q.push(idx + S); }
+            }
+            if (!best || area > best.area) best = { minX, maxX, minY, maxY, area, pix };
+        }
+    }
+    if (!best || best.area < S * S * 0.04) return null;
+
+    // 3) 外洪泛孔洞 + 外向内 72 射线 Kåsa 圆拟合 / 缺角面积圆角矩形
+    const bw = best.maxX - best.minX + 1, bh = best.maxY - best.minY + 1;
+    const cFill = new Uint8Array(bw * bh);
+    for (const idx of best.pix) {
+        const px = idx % S, py = (idx - px) / S;
+        cFill[(py - best.minY) * bw + (px - best.minX)] = 1;
+    }
+    const ext = new Uint8Array(bw * bh), qExt: number[] = [];
+    for (let x = 0; x < bw; x++) { if (!cFill[x]) { ext[x] = 1; qExt.push(x); } const b = (bh - 1) * bw + x; if (!cFill[b] && !ext[b]) { ext[b] = 1; qExt.push(b); } }
+    for (let y = 0; y < bh; y++) { const l = y * bw; if (!cFill[l] && !ext[l]) { ext[l] = 1; qExt.push(l); } const r = y * bw + bw - 1; if (!cFill[r] && !ext[r]) { ext[r] = 1; qExt.push(r); } }
+    for (let head = 0; head < qExt.length; head++) {
+        const idx = qExt[head], px = idx % bw, py = (idx - px) / bw;
+        if (px > 0 && !cFill[idx - 1] && !ext[idx - 1]) { ext[idx - 1] = 1; qExt.push(idx - 1); }
+        if (px < bw - 1 && !cFill[idx + 1] && !ext[idx + 1]) { ext[idx + 1] = 1; qExt.push(idx + 1); }
+        if (py > 0 && !cFill[idx - bw] && !ext[idx - bw]) { ext[idx - bw] = 1; qExt.push(idx - bw); }
+        if (py < bh - 1 && !cFill[idx + bw] && !ext[idx + bw]) { ext[idx + bw] = 1; qExt.push(idx + bw); }
+    }
+    let filledArea = 0;
+    // 外洪泛补洞：白底上的白色图标属于底板内部，必须纳入底板覆盖范围
+    for (let i = 0; i < bw * bh; i++) { cFill[i] = ext[i] ? 0 : 1; if (cFill[i]) filledArea++; }
+    const fillRatio = filledArea / Math.max(1, bw * bh);
+    const bcx = best.minX + bw * 0.5, bcy = best.minY + bh * 0.5;
+    const edgePts: { x: number; y: number }[] = [];
+    for (let k = 0; k < 72; k++) {
+        const ang = (k / 72) * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+        for (let r = Math.max(bw, bh) * 0.72; r >= Math.min(bw, bh) * 0.25; r -= 0.6) {
+            const lx = Math.round(bcx + ca * r) - best.minX, ly = Math.round(bcy + sa * r) - best.minY;
+            if (lx >= 0 && lx < bw && ly >= 0 && ly < bh && !ext[ly * bw + lx]) { edgePts.push({ x: bcx + ca * r, y: bcy + sa * r }); break; }
+        }
+    }
+    const cFit = edgePts.length >= 40 ? fitCircleLeastSquares(edgePts) : null;
+    let isCircle = false, rotation = 0;
+    if (cFit) {
+        let err2 = 0, rMin = Infinity, rMax = 0;
+        for (const p of edgePts) { const rr = Math.hypot(p.x - cFit.cx, p.y - cFit.cy); err2 += (rr - cFit.r) ** 2; if (rr < rMin) rMin = rr; if (rr > rMax) rMax = rr; }
+        isCircle = Math.sqrt(err2 / edgePts.length) / Math.max(1, cFit.r) < 0.048 && (rMax / Math.max(1, rMin)) < 1.15;
+    }
+    if (!isCircle && fillRatio <= 0.76) return null;
+    if (!isCircle) {
+        // 最小外接旋转角：板边点 PCA 主轴
+        let mu20 = 0, mu02 = 0, mu11 = 0;
+        for (const p of edgePts) { const dx = p.x - bcx, dy = p.y - bcy; mu20 += dx * dx; mu02 += dy * dy; mu11 += dx * dy; }
+        const halfAng = 0.5 * Math.atan2(2 * mu11, mu20 - mu02);
+        rotation = Math.abs(Math.cos(halfAng)) > 0.999 ? 0 : halfAng * 180 / Math.PI;
+    }
+
+    // 4) 底板可见纯色区域线性/径向渐变最小二乘回归（bgAt 与 fill 共用同一模型）
+    const box = { x0: best.minX, y0: best.minY, x1: best.maxX, y1: best.maxY };
+    const samples: BgSample[] = [];
+    for (let y = best.minY + 2; y <= best.maxY - 2; y += 2) {
+        for (let x = best.minX + 2; x <= best.maxX - 2; x += 2) {
+            const lx = x - best.minX, ly = y - best.minY;
+            if (x < 0 || x >= S || y < 0 || y >= S || !cFill[ly * bw + lx]) continue;
+            const gx = at(x + 1, y)[0] - at(x - 1, y)[0], gy = at(x, y + 1)[0] - at(x, y - 1)[0];
+            if (Math.hypot(gx, gy) > 26) continue; // 剔除前景边缘混合像素
+            const [r, g, b] = at(x, y);
+            samples.push({ x, y, r, g, b });
+        }
+    }
+    const bgFit = fitBackgroundGradient(samples.length >= 40 ? samples : [{ x: bcx, y: bcy, r: bgRef[0], g: bgRef[1], b: bgRef[2] }], box);
+    if (meta) meta.gradientAngleDeg = bgFit.angleDeg;
+    const bgAt = (x: number, y: number): [number, number, number] => {
+        const c = bgFit.at(x, y);
+        return [c.r, c.g, c.b];
+    };
+
+    const out: QrPrimitive[] = [];
+    if (isCircle && cFit) {
+        out.push({ kind: 'circle', cx: mapX(cFit.cx), cy: mapY(cFit.cy), r: cFit.r * mapS, fill: bgFit.fill });
+    } else {
+        const estCornerR = Math.max(0, Math.min(Math.min(bw, bh) * 0.34, Math.sqrt(Math.max(0, bw * bh - filledArea) / 0.8584)));
+        out.push({
+            kind: 'rect', x: mapX(best.minX), y: mapY(best.minY),
+            w: bw * mapS, h: bh * mapS, radius: estCornerR * mapS,
+            rotation, fill: bgFit.fill
+        });
+    }
+
+    // 5) CIELAB 平坦 interiors 多色量化 + 分层 Stacking（杜绝单色糊团与抗锯齿白缝）
+    const innerPad = Math.max(2, Math.round(Math.min(bw, bh) * 0.04));
+    const fgSamples: BgSample[] = [];
+    let highFreq = 0, interiorN = 0;
+    for (let y = best.minY + innerPad; y <= best.maxY - innerPad; y += 2) {
+        for (let x = best.minX + innerPad; x <= best.maxX - innerPad; x += 2) {
+            const lx = x - best.minX, ly = y - best.minY;
+            if (x < 0 || x >= S || y < 0 || y >= S || !cFill[ly * bw + lx]) continue;
+            const [r, g, b] = at(x, y);
+            const gx = at(x + 1, y)[0] - at(x - 1, y)[0], gy = at(x, y + 1)[0] - at(x, y - 1)[0];
+            const gradMag = Math.hypot(gx, gy);
+            interiorN++;
+            if (gradMag > 35) highFreq++;
+            const bg = bgAt(x, y);
+            const dCol = Math.hypot(r - bg[0], g - bg[1], b - bg[2]);
+            if (gradMag < 18 && dCol > 24) fgSamples.push({ x, y, r, g, b });
+        }
+    }
+    if (fgSamples.length < 12) return out;
+    const quant = quantizeLabColors(fgSamples, 8, 12);
+    const centers = quant.centers.filter(c => c.count >= Math.max(12, fgSamples.length * 0.01));
+    if (!centers.length) return out;
+    if (meta) {
+        meta.colorCount = centers.length;
+        const strong = centers.filter(c => c.count > fgSamples.length * 0.02).length;
+        meta.logoTypeHint = (strong >= 5 || (highFreq / Math.max(1, interiorN) > 0.26 && strong >= 3)) ? 'photo' : 'vector';
+    }
+
+    // 按面积降序逐层输出闭合轮廓（Stacking）；低层轻微外扩 0.3px 消除抗锯齿白缝
+    const ibw = bw - innerPad * 2, ibh = bh - innerPad * 2;
+    if (ibw < 8 || ibh < 8) return out;
+    const ix0 = best.minX + innerPad, iy0 = best.minY + innerPad;
+    centers.forEach((cluster, layerIdx) => {
+        const field = new Float32Array(ibw * ibh);
+        for (let y = 0; y < ibh; y++) for (let x = 0; x < ibw; x++) {
+            const gx = x + ix0, gy = y + iy0;
+            if (!cFill[(gy - best.minY) * bw + (gx - best.minX)]) continue;
+            const [r, g, b] = at(gx, gy);
+            const bg = bgAt(gx, gy);
+            const dCol = Math.hypot(r - bg[0], g - bg[1], b - bg[2]);
+            if (dCol <= 22) continue;
+            const lab = srgbToLab(r, g, b);
+            let bestK = 0, bd = Infinity;
+            for (let k = 0; k < centers.length; k++) {
+                const c = centers[k];
+                const d = Math.hypot(lab.L - c.L, lab.a - c.a, lab.b - c.b);
+                if (d < bd) { bd = d; bestK = k; }
+            }
+            if (bestK === layerIdx) field[y * ibw + x] = 1;
+        }
+        // 3×3 多数滤波去除单像素针孔，避免抗锯齿噪点把实心色层切碎
+        const clean = new Float32Array(ibw * ibh);
+        for (let y = 0; y < ibh; y++) for (let x = 0; x < ibw; x++) {
+            let s = 0, n = 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+                const nx = x + dx, ny = y + dy;
+                if (nx >= 0 && nx < ibw && ny >= 0 && ny < ibh) { s += field[ny * ibw + nx]; n++; }
+            }
+            clean[y * ibw + x] = s * 2 >= n ? 1 : 0;
+        }
+        const loops = extractContours(clean, ibw, ibh, 0.5);
+        const rings: QrPathNode[][] = [];
+        for (const lp of loops) {
+            let a = 0;
+            for (let i = 0, j = lp.length - 1; i < lp.length; j = i++) a += lp[j][0] * lp[i][1] - lp[i][0] * lp[j][1];
+            if (Math.abs(a * 0.5) < 45) continue;
+            const shifted = lp.map(pt => [ix0 + pt[0], iy0 + pt[1]] as GridXY);
+            const nodes = fitClosedRingBeziers(shifted, 0.45, 45).map(n => ({
+                ...n, x: mapX(n.x), y: mapY(n.y),
+                ix: n.ix !== undefined ? mapX(n.ix) : undefined,
+                iy: n.iy !== undefined ? mapY(n.iy) : undefined,
+                ox: n.ox !== undefined ? mapX(n.ox) : undefined,
+                oy: n.oy !== undefined ? mapY(n.oy) : undefined
+            }));
+            if (nodes.length >= 3) rings.push(nodes);
+        }
+        const cr = cluster.rgb.r, cg = cluster.rgb.g, cb = cluster.rgb.b;
+        const fill = (cr > 246 && cg > 246 && cb > 246) ? '#ffffff'
+            : (cr < 9 && cg < 9 && cb < 9) ? '#000000'
+            : rgbToHex(cr, cg, cb);
+        for (const group of groupContourRings(normalizeRingsWinding(rings))) {
+            // 几何图元升维：紧凑圆点 → circle；旋转圆角矩形 → rect；均匀弯曲笔画 → strokePath
+            const outer = group[0];
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, sx = 0, sy = 0;
+            for (const n of outer) { minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x); minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y); sx += n.x; sy += n.y; }
+            const w = maxX - minX, h = maxY - minY;
+            const area = Math.abs(signedAreaNodes(outer));
+            if (group.length === 1 && outer.length >= 8 && w > 2 && h > 2) {
+                const asp = w / h, circFill = area / Math.max(1, w * h);
+                if (asp >= 0.80 && asp <= 1.22 && circFill >= 0.65 && circFill <= 0.90) {
+                    const mx = sx / outer.length, my = sy / outer.length, rr = Math.sqrt(area / Math.PI);
+                    let err2 = 0;
+                    for (const n of outer) err2 += (Math.hypot(n.x - mx, n.y - my) - rr) ** 2;
+                    if (Math.sqrt(err2 / outer.length) / Math.max(1, rr) < 0.09) {
+                        out.push({ kind: 'circle', cx: mx, cy: my, r: rr, fill });
+                        continue;
+                    }
+                }
+            }
+            // 均匀线宽弯曲笔画（C 弧 / 对勾）优先输出开放圆头描边
+            if (group.length === 1 && w > 6 && h > 6) {
+                const bin = new Uint8Array(ibw * ibh);
+                let x0 = ibw, y0 = ibh, x1 = 0, y1 = 0;
+                // 用轮廓锚点反算局部 ROI 索引（mapX/mapY 为线性映射）
+                const invX = (n: number): number => ((n - offX) / scale - roiX0) * (S / roiWW) - ix0;
+                const invY = (n: number): number => ((n - offY) / scale - roiY0) * (S / roiHW) - iy0;
+                const localPts = outer.map(n => [invX(n.x), invY(n.y)] as GridXY);
+                for (const [px, py] of localPts) { const ix = Math.round(px), iy = Math.round(py); if (ix < 0 || ix >= ibw || iy < 0 || iy >= ibh) continue; bin[iy * ibw + ix] = 1; if (ix < x0) x0 = ix; if (ix > x1) x1 = ix; if (iy < y0) y0 = iy; if (iy > y1) y1 = iy; }
+                if (x1 > x0 && y1 > y0) {
+                    const dt = computeDistanceTransform(bin, ibw, ibh);
+                    const ds: number[] = [];
+                    for (let i = 0; i < bin.length; i++) if (bin[i] && dt[i] > 0.5) ds.push(dt[i]);
+                    const mean = ds.length ? ds.reduce((a, c) => a + c, 0) / ds.length : 0;
+                    const std = ds.length ? Math.sqrt(ds.reduce((a, c) => a + (c - mean) ** 2, 0) / ds.length) : 99;
+                    const longAspect = (x1 - x0) / Math.max(1, y1 - y0);
+                    if (ds.length >= 12 && mean >= 1.5 && std / mean < 0.28 && (longAspect > 2.2 || longAspect < 0.45)) {
+                        const cap = fitCurvedCapsuleNodes(bin, ibw, ibh, x0, y0, mapS, mapX(ix0), mapY(iy0));
+                        if (cap) {
+                            // fitCurvedCapsuleNodes 的坐标为 (x*mapS + mapX(ix0))，与 mapX 一致
+                            out.push({ kind: 'strokePath', nodes: cap.nodes, strokeWidth: cap.strokeWidth, color: fill, ...(cap.arc ? { arc: cap.arc } : {}) });
+                            continue;
+                        }
+                    }
+                }
+            }
+            out.push({ kind: 'path', rings: group, fill, fillRule: 'evenodd' });
+        }
+    });
+    return out.length > 1 ? out : null;
+}
+
 /**
  * v8 超采样中心 Logo 矢量化（DOM-free 纯函数版，对齐 `wxacode-svg-studio 最新.html`）：
  * 支持纯色 / 线性渐变（垂直/水平/对角）的圆形、圆角矩形（缺角面积估算圆角半径）与白底独立图标；
  * 连续对比度场 + 3×3 可分离高斯 + Marching Squares 提取完整内外环（保留嵌套孔洞），
  * 圆点输出 circle、轮廓做零收缩 Taubin + RDP 三次贝塞尔拟合，全部以原生 QrPrimitive 表达。
  */
-export function vectorizeCenterLogoCircle(
+function vectorizeCenterLogoCircleV8(
     rgba: ArrayLike<number>, w: number, h: number,
     cx0: number, cy0: number, logoRWork: number,
     scale: number, offX: number, offY: number,
@@ -2516,30 +3336,149 @@ export function vectorizeCenterLogoCircle(
     return out;
 }
 
+/** 液态连通圆角：对正交网格环仅在外凸角做三次贝塞尔圆角，直边相连、零描边纯填充 */
+export function liquidRingNodes(
+    ring: readonly GridCell[], modPx: number, qx0: number, qy0: number, radFrac = 0.32
+): QrPathNode[] {
+    const n = ring.length;
+    if (n < 4) return [];
+    const r = modPx * radFrac, k = r * BEZIER_KAPPA_LIQ, out: QrPathNode[] = [];
+    for (let i = 0; i < n; i++) {
+        const prev = ring[(i - 1 + n) % n], cur = ring[i], next = ring[(i + 1) % n];
+        const dx1 = cur[0] - prev[0], dy1 = cur[1] - prev[1];
+        const dx2 = next[0] - cur[0], dy2 = next[1] - cur[1];
+        const l1 = Math.hypot(dx1, dy1) || 1, l2 = Math.hypot(dx2, dy2) || 1;
+        const ux1 = dx1 / l1, uy1 = dy1 / l1, ux2 = dx2 / l2, uy2 = dy2 / l2;
+        // y 轴向下：叉积 > 0 为顺时针外凸角
+        const convex = ux1 * uy2 - uy1 * ux2 > 0.5;
+        const cx = qx0 + cur[0] * modPx, cy = qy0 + cur[1] * modPx;
+        if (!convex) { out.push({ x: cx, y: cy, nodeType: 'cusp' }); continue; }
+        const trim = Math.min(r, l1 * modPx * 0.45, l2 * modPx * 0.45);
+        const ex = cx - ux1 * trim, ey = cy - uy1 * trim;
+        const sx = cx + ux2 * trim, sy = cy + uy2 * trim;
+        out.push({
+            x: ex, y: ey, ox: ex + ux2 * k * (trim / Math.max(1e-6, r)),
+            oy: ey + uy2 * k * (trim / Math.max(1e-6, r)), nodeType: 'smooth'
+        });
+        out.push({
+            x: sx, y: sy, ix: sx - ux1 * k * (trim / Math.max(1e-6, r)),
+            iy: sy - uy1 * k * (trim / Math.max(1e-6, r)), nodeType: 'smooth'
+        });
+    }
+    return out;
+}
+const BEZIER_KAPPA_LIQ = 0.5522847498307936;
+
+/**
+ * 中心标徽纯矢量入口：优先 v9（高清 ROI / 双边保边 / 渐变回归 / 多色 Stacking / Schneider 贝塞尔），
+ * 若几何不满足稳健检测则平滑回退到 v8 超采样引擎。
+ */
+export function vectorizeCenterLogoCircle(
+    rgba: ArrayLike<number>, w: number, h: number,
+    cx0: number, cy0: number, logoRWork: number,
+    scale: number, offX: number, offY: number,
+    transparent = false, bgColor = '#ffffff',
+    logoRoi?: QrImageInfo['logoRoi'], meta?: LogoVectorizeMeta
+): QrPrimitive[] | null {
+    if (logoRWork <= 2) return null;
+    let srcData: ArrayLike<number> = rgba, srcW = w, srcH = h;
+    let roiX0: number, roiY0: number, roiWW: number, roiHW: number;
+    if (logoRoi && logoRoi.width >= 16 && logoRoi.height >= 16 && logoRoi.data.length >= logoRoi.width * logoRoi.height * 4) {
+        srcData = logoRoi.data; srcW = logoRoi.width; srcH = logoRoi.height;
+        roiX0 = logoRoi.srcX0; roiY0 = logoRoi.srcY0; roiWW = logoRoi.srcW; roiHW = logoRoi.srcH;
+    } else {
+        const span = logoRWork * 1.18;
+        roiX0 = Math.max(0, cx0 - span); roiY0 = Math.max(0, cy0 - span);
+        roiWW = Math.max(8, Math.min(w, cx0 + span) - roiX0);
+        roiHW = Math.max(8, Math.min(h, cy0 + span) - roiY0);
+    }
+    const v9 = vectorizeLogoV9(srcData, srcW, srcH, roiX0, roiY0, roiWW, roiHW, scale, offX, offY, transparent, bgColor, meta);
+    if (v9 && v9.length) return v9;
+    return vectorizeCenterLogoCircleV8(rgba, w, h, cx0, cy0, logoRWork, scale, offX, offY, transparent, bgColor);
+}
+
 /* -------------------- 主入口：生成矢量场景 -------------------- */
+
+/** 仅平移全部图元坐标（padding 变化时复用缓存的 v9 矢量结果） */
+export function translateQrPrimitives(prims: readonly QrPrimitive[], dx: number, dy: number): QrPrimitive[] {
+    if (!dx && !dy) return prims.map(p => ({ ...p }));
+    return prims.map(p => {
+        switch (p.kind) {
+            case 'rect': return { ...p, x: p.x + dx, y: p.y + dy };
+            case 'circle': return { ...p, cx: p.cx + dx, cy: p.cy + dy };
+            case 'line': return { ...p, x1: p.x1 + dx, y1: p.y1 + dy, x2: p.x2 + dx, y2: p.y2 + dy };
+            case 'image': return { ...p, x: p.x + dx, y: p.y + dy };
+            case 'text': return { ...p, x: p.x + dx, y: p.y + dy };
+            case 'path': return {
+                ...p,
+                rings: p.rings.map(r => r.map(n => ({
+                    ...n,
+                    ...(n.ix !== undefined && n.iy !== undefined ? { ix: n.ix + dx, iy: n.iy + dy } : {}),
+                    ...(n.ox !== undefined && n.oy !== undefined ? { ox: n.ox + dx, oy: n.oy + dy } : {}),
+                    x: n.x + dx, y: n.y + dy
+                })))
+            };
+            case 'strokePath': return {
+                ...p,
+                ...(p.arc ? { arc: { ...p.arc, cx: p.arc.cx + dx, cy: p.arc.cy + dy } } : {}),
+                nodes: p.nodes.map(n => ({
+                    ...n,
+                    ...(n.ix !== undefined && n.iy !== undefined ? { ix: n.ix + dx, iy: n.iy + dy } : {}),
+                    ...(n.ox !== undefined && n.oy !== undefined ? { ox: n.ox + dx, oy: n.oy + dy } : {}),
+                    x: n.x + dx, y: n.y + dy
+                }))
+            };
+        }
+    });
+}
+
+/** 与 buildLogoPrimitives 共用的中心 Logo 工作坐标参数，供浏览器层缓存 v9 时精确对齐 */
+export function computeLogoWorkArgs(
+    info: QrImageInfo, opts: QrVectorizeOptions, engineUsed: 'qr' | 'parametric' | 'contour' | 'barcode'
+): { cxWork: number; cyWork: number; logoRWork: number } {
+    const isQr = engineUsed === 'qr';
+    const logoRWork = isQr
+        ? Math.max(info.outerR * 2 * (Math.min(opts.logoRadiusPct, 11.5) / 100), Math.min(info.maxX - info.minX, info.maxY - info.minY) * 0.13)
+        : Math.max(info.outerR * 2 * (opts.logoRadiusPct / 100), info.outerR * 0.48);
+    return { cxWork: isQr ? info.w / 2 : info.cx, cyWork: isQr ? info.h / 2 : info.cy, logoRWork };
+}
 
 function buildLogoPrimitives(
     info: QrImageInfo, opts: QrVectorizeOptions, isQr: boolean,
-    scale: number, offX: number, offY: number, totalSize: number, thresh: number
-): { primitives: QrPrimitive[]; logoSvgCenter: { cx: number; cy: number; r: number } } {
+    scale: number, offX: number, offY: number, totalSize: number, thresh: number,
+    centerX?: number, centerY?: number
+): { primitives: QrPrimitive[]; logoSvgCenter: { cx: number; cy: number; r: number }; logoTypeHint?: 'vector' | 'photo' } {
     const innerSize = 512;
-    const cx = isQr ? totalSize / 2 : info.cx * scale + offX;
-    const cy = isQr ? totalSize / 2 : info.cy * scale + offY;
+    const cx = isQr ? totalSize / 2 : (centerX ?? info.cx) * scale + offX;
+    const cy = isQr ? totalSize / 2 : (centerY ?? info.cy) * scale + offY;
     const r = isQr ? innerSize * (opts.logoRadiusPct / 100) : info.outerR * 2 * (opts.logoRadiusPct / 100) * scale;
     const logoSvgCenter = { cx, cy, r };
     if (opts.logoMode === 'none') return { primitives: [], logoSvgCenter };
 
     const prim: QrPrimitive[] = [];
     if (opts.logoMode === 'vector') {
-        // v8 超采样纯矢量中心 Logo：支持纯色/渐变圆底与圆角矩形、内外环孔洞图标，无需位图任意缩放不糊
-        if (info.rgba) {
-            const cxWork = isQr ? (cx - offX) / scale : info.cx;
-            const cyWork = isQr ? (cy - offY) / scale : info.cy;
-            const logoRWork = isQr
-                ? Math.max(info.outerR * 2 * (opts.logoRadiusPct / 100), Math.min(info.maxX - info.minX, info.maxY - info.minY) * 0.13)
-                : Math.max(info.outerR * 2 * (opts.logoRadiusPct / 100), info.outerR * 0.48);
-            const smart = vectorizeCenterLogoCircle(info.rgba, info.w, info.h, cxWork, cyWork, logoRWork, scale, offX, offY, opts.transparent, opts.bgColor);
-            if (smart && smart.length) return { primitives: smart, logoSvgCenter };
+        const pad = Math.max(0, Math.min(256, (totalSize - 512) / 2));
+        if (opts.logoVectorCache) {
+            const c = opts.logoVectorCache;
+            const dy = pad - c.pad;
+            return {
+                primitives: translateQrPrimitives(c.primitives, dy, dy),
+                logoSvgCenter,
+                logoTypeHint: c.logoTypeHint
+            };
+        }
+        // v9 高清 ROI 直采纯矢量中心 Logo；失败平滑回退 v8
+        const roi = info.logoRoi;
+        if (info.rgba || roi) {
+            const args = computeLogoWorkArgs(info, opts, isQr ? 'qr' : 'parametric');
+            const cxWork = isQr ? args.cxWork : (centerX ?? info.cx);
+            const cyWork = isQr ? args.cyWork : (centerY ?? info.cy);
+            const meta: LogoVectorizeMeta = {};
+            const smart = vectorizeCenterLogoCircle(
+                info.rgba || roi!.data, info.rgba ? info.w : roi!.width, info.rgba ? info.h : roi!.height,
+                cxWork, cyWork, args.logoRWork, scale, offX, offY, opts.transparent, opts.bgColor, roi, meta
+            );
+            if (smart && smart.length) return { primitives: smart, logoSvgCenter, logoTypeHint: meta.logoTypeHint };
         }
         // 回退：单色轮廓矢量
         const cField = new Float32Array(info.field);
@@ -2566,15 +3505,48 @@ function buildLogoPrimitives(
     return { primitives: prim, logoSvgCenter };
 }
 
+/** auto 引擎结构特征优先判定：先比方形定位点三胞胎与同心圆定位环三胞胎，仅在双方均未检出时回退 cornerFill */
+export function classifyAutoEngine(
+    info: QrImageInfo, thresh: number
+): { engine: 'qr' | 'parametric'; qrScore: number; wxScore: number; reason: string } {
+    const { w, h, field } = info;
+    const bin = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) bin[i] = field[i] >= thresh ? 1 : 0;
+    const adapt = info.rgba ? buildAdaptiveFieldAndBin(info.rgba, w, h) : null;
+    const sq = mergeUniqueLocators(
+        findSquareFinderCandidates(bin, w, h).concat(adapt ? findSquareFinderCandidates(adapt.bin, w, h) : [])
+    );
+    const sqTrip = selectRightAngleLocatorTriplet(sq);
+    const minRing = Math.max(14, info.outerR * 0.12), maxRing = Math.max(minRing + 8, info.outerR * 0.52);
+    const circ = mergeUniqueLocators(
+        findAllConcentricRingLocators(bin, field, w, h, thresh, minRing, maxRing)
+            .concat(adapt ? findAllConcentricRingLocators(adapt.bin, adapt.field, w, h, 0.5, minRing, maxRing) : [])
+    );
+    const circTrip = selectRightAngleLocatorTriplet(circ);
+    const qrScore = sqTrip ? sqTrip.score + Math.min(2, sq.length * 0.25) : 0;
+    const wxScore = circTrip ? circTrip.score + Math.min(2, circ.length * 0.25) : 0;
+    if (qrScore > 0 || wxScore > 0) {
+        return {
+            engine: qrScore >= wxScore ? 'qr' : 'parametric', qrScore, wxScore,
+            reason: qrScore >= wxScore ? '方形定位三胞胎命中' : '同心圆定位环三胞胎命中'
+        };
+    }
+    const fallback = info.cornerFill > 0.36 ? 'qr' : 'parametric';
+    return { engine: fallback, qrScore, wxScore, reason: `结构未检出，回退角落填充 ${(info.cornerFill * 100).toFixed(0)}%` };
+}
+
 export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVectorizeOptions>): QrVectorizeResult {
     const opts: QrVectorizeOptions = { ...DEFAULT_VECTORIZE_OPTIONS, ...(options || {}) };
-    const engineUsed: 'parametric' | 'qr' | 'contour' = opts.engine === 'auto'
-        ? (inputInfo.likelyQr ? 'qr' : 'parametric')
-        : opts.engine;
+    const auto = opts.engine === 'auto' ? classifyAutoEngine(inputInfo, Math.max(0.01, Math.min(0.99, opts.threshold / 100))) : null;
+    const engineUsed: 'parametric' | 'qr' | 'contour' | 'barcode' = auto ? auto.engine : (opts.engine as 'parametric' | 'qr' | 'contour' | 'barcode');
     // 调用方未显式指定保护区半径时，按引擎分别采用太阳码 21% / 常规码 11%
     if (!options || options.logoRadiusPct === undefined) {
         opts.logoRadiusPct = engineUsed === 'qr' ? opts.qrLogoRadiusPct : opts.wxaLogoRadiusPct;
     }
+    // 常规码统一有效半径：清格与 Logo 底板使用同一个值（qrMode 上限 11.5%，避免静默截断）
+    const requestedLogoRadiusPct = opts.logoRadiusPct;
+    if (engineUsed === 'qr') opts.logoRadiusPct = Math.min(opts.logoRadiusPct, 11.5);
+    const effectiveLogoRadiusPct = opts.logoRadiusPct;
     const info = inputInfo;
     const thresh = Math.max(0.01, Math.min(0.99, opts.threshold / 100));
     const innerSize = 512, pad = Math.max(0, Math.min(256, opts.padding)), totalSize = innerSize + pad * 2;
@@ -2582,26 +3554,54 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
     const offX = pad + (innerSize - info.w * scale) / 2;
     const offY = pad + (innerSize - info.h * scale) / 2;
     const color = opts.color;
+    const rawParametric = engineUsed === 'parametric' ? runHybridRaw(info, opts, thresh, scale, offX, offY) : null;
+    const centerX = rawParametric?.center.cx ?? info.cx;
+    const centerY = rawParametric?.center.cy ?? info.cy;
     const logoCrop = {
-        cxNorm: info.cx / info.w,
-        cyNorm: info.cy / info.h,
+        cxNorm: centerX / info.w,
+        cyNorm: centerY / info.h,
         radiusNorm: (info.outerR * 2 * (opts.logoRadiusPct / 100)) / Math.min(info.w, info.h)
     };
+
+    if (engineUsed === 'barcode' && info.rgba) {
+        const box = {
+            x: Math.max(0, info.minX - 2), y: Math.max(0, info.minY - 2),
+            w: Math.max(16, info.maxX - info.minX + 5), h: Math.max(16, info.maxY - info.minY + 5)
+        };
+        const b = vectorizeBarcodeRegion(info.rgba, info.w, info.h, box, {
+            invert: opts.invert, color, bgColor: opts.bgColor, transparent: opts.transparent
+        });
+        return {
+            scene: b.scene, engineUsed: 'barcode', likelyQr: false, order: null, matrix: null,
+            primitiveCount: b.scene.primitives.length, detail: b.detail, autoColorHex: info.detectedHex,
+            logoCrop, logoSvgCenter: { cx: 0, cy: 0, r: 0 },
+            effectiveLogoRadiusPct, logoTypeHint: 'vector', rayGrid: null
+        };
+    }
 
     let primitives: QrPrimitive[] = [];
     let order: number | null = null;
     let matrix: boolean[][] | null = null;
     let detail = '';
+    let anchor: QrFinderAnchor | null = null;
 
     if (engineUsed === 'qr') {
         const sampled = sampleQrMatrixAnchored(info, thresh, opts.qrOrderOverride);
         order = sampled.order;
+        anchor = sampled.anchor;
         const N = sampled.order, modPx = innerSize / N;
         const qx0 = pad, qy0 = pad;
-        // 间距圆角码自动识别：微信好友码等相邻深色块间带白缝，自动切换间距圆角方块 + 圆角回字框
-        const effectiveStyle: QrScanStyle = (opts.qrStyle === 'square' && sampled.detectedSpacedRounded) ? 'rounded' : opts.qrStyle;
-        const radFrac = Math.min(0.115, opts.logoRadiusPct / 100);
-        const centerRad = innerSize * radFrac;
+        // 严格分类 square / rounded / dots；auto 或检出非方块风格时采用实测几何参数
+        const detected = sampled.detectedStyle || (sampled.detectedSpacedRounded ? 'rounded' : 'square');
+        const effectiveStyle: QrScanStyle = opts.qrStyle === 'auto'
+            ? detected
+            : (opts.qrStyle === 'square' && detected !== 'square' ? detected : opts.qrStyle);
+        const measuredRatio = sampled.measuredDotScale ?? (effectiveStyle === 'dots' ? 0.88 : 0.92);
+        const dotRatio = opts.qrStyle === 'auto' || opts.qrStyle === 'square'
+            ? measuredRatio : Math.max(0.5, Math.min(1, measuredRatio));
+        const radiusFrac = sampled.measuredRoundedRadius && sampled.measuredRoundedRadius > 0
+            ? sampled.measuredRoundedRadius : (sampled.detectedSpacedRounded ? 0.24 : 0.28);
+        const centerRad = innerSize * (effectiveLogoRadiusPct / 100);
         const work: boolean[][] = sampled.matrix.map((row, r) => row.map((v, c) => {
             if (!v) return false;
             if (opts.qrRedrawFinders && isFinderCell(r, c, N)) return false;
@@ -2614,20 +3614,22 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
         }));
         matrix = work;
         let modCount = 0;
-        if (effectiveStyle === 'square') {
-            // 4-连通域拆块：每个互不相连的区块是独立矢量块，孔洞由 evenodd 保留
+        if (effectiveStyle === 'square' || effectiveStyle === 'liquid') {
+            // 4-连通域拆块：每个互不相连的区块是独立矢量块，孔洞由 evenodd 保留；liquid 仅外凸角圆角
             const blocks = matrixBlockContours(work);
             for (const b of blocks) {
-                const rings: QrPathNode[][] = [b.outer, ...b.holes].map(ring =>
-                    ring.map(([gx, gy]) => ({ x: qx0 + gx * modPx, y: qy0 + gy * modPx }))
-                );
+                const rings: QrPathNode[][] = effectiveStyle === 'liquid'
+                    ? [liquidRingNodes(b.outer, modPx, qx0, qy0), ...b.holes.map(h => liquidRingNodes(h, modPx, qx0, qy0))]
+                    : [b.outer, ...b.holes].map(ring =>
+                        ring.map(([gx, gy]) => ({ x: qx0 + gx * modPx, y: qy0 + gy * modPx }))
+                    );
                 primitives.push({ kind: 'path', rings, fill: color });
                 modCount += b.area;
             }
         } else if (effectiveStyle === 'rounded') {
-            const gapFrac = sampled.detectedSpacedRounded ? 0.08 : 0.04;
+            const gapFrac = Math.max(0.01, (1 - dotRatio) * 0.5);
             const szFrac = 1 - gapFrac * 2;
-            const rx = modPx * (sampled.detectedSpacedRounded ? 0.24 : 0.28);
+            const rx = modPx * szFrac * radiusFrac;
             for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
                 if (!work[r][c]) continue;
                 primitives.push({ kind: 'rect', x: qx0 + (c + gapFrac) * modPx, y: qy0 + (r + gapFrac) * modPx, w: modPx * szFrac, h: modPx * szFrac, radius: rx, fill: color });
@@ -2636,20 +3638,26 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
         } else {
             for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
                 if (!work[r][c]) continue;
-                primitives.push({ kind: 'circle', cx: qx0 + (c + 0.5) * modPx, cy: qy0 + (r + 0.5) * modPx, r: modPx * 0.44, fill: color });
+                primitives.push({ kind: 'circle', cx: qx0 + (c + 0.5) * modPx, cy: qy0 + (r + 0.5) * modPx, r: modPx * dotRatio / 2, fill: color });
                 modCount++;
             }
         }
         if (opts.qrRedrawFinders) {
-            const finderStyle: QrModuleStyle = effectiveStyle === 'square' ? 'blocks' : effectiveStyle;
+            const decoupled = opts.qrFinderStyle && opts.qrFinderStyle !== 'auto' ? opts.qrFinderStyle : null;
+            const finderStyle: QrModuleStyle = decoupled || (effectiveStyle === 'square' ? 'blocks' : effectiveStyle === 'liquid' ? 'rounded' : effectiveStyle);
             primitives.push(...finderPrimitives(qx0, qy0, N, modPx, finderStyle, color));
         }
         const styleLabel = effectiveStyle === 'rounded'
             ? (sampled.detectedSpacedRounded ? '圆角间距(自动)' : '圆角方块')
-            : effectiveStyle === 'dots' ? '圆点矩阵' : '标准方块';
-        detail = `常规二维码 · ${N}×${N} ${styleLabel} · 码点 ${modCount}`;
+            : effectiveStyle === 'dots' ? '圆点矩阵' : effectiveStyle === 'liquid' ? '液态连通圆角' : '标准方块';
+        const clampNote = requestedLogoRadiusPct > effectiveLogoRadiusPct
+            ? ` · 保护区已限为 ${effectiveLogoRadiusPct.toFixed(1)}%`
+            : '';
+        const measureNote = effectiveStyle === 'dots' || effectiveStyle === 'rounded'
+            ? ` · 实测占格 ${(dotRatio * 100).toFixed(0)}%` : '';
+        detail = `常规二维码 · ${N}×${N} ${styleLabel} · 码点 ${modCount}${measureNote}${clampNote}`;
     } else if (engineUsed === 'parametric') {
-        const raw = runHybridRaw(info, opts, thresh, scale, offX, offY);
+        const raw = rawParametric!;
         const scaledD = (raw.unitD * scale);
         const scaledR = scaledD / 2;
         // 定位环内部只允许环 + 中心正圆点：过滤误落入环内的放射圆点 / 胶囊，避免中心小圆被压成扁胶囊
@@ -2678,10 +3686,10 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
                 if (insideLocator(c.cx, c.cy)) continue;
                 primitives.push({
                     kind: 'line',
-                    x1: (info.cx + c.urx * c.r1 + c.utx * c.tOffset) * scale + offX,
-                    y1: (info.cy + c.ury * c.r1 + c.uty * c.tOffset) * scale + offY,
-                    x2: (info.cx + c.urx * c.r2 + c.utx * c.tOffset) * scale + offX,
-                    y2: (info.cy + c.ury * c.r2 + c.uty * c.tOffset) * scale + offY,
+                    x1: (raw.center.cx + c.urx * c.r1 + c.utx * c.tOffset) * scale + offX,
+                    y1: (raw.center.cy + c.ury * c.r1 + c.uty * c.tOffset) * scale + offY,
+                    x2: (raw.center.cx + c.urx * c.r2 + c.utx * c.tOffset) * scale + offX,
+                    y2: (raw.center.cy + c.ury * c.r2 + c.uty * c.tOffset) * scale + offY,
                     strokeWidth: scaledD,
                     color
                 });
@@ -2717,7 +3725,7 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
         detail = `纯曲线追踪 · 独立闭合轮廓 ${groups.length}`;
     }
 
-    const logoPart = buildLogoPrimitives(info, opts, engineUsed === 'qr', scale, offX, offY, totalSize, thresh);
+    const logoPart = buildLogoPrimitives(info, opts, engineUsed === 'qr', scale, offX, offY, totalSize, thresh, centerX, centerY);
     primitives = primitives.concat(logoPart.primitives);
 
     const scene: QrVectorScene = {
@@ -2735,7 +3743,11 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
         detail,
         autoColorHex: info.detectedHex,
         logoCrop,
-        logoSvgCenter: logoPart.logoSvgCenter
+        logoSvgCenter: logoPart.logoSvgCenter,
+        anchor,
+        effectiveLogoRadiusPct,
+        rayGrid: rawParametric?.rayGrid,
+        logoTypeHint: logoPart.logoTypeHint
     };
 }
 

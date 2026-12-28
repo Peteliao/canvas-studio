@@ -220,8 +220,9 @@ export function makeCurve(raw: unknown): Curve {
             return { nodes: Array.isArray(path.nodes) ? path.nodes.slice(0, MAX_CURVE_NODES).map(makeCurveNode) : [] };
         }).filter(path => path.nodes.length >= 3) : undefined;
         const lineCap = o.lineCap === 'round' || o.lineCap === 'butt' ? o.lineCap : undefined;
+        const fillRule = o.fillRule === 'evenodd' || o.fillRule === 'nonzero' ? o.fillRule : undefined;
         return { nodes: (o.nodes as unknown[]).slice(0, MAX_CURVE_NODES).map(makeCurveNode), closed: !!o.closed,
-            filled: !!o.filled, strokeOn: o.strokeOn !== false, subpaths, ...(lineCap ? { lineCap } : {}) };
+            filled: !!o.filled, strokeOn: o.strokeOn !== false, subpaths, ...(lineCap ? { lineCap } : {}), ...(fillRule ? { fillRule } : {}) };
     }
     // 旧版单段贝塞尔（四点）→ 两节点路径，形状完全一致
     const pt = (v: unknown, d: number): number => clamp(round3(finite(v, d)), -3, 4);

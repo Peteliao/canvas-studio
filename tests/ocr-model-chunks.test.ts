@@ -170,4 +170,66 @@ describe('OCR 大模型分片下载与合并', () => {
             expect(createHash('sha256').update(Buffer.from(merged)).digest('hex')).toBe(manifest!.sha256);
         }
     });
+
+    it('索引瞬时失败（5xx/网络异常）不永久锁死缓存，下次调用可重试', async () => {
+        clearOcrModelIndexCache();
+        const indexUrl = 'https://retry.test/ocr/models/index.json';
+        const resolve = (rel: string) => `https://retry.test/${rel.replace(/^\.\//, '')}`;
+        let calls = 0;
+        const fetchImpl = (async (input: RequestInfo | URL) => {
+            calls++;
+            if (String(input) === indexUrl) {
+                if (calls === 1) return new Response('', { status: 500, headers: { 'content-type': 'text/plain' } });
+                return new Response(JSON.stringify({ format: 'canvas-studio-ocr-models-v1', chunked: ['medium/det.onnx'] }), {
+                    status: 200, headers: { 'content-type': 'application/json' }
+                });
+            }
+            return new Response('', { status: 404, headers: { 'content-type': 'text/html' } });
+        }) as typeof fetch;
+        expect(await fetchOcrModelIndex(resolve, fetchImpl)).toBeNull();
+        expect(await fetchOcrModelIndex(resolve, fetchImpl)).toEqual({
+            format: 'canvas-studio-ocr-models-v1', chunked: ['medium/det.onnx']
+        });
+        expect(calls).toBe(2);
+
+        // 网络异常同样清理缓存，下一次可成功重试
+        clearOcrModelIndexCache();
+        let netCalls = 0;
+        const flaky = (async (input: RequestInfo | URL) => {
+            netCalls++;
+            if (String(input) === indexUrl) {
+                if (netCalls === 1) throw new Error('network down');
+                return new Response(JSON.stringify({ format: 'canvas-studio-ocr-models-v1', chunked: [] }), {
+                    status: 200, headers: { 'content-type': 'application/json' }
+                });
+            }
+            return new Response('', { status: 404 });
+        }) as typeof fetch;
+        expect(await fetchOcrModelIndex(resolve, flaky)).toBeNull();
+        expect(await fetchOcrModelIndex(resolve, flaky)).toEqual({ format: 'canvas-studio-ocr-models-v1', chunked: [] });
+        expect(netCalls).toBe(2);
+        clearOcrModelIndexCache();
+    });
+
+    it('分片 HEAD 缺少 Content-Length 时仍判定存在，显式为 0 才判不存在', async () => {
+        const sha = createHash('sha256').update('ab').digest('hex');
+        const manifest = makeManifest(['det.onnx.part01', 'det.onnx.part02'], 2, sha);
+        const baseUrl = resolveUrl('./ocr/models/medium/det.onnx');
+        const manifestBody = new TextEncoder().encode(JSON.stringify(manifest));
+        const makeFetch = (lengthHeader?: string): typeof fetch => (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (url.endsWith('/index.json')) return new Response('', { status: 404, headers: { 'content-type': 'text/html' } });
+            if (url.endsWith('.manifest.json')) {
+                return new Response(manifestBody, { status: 200, headers: { 'content-type': 'application/json' } });
+            }
+            const headers = new Headers({ 'content-type': 'application/octet-stream' });
+            if (lengthHeader !== undefined) headers.set('content-length', lengthHeader);
+            return new Response(init?.method === 'HEAD' ? null : new Uint8Array([1]), { status: 200, headers });
+        }) as typeof fetch;
+        clearOcrModelIndexCache();
+        expect(await chunkedModelExists({ basePath: './ocr/models/medium/det.onnx', resolveUrl, fetchImpl: makeFetch(undefined) })).toBe(true);
+        expect(await chunkedModelExists({ basePath: './ocr/models/medium/det.onnx', resolveUrl, fetchImpl: makeFetch('0') })).toBe(false);
+        clearOcrModelIndexCache();
+    });
 });
+

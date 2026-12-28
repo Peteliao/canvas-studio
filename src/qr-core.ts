@@ -244,6 +244,8 @@ export interface QrPathNode {
     ix?: number; iy?: number;
     /** 出柄绝对坐标 */
     ox?: number; oy?: number;
+    /** 节点类型：cusp 硬角点（G1 不连续）/ smooth 平滑连续点，透传至原生 CurveNode.t */
+    nodeType?: 'cusp' | 'smooth';
 }
 
 /** 线性渐变填充：坐标为相对元素包围盒的 0–1（对应 SVG objectBoundingBox），与原生 linear 填充互转 */
@@ -252,7 +254,13 @@ export interface QrLinearGradient {
     stops: { color: string; pos: number }[];
 }
 
-export type QrFill = string | 'none' | QrLinearGradient;
+/** 径向渐变填充：坐标相对元素包围盒 0–1（对应 SVG objectBoundingBox），与原生 radial 填充互转 */
+export interface QrRadialGradient {
+    cx: number; cy: number; r: number;
+    stops: { color: string; pos: number }[];
+}
+
+export type QrFill = string | 'none' | QrLinearGradient | QrRadialGradient;
 
 export type QrPrimitive =
     | { kind: 'rect'; x: number; y: number; w: number; h: number; radius?: number; rotation?: number; fill?: QrFill; stroke?: string; strokeWidth?: number }
@@ -261,10 +269,16 @@ export type QrPrimitive =
     | { kind: 'path'; rings: QrPathNode[][]; fill?: QrFill; fillRule?: 'evenodd' | 'nonzero' }
     /** 开放描边路径：弯曲胶囊 / C 字弧 / S 曲线等（三次贝塞尔节点链，圆头端点） */
     | { kind: 'strokePath'; nodes: QrPathNode[]; strokeWidth: number; color?: string; arc?: { cx: number; cy: number; r: number; a0: number; sweep: number } }
-    | { kind: 'image'; href: string; x: number; y: number; w: number; h: number; round?: boolean };
+    | { kind: 'image'; href: string; x: number; y: number; w: number; h: number; round?: boolean }
+    /** HRI 人类可读数字等原生可编辑文本（x/y 为基线定位点） */
+    | { kind: 'text'; text: string; x: number; y: number; fontSize: number; fontFamily?: string; textAlign?: 'left' | 'center' | 'right'; fill?: QrFill; letterSpacing?: number };
 
-export function isQrGradient(fill: QrFill | undefined): fill is QrLinearGradient {
+export function isQrGradient(fill: QrFill | undefined): fill is QrLinearGradient | QrRadialGradient {
     return !!fill && typeof fill === 'object' && Array.isArray(fill.stops);
+}
+
+export function isQrRadialGradient(fill: QrFill | undefined): fill is QrRadialGradient {
+    return isQrGradient(fill) && 'cx' in fill;
 }
 
 export interface QrVectorScene {
@@ -279,7 +293,8 @@ export interface QrVectorScene {
     primitives: QrPrimitive[];
 }
 
-export type QrModuleStyle = 'blocks' | 'rounded' | 'dots';
+/** blocks 标准连通块 / rounded 圆角方块 / dots 圆点矩阵 / liquid 液态连通圆角（直边相连、仅外凸角圆角，零描边） */
+export type QrModuleStyle = 'blocks' | 'rounded' | 'dots' | 'liquid';
 
 const f = (n: number): string => String(Number(n.toFixed(3)));
 const esc = (s: string): string => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -329,60 +344,76 @@ export function openPathD(nodes: readonly QrPathNode[]): string {
 /** 同一场景会同时渲染到矢量预览、滑块对比、SVG 源码等多个 DOM 容器，渐变/裁剪 ID 必须全局唯一，否则 url(#id) 会解析到隐藏容器里的定义 */
 let qrSvgDefSeq = 0;
 
-function primFill(p: { fill?: QrFill }, fallback: string): { attr: string; defs: string } {
+function primFill(p: { fill?: QrFill }, fallback: string, defsOut?: string[]): { attr: string; defs: string } {
     if (p.fill === 'none') return { attr: 'none', defs: '' };
     if (isQrGradient(p.fill)) {
         const g = p.fill;
-        const id = `qrgrad_${++qrSvgDefSeq}_${Math.round(g.x1 * 100)}_${Math.round(g.y1 * 100)}_${Math.round(g.x2 * 100)}_${Math.round(g.y2 * 100)}_${g.stops.map(s => s.color.replace(/[^0-9a-zA-Z]/g, '')).join('_')}`;
+        const id = `qrgrad_${++qrSvgDefSeq}`;
         const stops = g.stops.map(s => `<stop offset="${f(s.pos * 100)}%" stop-color="${esc(s.color)}"/>`).join('');
-        const defs = `<defs><linearGradient id="${id}" x1="${f(g.x1 * 100)}%" y1="${f(g.y1 * 100)}%" x2="${f(g.x2 * 100)}%" y2="${f(g.y2 * 100)}%">${stops}</linearGradient></defs>`;
-        return { attr: `url(#${id})`, defs };
+        const def = isQrRadialGradient(g)
+            ? `<radialGradient id="${id}" cx="${f(g.cx * 100)}%" cy="${f(g.cy * 100)}%" r="${f(g.r * 100)}%">${stops}</radialGradient>`
+            : `<linearGradient id="${id}" x1="${f(g.x1 * 100)}%" y1="${f(g.y1 * 100)}%" x2="${f(g.x2 * 100)}%" y2="${f(g.y2 * 100)}%">${stops}</linearGradient>`;
+        if (defsOut) { defsOut.push(def); return { attr: `url(#${id})`, defs: '' }; }
+        return { attr: `url(#${id})`, defs: `<defs>${def}</defs>` };
     }
     return { attr: esc(p.fill || fallback), defs: '' };
 }
 
-export function primitiveToSvg(p: QrPrimitive, color: string): string {
+/** defsOut 传入时把所有渐变 / clipPath 定义收集到顶层数组，元素自身不再内嵌 <defs>（兼容 CorelDRAW / Illustrator / CAD） */
+export function primitiveToSvg(p: QrPrimitive, color: string, defsOut?: string[]): string {
+    const inline = (defs: string): string => (defsOut ? '' : defs);
     switch (p.kind) {
         case 'rect': {
-            const { attr: fill, defs } = primFill(p, color);
+            const { attr: fill, defs } = primFill(p, color, defsOut);
             const st = p.stroke && p.strokeWidth ? ` stroke="${esc(p.stroke)}" stroke-width="${f(p.strokeWidth)}"` : '';
             // 跨软件兼容：圆角同时显式输出 rx 与 ry
             const r = p.radius ? f(Math.min(p.radius, p.w / 2, p.h / 2)) : '';
             const rx = r ? ` rx="${r}" ry="${r}"` : '';
             const rot = p.rotation ? ` transform="rotate(${f(p.rotation)} ${f(p.x + p.w / 2)} ${f(p.y + p.h / 2)})"` : '';
-            return `${defs}<rect x="${f(p.x)}" y="${f(p.y)}" width="${f(p.w)}" height="${f(p.h)}"${rx} fill="${fill}"${st}${rot}/>`;
+            return `${inline(defs)}<rect x="${f(p.x)}" y="${f(p.y)}" width="${f(p.w)}" height="${f(p.h)}"${rx} fill="${fill}"${st}${rot}/>`;
         }
         case 'circle': {
-            const { attr: fill, defs } = primFill(p, color);
+            const { attr: fill, defs } = primFill(p, color, defsOut);
             const st = p.stroke && p.strokeWidth ? ` stroke="${esc(p.stroke)}" stroke-width="${f(p.strokeWidth)}"` : '';
-            return `${defs}<circle cx="${f(p.cx)}" cy="${f(p.cy)}" r="${f(p.r)}" fill="${fill}"${st}/>`;
+            return `${inline(defs)}<circle cx="${f(p.cx)}" cy="${f(p.cy)}" r="${f(p.r)}" fill="${fill}"${st}/>`;
         }
         case 'line':
             return `<line x1="${f(p.x1)}" y1="${f(p.y1)}" x2="${f(p.x2)}" y2="${f(p.y2)}" fill="none" stroke="${esc(p.color || color)}" stroke-width="${f(p.strokeWidth)}" stroke-linecap="round"/>`;
         case 'path': {
-            const { attr: fill, defs } = primFill(p, color);
-            return `${defs}<path d="${ringsToPathD(p.rings)}" fill="${fill}" fill-rule="${p.fillRule || 'evenodd'}"/>`;
+            const { attr: fill, defs } = primFill(p, color, defsOut);
+            return `${inline(defs)}<path d="${ringsToPathD(p.rings)}" fill="${fill}" fill-rule="${p.fillRule || 'evenodd'}"/>`;
         }
         case 'strokePath':
             return `<path d="${openPathD(p.nodes)}" fill="none" stroke="${esc(p.color || color)}" stroke-width="${f(p.strokeWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`;
         case 'image': {
             const cx = p.x + p.w / 2, cy = p.y + p.h / 2, r = Math.min(p.w, p.h) / 2;
             const cid = `lc_${++qrSvgDefSeq}_${Math.round(cx * 100)}_${Math.round(cy * 100)}_${Math.round(r * 100)}`;
-            const clip = p.round
-                ? `<clipPath id="${cid}"><circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r)}"/></clipPath>`
-                : '';
-            return `${clip}<image x="${f(p.x)}" y="${f(p.y)}" width="${f(p.w)}" height="${f(p.h)}" preserveAspectRatio="xMidYMid slice" href="${esc(p.href)}"${p.round ? ` clip-path="url(#${cid})"` : ''}/>`;
+            if (p.round) {
+                const def = `<clipPath id="${cid}"><circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r)}"/></clipPath>`;
+                if (defsOut) defsOut.push(def);
+                return `<image x="${f(p.x)}" y="${f(p.y)}" width="${f(p.w)}" height="${f(p.h)}" preserveAspectRatio="xMidYMid slice" href="${esc(p.href)}" clip-path="url(#${cid})"/>`;
+            }
+            return `<image x="${f(p.x)}" y="${f(p.y)}" width="${f(p.w)}" height="${f(p.h)}" preserveAspectRatio="xMidYMid slice" href="${esc(p.href)}"/>`;
+        }
+        case 'text': {
+            const { attr: fill, defs } = primFill(p, color, defsOut);
+            const anchor = p.textAlign === 'left' ? 'start' : p.textAlign === 'right' ? 'end' : 'middle';
+            const family = esc(p.fontFamily || 'OCR-B, "Courier New", monospace');
+            const ls = p.letterSpacing ? ` letter-spacing="${f(p.letterSpacing)}"` : '';
+            return `${inline(defs)}<text x="${f(p.x)}" y="${f(p.y)}" font-family="${family}" font-size="${f(p.fontSize)}" text-anchor="${anchor}" fill="${fill}"${ls}>${esc(p.text)}</text>`;
         }
     }
 }
 
-/** 输出纯净 SVG（不含任何调试参考线），背景底板为独立 <rect> */
+/** 输出纯净 SVG（不含任何调试参考线），所有 <defs> 汇总为根节点下唯一一个顶层 <defs> */
 export function qrSceneToSvg(scene: QrVectorScene): string {
+    const defs: string[] = [];
+    const body = scene.primitives.map(p => primitiveToSvg(p, scene.color, defs)).join('');
+    const defsMarkup = defs.length ? `<defs>${defs.join('')}</defs>` : '';
     const bg = scene.bgEnabled
         ? `<rect width="${f(scene.width)}" height="${f(scene.height)}"${scene.bgRadius ? ` rx="${f(scene.bgRadius)}" ry="${f(scene.bgRadius)}"` : ''} fill="${esc(scene.bgColor)}"/>`
         : '';
-    const body = scene.primitives.map(p => primitiveToSvg(p, scene.color)).join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(scene.width)} ${f(scene.height)}" width="${f(scene.width)}" height="${f(scene.height)}">${bg}${body}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(scene.width)} ${f(scene.height)}" width="${f(scene.width)}" height="${f(scene.height)}">${defsMarkup}${bg}${body}</svg>`;
 }
 
 /** 导出下载用：补充 XML 声明（CorelDRAW / Illustrator / CAD 直接打开更规范） */
@@ -507,6 +538,8 @@ export interface QrGenerateOptions {
     roundedRadius?: number;
     /** 圆角/圆点模块占格比例（0.5–1.0），默认 0.92 / 0.88 */
     dotScale?: number;
+    /** 定位框样式与码点样式解耦：auto 跟随 style，也可单独指定 */
+    finderStyle?: 'auto' | QrModuleStyle;
     /** 是否独立重绘 3 个标准回字定位框（开启后定位区不随模块/连通块生成） */
     redrawFinders?: boolean;
 }
@@ -532,6 +565,7 @@ export function buildQrScene(opts: QrGenerateOptions): QrGenerateResult | null {
     const transparent = !!opts.transparent;
     const bgColor = opts.bgColor || '#ffffff';
     const redraw = !!opts.redrawFinders;
+    const finderStyle: QrModuleStyle = !opts.finderStyle || opts.finderStyle === 'auto' ? style : opts.finderStyle;
     const primitives: QrPrimitive[] = [];
 
     if (style === 'blocks') {
@@ -546,7 +580,7 @@ export function buildQrScene(opts: QrGenerateOptions): QrGenerateResult | null {
             );
             primitives.push({ kind: 'path', rings, fill: color });
         }
-        if (redraw) primitives.push(...finderPrimitives(margin, margin, matrix.size, modPx, 'blocks', color));
+        if (redraw) primitives.push(...finderPrimitives(margin, margin, matrix.size, modPx, finderStyle, color));
         const detail = `标准连通块 · ${contours.length} 个独立矢量块 · 模块 ${matrix.size}×${matrix.size}`;
         return {
             scene: { width: size, height: size, color, transparent, bgColor, bgRadius: 0, bgEnabled: !transparent, primitives },
@@ -570,7 +604,7 @@ export function buildQrScene(opts: QrGenerateOptions): QrGenerateResult | null {
             moduleCount++;
         }
     }
-    if (redraw) primitives.push(...finderPrimitives(margin, margin, matrix.size, modPx, style, color));
+    if (redraw) primitives.push(...finderPrimitives(margin, margin, matrix.size, modPx, finderStyle, color));
     const label = style === 'rounded' ? '圆角方块' : '圆点矩阵';
     return {
         scene: { width: size, height: size, color, transparent, bgColor, bgRadius: 0, bgEnabled: !transparent, primitives },

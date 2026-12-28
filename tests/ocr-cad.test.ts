@@ -3,7 +3,7 @@ import { installFakeDom } from './fake-dom';
 import '../src/state';
 import {
     analyzeCadDrawing, cadAnnotationHitCount, exportCadToDXF, exportCadToSVG,
-    parseCadAnnotations, type OcrCadTextItem
+    isRectEdgeLine, parseCadAnnotations, type OcrCadTextItem
 } from '../src/ocr-cad-core';
 import { classifyDocumentScene, DEFAULT_POST_PARAMS, postProcessOcr, type OcrRecItem } from '../src/ocr-core';
 
@@ -93,8 +93,8 @@ describe('OCR CAD 矢量化与导出（纯算法）', () => {
         expect(cad.solidCount).toBeGreaterThanOrEqual(8);
         expect(cad.dashedCount).toBeGreaterThanOrEqual(1);
         expect(cad.diagCount).toBeGreaterThanOrEqual(2);
-        // Hough 法向角：方向 135° 的倒角对应 45°，方向 30° 的加强筋对应 120°
-        expect(cad.lines.filter(l => l.kind === 'D').map(l => l.angleDeg)).toEqual(expect.arrayContaining([45, 120]));
+        // 线段真实方向角：135° 倒角与 30° 加强筋
+        expect(cad.lines.filter(l => l.kind === 'D').map(l => l.angleDeg)).toEqual(expect.arrayContaining([135, 30]));
         expect(cad.rects.length).toBeGreaterThanOrEqual(1);
         expect(cad.circles.length).toBeGreaterThanOrEqual(1);
         expect(cad.circles[0].r).toBeGreaterThan(24);
@@ -193,4 +193,67 @@ describe('OCR CAD 矢量化与导出（纯算法）', () => {
         els.forEach(e => { e.groupId = null; });
         expect(els.every(e => e.groupId === null)).toBe(true);
     });
+
+    it('标注关联使用点到线段最近垂距，长线端点附近也可关联', () => {
+        const a = makeRgba();
+        drawLineInk(a, 20, 150, 380, 150, 2);
+        const items: OcrCadTextItem[] = [
+            { origIdx: 0, text: '100', normText: '100', rx0: 340, ry0: 132, rx1: 360, ry1: 148, rcx: 350, rcy: 140, h: 16, angle: 0, unclipQuad: [[340, 132], [360, 132], [360, 148], [340, 148]] }
+        ];
+        const cad = analyzeCadDrawing(a, W, H, items);
+        expect(cad.annotations.length).toBeGreaterThanOrEqual(1);
+        expect(cad.links.length).toBeGreaterThanOrEqual(1);
+        expect(cad.annotations[0].linkedTo).toContain('水平');
+        // 链接端点应落在标注附近的线段最近点，而非线段中点
+        expect(cad.links[0].tx).toBeGreaterThan(300);
+    });
+
+    it('中心线穿越圆孔时仍可检出圆', () => {
+        const a = makeRgba();
+        for (let deg = 0; deg < 360; deg += 0.5) {
+            const r = deg * Math.PI / 180;
+            drawLineInk(a, 200 + 30 * Math.cos(r), 150 + 30 * Math.sin(r), 200 + 30 * Math.cos(r), 150 + 30 * Math.sin(r), 2);
+        }
+        drawLineInk(a, 80, 150, 320, 150, 2);
+        const cad = analyzeCadDrawing(a, W, H, []);
+        expect(cad.circles.length).toBeGreaterThanOrEqual(1);
+        expect(cad.circles[0].r).toBeGreaterThan(24);
+        expect(cad.circles[0].r).toBeLessThan(36);
+    });
+
+    it('导出 SVG 文本带与 DXF 50 组码对齐的旋转角', () => {
+        const cad = analyzeCadDrawing(cadRgba(), W, H, cadItems);
+        const svg = exportCadToSVG(cad, cadItems, W, H);
+        expect(svg).toContain('transform="rotate(11.5 ');
+    });
+
+    it('导出 DXF/SVG 与导入画布不重复输出已闭合矩形的 4 条边', () => {
+        const cad = analyzeCadDrawing(cadRgba(), W, H, cadItems);
+        const expectedLines = cad.lines.filter(ln => !isRectEdgeLine(ln, cad.rects));
+        expect(expectedLines.length).toBeLessThan(cad.lines.length);
+        const dxf = exportCadToDXF(cad, cadItems, H);
+        const dxfLines = dxf.split('\r\n');
+        const lineCount = dxfLines.filter((v, i, arr) => v === '0' && arr[i + 1] === 'LINE').length;
+        // DXF 中矩形 4 条边仅由 RECTS 图层各输出一次，OUTLINE/CENTER_DASH 不再重复输出
+        expect(lineCount).toBe(expectedLines.length + cad.rects.length * 4);
+        const svg = exportCadToSVG(cad, cadItems, W, H);
+        expect((svg.match(/<line /g) || []).length).toBe(expectedLines.length);
+        const items = cadItems.map((c, i) => makeOcrRecItem({ id: i + 1, ...c, text: c.text ?? '', unclipQuad: c.unclipQuad as OcrRecItem['unclipQuad'] }));
+        const els = buildCadCanvasElements(cad, items, {
+            mapPt: (x, y) => [100 + x * 2, 50 + y * 2], scale: 2, zIndex: 5, dedupeRectEdges: true
+        });
+        expect(els.filter(e => e.type === 'line').length).toBe(expectedLines.length);
+    });
+
+    it('短弧/近直线不会被 Kasa 圆拟合误判为圆', () => {
+        const a = makeRgba();
+        for (let deg = 10; deg <= 50; deg += 0.5) {
+            const r = deg * Math.PI / 180;
+            drawLineInk(a, 200 + 60 * Math.cos(r), 150 + 60 * Math.sin(r), 200 + 60 * Math.cos(r), 150 + 60 * Math.sin(r), 2);
+        }
+        const cad = analyzeCadDrawing(a, W, H, []);
+        expect(cad.circles.length).toBe(0);
+    });
 });
+
+

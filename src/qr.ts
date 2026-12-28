@@ -3,8 +3,10 @@
  * 几何与识别算法位于 qr-core.ts / qr-vectorize.ts（纯函数、无 DOM）。 */
 import { state } from './state';
 import { $, $opt, clamp, downloadBlob, loadImage, toast, uid } from './utils';
-import { buildElement, makeFill, makeLine, nextZIndex, sanitizeLightBindings, selectedEls } from './model';
+import { buildElement, makeFill, makeLine, makeText, nextZIndex, sanitizeLightBindings, selectedEls } from './model';
 import { lineHeightFor, visualStrokeScale } from './style';
+import { canvasTextWidth, textInkFit, textMeasureCtx } from './render';
+import { textLineBaseline } from './text-baseline';
 import { renderAll } from './render';
 import { commit } from './history';
 import { setSelection } from './selection';
@@ -14,14 +16,16 @@ import { runBusy } from './busy';
 import { openCanvasImagePicker } from './canvas-image-picker';
 import { copyTextToClipboard } from './clipboard-utils';
 import type { CanvasElement, CurveNode, CurveNodeType } from './types';
+import { buildBarcodeScene, type BarcodeBuildOptions, type BarcodeBuildResult, type BarcodeFormat } from './barcode-core';
 import {
     QrEcLevel, QrFill, QrGenerateResult, QrModuleStyle, QrPathNode, QrPrimitive, QrVectorScene,
-    QR_DEMO_URL, buildQrScene, isQrGradient, qrMatrix, qrSceneToSvg, qrSvgMarkup, withXmlDeclaration
+    QR_DEMO_URL, buildQrScene, isQrGradient, isQrRadialGradient, qrMatrix, qrSceneToSvg, qrSvgMarkup, withXmlDeclaration
 } from './qr-core';
 import {
     DEFAULT_VECTORIZE_OPTIONS, DetectedCode, PixelImage, QrImageInfo, QrVectorizeOptions, QrVectorizeResult,
-    analyzePixels, createSamplePosterPixels, createSampleWxacodePixels, createTinyDotWxacodePixels,
-    detectAllCodesPixels, rasterizeQrMatrix, vectorizeImage
+    analyzePixels, classifyAutoEngine, computeLogoWorkArgs, createSamplePosterPixels,
+    createSampleWxacodePixels, createTinyDotWxacodePixels, detectAllCodesPixels,
+    rasterizeQrMatrix, vectorizeCenterLogoCircle, vectorizeImage
 } from './qr-vectorize';
 
 type QrTab = 'gen' | 'scan';
@@ -29,12 +33,15 @@ type QrView = 'vector' | 'compare' | 'code' | 'crop';
 
 interface GenUiState {
     text: string; ec: QrEcLevel; style: QrModuleStyle;
+    finderStyle: 'auto' | QrModuleStyle;
+    dotScale: number; roundedRadius: number;
     color: string; transparent: boolean; bgColor: string;
     margin: number; size: number; redrawFinders: boolean;
 }
 
 const genState: GenUiState = {
-    text: QR_DEMO_URL, ec: 'M', style: 'blocks',
+    text: QR_DEMO_URL, ec: 'M', style: 'blocks', finderStyle: 'auto',
+    dotScale: 0.9, roundedRadius: 0.3,
     color: '#1c2230', transparent: false, bgColor: '#ffffff',
     margin: 24, size: 240, redrawFinders: true
 };
@@ -42,6 +49,7 @@ const genState: GenUiState = {
 const scanOpts: QrVectorizeOptions = { ...DEFAULT_VECTORIZE_OPTIONS, logoMode: 'vector', padding: 24, color: '#1c2230' };
 
 let activeTab: QrTab = 'gen';
+let genKind: 'qr' | 'barcode' = 'qr';
 let viewMode: QrView = 'vector';
 let importMode: 'insert' | 'replace' = 'insert';
 let splitPos = 50;
@@ -51,12 +59,20 @@ let candidateImageElId: string | null = null;
 let customLogoDataUrl: string | null = null;
 let extractedLogoDataUrl: string | null = null;
 let sourcePreviewUrl = '';
+let activeRoi = { x: 0, y: 0, w: 0, h: 0 };
 let sourceInfo: QrImageInfo | null = null;
+/** 缓存当前工作分辨率 RGBA 与其反相状态，使 #qrInvert 切换可用新极性重跑 analyzePixels */
+let workRgba: Uint8ClampedArray | null = null;
+let cachedWorkW = 0, cachedWorkH = 0;
+let sourceInfoInvert = false;
+let compareOrigUrl = '';
 let scanResult: QrVectorizeResult | null = null;
 let scanSvg = '';
 let genResult: QrGenerateResult | null = null;
 let genSvg = '';
 let genOrigUrl = '';
+let barcodeResult: BarcodeBuildResult | null = null;
+let barcodeSvg = '';
 let scanTimer: number | null = null;
 /** 多码检测：完整原图（最大边 1280）与自动识别出的所有码区域 */
 let fullPreviewUrl = '';
@@ -71,6 +87,12 @@ const sourceCanvas = document.createElement('canvas');
 const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true })!;
 const workCanvas = document.createElement('canvas');
 const workCtx = workCanvas.getContext('2d', { willReadFrequently: true })!;
+/** 高清原图 Logo ROI 直采画布（不经过 512px 工作图瓶颈，仅对超大 ROI 限 512） */
+const logoSourceCanvas = document.createElement('canvas');
+const logoSourceCtx = logoSourceCanvas.getContext('2d', { willReadFrequently: true })!;
+/** 中心 Logo v9 缓存：仅 ROI/半径/引擎/工作尺度变化时重跑双边滤波与 CIELAB 聚类；color/padding/qrStyle/badgeStrokeScale 仅平移或复用 */
+let logoRoiCache: { key: string; roi: NonNullable<QrImageInfo['logoRoi']> } | null = null;
+let logoV9Cache: { key: string; primitives: QrPrimitive[]; logoTypeHint?: 'vector' | 'photo'; pad: number } | null = null;
 
 /* -------------------- 基础 DOM 辅助 -------------------- */
 
@@ -114,6 +136,9 @@ export function openQrModal(opts: { initialTab?: QrTab } = {}): void {
     genState.color = inp('qrGenColor').value || genState.color;
     genState.bgColor = inp('qrGenBgColor').value || genState.bgColor;
     genState.redrawFinders = checked('qrGenRedrawFinders');
+    genState.dotScale = num('qrGenDotScale', 0.9);
+    genState.roundedRadius = num('qrGenRoundedRadius', 0.3);
+    genState.finderStyle = (sel('qrGenFinderStyle').value || 'auto') as GenUiState['finderStyle'];
 
     // 画布联动：打开前恰好选中一张 image 元素时，提供一键载入
     const picked = selectedEls();
@@ -158,7 +183,36 @@ function bindQrModalOnce(): void {
     inp('qrGenBgColor').addEventListener('input', () => { genState.bgColor = inp('qrGenBgColor').value; scheduleGen(40); });
     inp('qrGenMargin').addEventListener('input', () => { genState.margin = clamp(num('qrGenMargin', 24), 0, 128); scheduleGen(); });
     inp('qrGenRedrawFinders').addEventListener('change', () => { genState.redrawFinders = checked('qrGenRedrawFinders'); runGen(); });
+    inp('qrGenDotScale').addEventListener('input', () => {
+        genState.dotScale = clamp(num('qrGenDotScale', 0.9), 0.5, 1);
+        $('qrGenDotScaleVal').textContent = genState.dotScale.toFixed(2);
+        scheduleGen(40);
+    });
+    inp('qrGenRoundedRadius').addEventListener('input', () => {
+        genState.roundedRadius = clamp(num('qrGenRoundedRadius', 0.3), 0, 0.5);
+        $('qrGenRoundedRadiusVal').textContent = genState.roundedRadius.toFixed(2);
+        scheduleGen(40);
+    });
+    sel('qrGenFinderStyle').addEventListener('change', () => {
+        genState.finderStyle = sel('qrGenFinderStyle').value as GenUiState['finderStyle'];
+        runGen();
+    });
     inp('qrSize').addEventListener('input', () => { genState.size = clamp(num('qrSize', 240), 64, 2000); });
+
+    // 条码生成控件
+    inp('qrBarcodeText').addEventListener('input', () => scheduleGen(40));
+    sel('qrBarcodeFormat').addEventListener('change', () => runGen());
+    inp('qrBarcodeBwr').addEventListener('input', () => {
+        $('qrBarcodeBwrVal').textContent = num('qrBarcodeBwr', 0).toFixed(3) + 'X'; scheduleGen(40);
+    });
+    inp('qrBarcodeHeight').addEventListener('input', () => scheduleGen(40));
+    inp('qrBarcodeQuiet').addEventListener('input', () => scheduleGen(40));
+    inp('qrBarcodeRadius').addEventListener('input', () => {
+        $('qrBarcodeRadiusVal').textContent = num('qrBarcodeRadius', 0).toFixed(2); scheduleGen(40);
+    });
+    inp('qrBarcodeShowText').addEventListener('change', () => runGen());
+    inp('qrBarcodeFrame').addEventListener('change', () => runGen());
+    inp('qrBarcodeColor').addEventListener('input', () => scheduleGen(40));
 
     // 识码参数控件
     inp('qrFileInput').addEventListener('change', e => {
@@ -212,7 +266,11 @@ function bindQrModalOnce(): void {
         $('qrThresholdVal').textContent = String(scanOpts.threshold);
         scheduleScan(50);
     });
-    inp('qrInvert').addEventListener('change', () => { scanOpts.invert = checked('qrInvert'); runScan(); });
+    inp('qrInvert').addEventListener('change', () => {
+        scanOpts.invert = checked('qrInvert');
+        if (fullCanvas.width && fullCanvas.height) scanAllCodes();
+        runScan();
+    });
     inp('qrScanColor').addEventListener('input', () => {
         scanOpts.color = inp('qrScanColor').value; setColorPair('qrScanColor', 'qrScanColorHex', scanOpts.color); scheduleScan(40);
     });
@@ -359,7 +417,10 @@ export function switchQrTab(tab: string): void {
 }
 
 function applyTabUi(): void {
-    $('qrGenPanel').style.display = activeTab === 'gen' ? '' : 'none';
+    $('qrGenKindSeg').style.display = activeTab === 'gen' ? '' : 'none';
+    syncSeg('qrGenKindSeg', 'data-kind', genKind);
+    $('qrGenPanel').style.display = activeTab === 'gen' && genKind === 'qr' ? '' : 'none';
+    $('qrBarcodePanel').style.display = activeTab === 'gen' && genKind === 'barcode' ? '' : 'none';
     $('qrScanPanel').style.display = activeTab === 'scan' ? '' : 'none';
     $('qrGenStats').style.display = activeTab === 'gen' ? '' : 'none';
     $('qrScanStats').style.display = activeTab === 'scan' ? '' : 'none';
@@ -392,14 +453,23 @@ export function setQrView(view: string): void {
     if (viewMode === 'crop') window.setTimeout(renderCropStage, 0);
 }
 
+export function setQrGenKind(kind: string): void {
+    genKind = kind === 'barcode' ? 'barcode' : 'qr';
+    syncSeg('qrGenKindSeg', 'data-kind', genKind);
+    applyTabUi();
+    runGen();
+}
+
 export function setQrGenStyle(style: string): void {
     genState.style = style === 'rounded' || style === 'dots' ? style : 'blocks';
     syncSeg('qrGenStyleSeg', 'data-style', genState.style);
+    $('qrGenDotScaleRow').style.display = genState.style === 'blocks' ? 'none' : '';
+    $('qrGenRoundedRadiusRow').style.display = genState.style === 'rounded' ? '' : 'none';
     runGen();
 }
 
 export function setQrEngine(engine: string): void {
-    const ok = engine === 'parametric' || engine === 'qr' || engine === 'contour' ? engine : 'auto';
+    const ok = engine === 'parametric' || engine === 'qr' || engine === 'contour' || engine === 'barcode' ? engine : 'auto';
     scanOpts.engine = ok;
     // 引擎切换时分别记忆并切换保护区半径（太阳码 21% / 常规码 11%）
     const isQr = ok === 'qr' || (ok === 'auto' && !!sourceInfo?.likelyQr);
@@ -434,10 +504,52 @@ function scheduleGen(delay = 60): void {
     genTimer = window.setTimeout(() => { genTimer = null; runGen(); }, delay);
 }
 
+function runBarcodeGen(): void {
+    const opts: BarcodeBuildOptions = {
+        format: sel('qrBarcodeFormat').value as BarcodeFormat,
+        value: $<HTMLTextAreaElement>('qrBarcodeText').value,
+        quietZoneModules: clamp(num('qrBarcodeQuiet', 10), 0, 30),
+        barHeight: clamp(num('qrBarcodeHeight', 150), 30, 500),
+        bwr: clamp(num('qrBarcodeBwr', 0), 0, 0.15),
+        barRadius: clamp(num('qrBarcodeRadius', 0), 0, 4),
+        showText: checked('qrBarcodeShowText'),
+        frame: checked('qrBarcodeFrame'),
+        color: inp('qrBarcodeColor').value || '#1c2230',
+        bgColor: genState.bgColor,
+        transparent: genState.transparent
+    };
+    try {
+        barcodeResult = buildBarcodeScene(opts);
+        barcodeSvg = qrSceneToSvg(barcodeResult.scene);
+        genOrigUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(barcodeSvg);
+        $('qrGenStatMatrix').textContent = `${barcodeResult.moduleCount}X`;
+        $('qrGenStatCount').textContent = String(barcodeResult.barsCount);
+        $('qrGenStatBytes').textContent = (barcodeSvg.length / 1024).toFixed(1) + ' KB';
+        $('qrGenStatDetail').textContent = barcodeResult.detail;
+        const hint = barcodeResult.checkDigit
+            ? `${opts.format} 校验位：${barcodeResult.checkDigit}（已自动补全/校验）`
+            : `${opts.format} 无需校验位或已包含在内容中`;
+        $('qrBarcodeCheckHint').textContent = hint + ((opts.barRadius || 0) > 0 ? ' · 圆角竖条会增加扫码风险' : '');
+    } catch (err) {
+        barcodeResult = null; barcodeSvg = ''; genOrigUrl = '';
+        $('qrGenStatMatrix').textContent = '-';
+        $('qrGenStatCount').textContent = '0';
+        $('qrGenStatBytes').textContent = '-';
+        $('qrGenStatDetail').textContent = (err as Error).message;
+        $('qrBarcodeCheckHint').textContent = (err as Error).message;
+    }
+    if (activeTab === 'gen') renderActivePreview();
+}
+
 function runGen(): void {
+    if (genKind === 'barcode') { runBarcodeGen(); return; }
     genState.text = $<HTMLTextAreaElement>('qrText').value;
+    genState.dotScale = clamp(num('qrGenDotScale', 0.9), 0.5, 1);
+    genState.roundedRadius = clamp(num('qrGenRoundedRadius', 0.3), 0, 0.5);
+    genState.finderStyle = (sel('qrGenFinderStyle').value || 'auto') as GenUiState['finderStyle'];
     const res = buildQrScene({
         text: genState.text, ec: genState.ec, style: genState.style,
+        finderStyle: genState.finderStyle, dotScale: genState.dotScale, roundedRadius: genState.roundedRadius,
         color: genState.color, transparent: genState.transparent, bgColor: genState.bgColor,
         margin: genState.margin, redrawFinders: genState.redrawFinders
     });
@@ -458,6 +570,10 @@ function runGen(): void {
         $('qrGenStatDetail').textContent = '请输入要编码的文字（不超过 1500 字符）';
     }
     syncSeg('qrGenStyleSeg', 'data-style', genState.style);
+    $('qrGenDotScaleRow').style.display = genState.style === 'blocks' ? 'none' : '';
+    $('qrGenRoundedRadiusRow').style.display = genState.style === 'rounded' ? '' : 'none';
+    $('qrGenDotScaleVal').textContent = genState.dotScale.toFixed(2);
+    $('qrGenRoundedRadiusVal').textContent = genState.roundedRadius.toFixed(2);
     if (activeTab === 'gen') renderActivePreview();
 }
 
@@ -583,12 +699,22 @@ function syncScanUiFromState(): void {
     syncTransparentRows();
 }
 
-/** 对完整原图执行多码检测（自适应阈值通道 + 全局颜色距离通道） */
+/** 对完整原图执行多码检测：当前极性未检出时自动补跑反相通道，并同步反相 UI */
 function scanAllCodes(): void {
     const fw = fullCanvas.width, fh = fullCanvas.height;
     if (!fw || !fh) { detectedCodes = []; return; }
     const data = fullCtx.getImageData(0, 0, fw, fh).data;
-    detectedCodes = detectAllCodesPixels(data, fw, fh, { threshold: scanOpts.threshold, invert: scanOpts.invert });
+    const primary = detectAllCodesPixels(data, fw, fh, { threshold: scanOpts.threshold, invert: scanOpts.invert });
+    if (primary.length) { detectedCodes = primary; return; }
+    const fallbackInvert = !scanOpts.invert;
+    const fallback = detectAllCodesPixels(data, fw, fh, { threshold: scanOpts.threshold, invert: fallbackInvert });
+    detectedCodes = fallback;
+    if (fallback.length && fallbackInvert !== scanOpts.invert) {
+        scanOpts.invert = fallbackInvert;
+        inp('qrInvert').checked = fallbackInvert;
+        sourceInfoInvert = fallbackInvert;
+        if (workRgba) sourceInfo = analyzePixels(workRgba, cachedWorkW, cachedWorkH, fallbackInvert);
+    }
 }
 
 /** 自动检测常规码中心是否存在彩色饱和徽章或白底留空，决定是否启用纯矢量中心 Logo */
@@ -612,13 +738,14 @@ function detectCenterBadge(): boolean {
 }
 
 /** 把完整原图中的矩形区域作为当前识别 ROI，重新分析并矢量化 */
-function applyRoi(x: number, y: number, w: number, h: number, forcedEngine: 'qr' | 'parametric' | 'auto' | null): void {
+function applyRoi(x: number, y: number, w: number, h: number, forcedEngine: 'qr' | 'parametric' | 'barcode' | 'auto' | null): void {
     const fw = fullCanvas.width, fh = fullCanvas.height;
     if (!fw || !fh) return;
     const fx = clamp(Math.round(x), 0, Math.max(0, fw - 16));
     const fy = clamp(Math.round(y), 0, Math.max(0, fh - 16));
     const rw = Math.max(16, Math.min(fw - fx, Math.round(w)));
     const rh = Math.max(16, Math.min(fh - fy, Math.round(h)));
+    activeRoi = { x: fx, y: fy, w: rw, h: rh };
     sourceCanvas.width = rw; sourceCanvas.height = rh;
     sourceCtx.clearRect(0, 0, rw, rh);
     sourceCtx.drawImage(fullCanvas, fx, fy, rw, rh, 0, 0, rw, rh);
@@ -635,7 +762,10 @@ function applyRoi(x: number, y: number, w: number, h: number, forcedEngine: 'qr'
     workCtx.clearRect(0, 0, workW, workH);
     workCtx.drawImage(sourceCanvas, 0, 0, workW, workH);
     const d = workCtx.getImageData(0, 0, workW, workH).data;
-    sourceInfo = analyzePixels(d, workW, workH, scanOpts.invert);
+    workRgba = new Uint8ClampedArray(d);
+    cachedWorkW = workW; cachedWorkH = workH;
+    sourceInfoInvert = scanOpts.invert;
+    sourceInfo = analyzePixels(workRgba, workW, workH, scanOpts.invert);
     if (sourceInfo.detectedHex) {
         scanOpts.color = sourceInfo.detectedHex;
         setColorPair('qrScanColor', 'qrScanColorHex', sourceInfo.detectedHex);
@@ -662,10 +792,10 @@ export function selectDetectedCode(idx: number): void {
     if (!box) return;
     activeCodeIdx = idx;
     const roi = $opt('qrCropRoi'); if (roi) roi.style.display = 'none';
-    applyRoi(box.x, box.y, box.w, box.h, box.type === 'qr' ? 'qr' : 'parametric');
+    applyRoi(box.x, box.y, box.w, box.h, box.type === 'qr' ? 'qr' : box.type === 'barcode' ? 'barcode' : 'parametric');
     renderDetectedList();
     renderCropStage();
-    toast(`已切换至 #${idx + 1} ${box.type === 'qr' ? '常规二维码' : '小程序太阳码'}`, 'success');
+    toast(`已切换至 #${idx + 1} ${box.type === 'qr' ? '常规二维码' : box.type === 'barcode' ? '一维条形码' : '小程序太阳码'}`, 'success');
 }
 
 function renderDetectedList(): void {
@@ -682,7 +812,7 @@ function renderDetectedList(): void {
         btn.dataset.act = 'qrSelectDetected';
         btn.dataset.arg = String(idx);
         const name = document.createElement('span');
-        name.textContent = `#${idx + 1} ${box.type === 'qr' ? '常规二维码' : '小程序太阳码'}`;
+        name.textContent = `#${idx + 1} ${box.type === 'qr' ? '常规二维码' : box.type === 'barcode' ? '一维条形码' : '小程序太阳码'}`;
         const size = document.createElement('span');
         size.className = 'qr-detected-size';
         size.textContent = `${box.w}×${box.h}`;
@@ -706,7 +836,8 @@ function renderCropStage(): void {
     detectedCodes.forEach((box, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'qr-crop-box-btn ' + (box.type === 'qr' ? 'qr-box-qr' : 'qr-box-wxa') + (idx === activeCodeIdx ? ' active' : '');
+        const typeCls = box.type === 'qr' ? 'qr-box-qr' : box.type === 'barcode' ? 'qr-box-barcode' : 'qr-box-wxa';
+        btn.className = 'qr-crop-box-btn ' + typeCls + (idx === activeCodeIdx ? ' active' : '');
         btn.dataset.act = 'qrSelectDetected';
         btn.dataset.arg = String(idx);
         btn.style.left = (box.x / fw * 100) + '%';
@@ -715,7 +846,7 @@ function renderCropStage(): void {
         btn.style.height = (box.h / fh * 100) + '%';
         const label = document.createElement('span');
         label.className = 'qr-crop-box-label';
-        label.textContent = `#${idx + 1} ${box.type === 'qr' ? '常规码' : '太阳码'}`;
+        label.textContent = `#${idx + 1} ${box.type === 'qr' ? '常规码' : box.type === 'barcode' ? '条形码' : '太阳码'}`;
         btn.appendChild(label);
         layer.appendChild(btn);
     });
@@ -729,7 +860,7 @@ export function qrRescan(): void {
         activeCodeIdx = 0;
         renderDetectedList();
         const b = detectedCodes[0];
-        applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : 'parametric');
+        applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : b.type === 'barcode' ? 'barcode' : 'parametric');
         if (detectedCodes.length >= 2) { viewMode = 'crop'; applyViewMode(); }
         renderCropStage();
         renderActivePreview();
@@ -767,8 +898,7 @@ function setSourceDrawable(drawable: HTMLImageElement | HTMLCanvasElement, _name
     $('qrOrigDimLabel').textContent = `${w0}×${h0}`;
 
     sourceImageElId = imageElId;
-    scanOpts.invert = false;
-    if (checked('qrInvert')) inp('qrInvert').checked = false;
+    // 不强行复位反相：深色底白码由 scanAllCodes 自动检出并同步 #qrInvert
     // 重新导入非画布来源时，复位「替换原图」开关
     if (!imageElId) {
         sourceImageElId = null;
@@ -787,7 +917,7 @@ function setSourceDrawable(drawable: HTMLImageElement | HTMLCanvasElement, _name
             applyViewMode();
         }
         const b = detectedCodes[0];
-        applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : 'parametric');
+        applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : b.type === 'barcode' ? 'barcode' : 'parametric');
     } else {
         activeCodeIdx = -1;
         renderDetectedList();
@@ -824,6 +954,38 @@ function cropCircularLogoFromSource(cxNorm: number, cyNorm: number, radiusNorm: 
     return c.toDataURL('image/png');
 }
 
+/** 直接从全分辨率原图裁取中心 Logo ROI，避免 512px 工作图缩小后细线缝隙丢失 */
+function attachHighResLogoRoi(info: QrImageInfo): QrImageInfo {
+    const { x: rx, y: ry, w: rw, h: rh } = activeRoi;
+    if (!fullCanvas.width || !rw || !rh) return info;
+    const roiKey = `${fullCanvas.width}x${fullCanvas.height}|${rx},${ry},${rw},${rh}|${info.cx.toFixed(1)},${info.cy.toFixed(1)},${info.outerR.toFixed(1)}|${scanOpts.logoRadiusPct}`;
+    if (logoRoiCache?.key === roiKey) return { ...info, logoRoi: logoRoiCache.roi };
+    const k = scanOpts.logoRadiusPct / 100;
+    const fcx = rx + (info.cx / Math.max(1, info.w)) * rw;
+    const fcy = ry + (info.cy / Math.max(1, info.h)) * rh;
+    const fr = ((info.outerR * 2 * k) / Math.max(1, Math.min(info.w, info.h))) * Math.min(rw, rh) * 1.22;
+    if (fr < 12) return info;
+    const cx0 = Math.max(0, Math.floor(fcx - fr)), cy0 = Math.max(0, Math.floor(fcy - fr));
+    const cx1 = Math.min(fullCanvas.width, Math.ceil(fcx + fr)), cy1 = Math.min(fullCanvas.height, Math.ceil(fcy + fr));
+    const cw = cx1 - cx0, ch = cy1 - cy0;
+    if (cw < 24 || ch < 24) return info;
+    const s = Math.min(1, 512 / Math.max(cw, ch));
+    const dw = Math.max(16, Math.round(cw * s)), dh = Math.max(16, Math.round(ch * s));
+    logoSourceCanvas.width = dw; logoSourceCanvas.height = dh;
+    logoSourceCtx.imageSmoothingEnabled = true;
+    logoSourceCtx.imageSmoothingQuality = 'high';
+    logoSourceCtx.clearRect(0, 0, dw, dh);
+    logoSourceCtx.drawImage(fullCanvas, cx0, cy0, cw, ch, 0, 0, dw, dh);
+    const data = logoSourceCtx.getImageData(0, 0, dw, dh).data;
+    const roi: NonNullable<QrImageInfo['logoRoi']> = {
+        data, width: dw, height: dh,
+        srcX0: (cx0 - rx) / rw * info.w, srcY0: (cy0 - ry) / rh * info.h,
+        srcW: cw / rw * info.w, srcH: ch / rh * info.h
+    };
+    logoRoiCache = { key: roiKey, roi };
+    return { ...info, logoRoi: roi };
+}
+
 function runScan(): void {
     if (!sourceInfo) {
         scanResult = null; scanSvg = '';
@@ -831,9 +993,17 @@ function runScan(): void {
         return;
     }
     const t0 = performance.now();
+    // #qrInvert 切换时用缓存的工作分辨率 RGBA 重跑 analyzePixels，再执行矢量化
+    if (workRgba && scanOpts.invert !== sourceInfoInvert) {
+        sourceInfo = analyzePixels(workRgba, cachedWorkW, cachedWorkH, scanOpts.invert);
+        sourceInfoInvert = scanOpts.invert;
+        if (sourceInfo.detectedHex) {
+            scanOpts.color = sourceInfo.detectedHex;
+            setColorPair('qrScanColor', 'qrScanColorHex', sourceInfo.detectedHex);
+        }
+    }
     const info = sourceInfo;
-    // 分析始终以非反转场做定位特征判定？invert 开关直接作用于墨量场（用户明确勾选时反转）
-    const workInput: QrImageInfo = info;
+    const workInput: QrImageInfo = scanOpts.logoMode === 'vector' ? attachHighResLogoRoi(info) : info;
     const radiusNorm = (info.outerR * 2 * (scanOpts.logoRadiusPct / 100)) / Math.min(info.w, info.h);
     extractedLogoDataUrl = cropCircularLogoFromSource(info.cx / info.w, info.cy / info.h, radiusNorm);
 
@@ -841,9 +1011,41 @@ function runScan(): void {
     if (scanOpts.logoMode === 'original') logoHref = extractedLogoDataUrl;
     else if (scanOpts.logoMode === 'custom') logoHref = customLogoDataUrl || extractedLogoDataUrl;
 
-    const res = vectorizeImage(workInput, { ...scanOpts, logoHref });
+    // 仅当 ROI / 保护区半径 / 引擎 / 工作尺度变化时才重跑 v9 双边滤波与 CIELAB 聚类
+    const thresh = Math.max(0.01, Math.min(0.99, scanOpts.threshold / 100));
+    const engineForCache = scanOpts.engine === 'auto' ? classifyAutoEngine(info, thresh).engine : scanOpts.engine;
+    const pad = Math.max(0, Math.min(256, scanOpts.padding));
+    const scale = Math.min(512 / info.w, 512 / info.h);
+    const v9Key = [
+        logoRoiCache?.key || `work:${info.w}x${info.h}`, engineForCache,
+        info.cx.toFixed(1), info.cy.toFixed(1), info.outerR.toFixed(1),
+        info.minX, info.minY, info.maxX, info.maxY,
+        scanOpts.logoRadiusPct, scale.toFixed(5)
+    ].join('|');
+    let logoVectorCache = logoV9Cache?.key === v9Key
+        ? { primitives: logoV9Cache.primitives, logoTypeHint: logoV9Cache.logoTypeHint, pad: logoV9Cache.pad }
+        : undefined;
+    if (!logoVectorCache && scanOpts.logoMode === 'vector' && engineForCache !== 'barcode' && (workInput.rgba || workInput.logoRoi)) {
+        const roi = workInput.logoRoi;
+        const args = computeLogoWorkArgs(workInput, { ...scanOpts }, engineForCache);
+        const meta: { logoTypeHint?: 'vector' | 'photo' } = {};
+        const prims = vectorizeCenterLogoCircle(
+            workInput.rgba || roi!.data, workInput.rgba ? workInput.w : roi!.width, workInput.rgba ? workInput.h : roi!.height,
+            args.cxWork, args.cyWork, args.logoRWork, scale,
+            pad + (512 - info.w * scale) / 2, pad + (512 - info.h * scale) / 2,
+            scanOpts.transparent, scanOpts.bgColor, roi, meta
+        );
+        if (prims && prims.length) {
+            logoV9Cache = { key: v9Key, primitives: prims, logoTypeHint: meta.logoTypeHint, pad };
+            logoVectorCache = { primitives: prims, logoTypeHint: meta.logoTypeHint, pad };
+        } else {
+            logoV9Cache = null;
+        }
+    }
+    const res = vectorizeImage(workInput, { ...scanOpts, logoHref, logoVectorCache });
     scanResult = res;
     scanSvg = qrSceneToSvg(res.scene);
+    compareOrigUrl = buildCompareOrigUrl(info);
     const elapsed = Math.max(1, Math.round(performance.now() - t0));
 
     $('qrScanStatMatrix').textContent = res.order ? `${res.order}×${res.order}` : '-';
@@ -851,9 +1053,15 @@ function runScan(): void {
     $('qrScanStatCount').textContent = String(res.primitiveCount);
     $('qrScanStatBytes').textContent = (scanSvg.length / 1024).toFixed(1) + ' KB';
     $('qrScanStatDetail').textContent = res.detail + ` · 耗时 ${elapsed}ms`;
-    const engineLabel = res.engineUsed === 'qr' ? '常规二维码' : res.engineUsed === 'parametric' ? '小程序太阳码' : '纯曲线追踪';
+    $('qrPhotoHint').style.display = res.logoTypeHint === 'photo' && scanOpts.logoMode === 'vector' ? '' : 'none';
+    if (res.engineUsed === 'qr' && res.effectiveLogoRadiusPct !== undefined && res.effectiveLogoRadiusPct < scanOpts.logoRadiusPct) {
+        $('qrLogoRadiusVal').textContent = res.effectiveLogoRadiusPct.toFixed(1) + '%（上限）';
+    } else {
+        $('qrLogoRadiusVal').textContent = scanOpts.logoRadiusPct + '%';
+    }
+    const engineLabel = res.engineUsed === 'qr' ? '常规二维码' : res.engineUsed === 'parametric' ? '小程序太阳码' : res.engineUsed === 'barcode' ? '一维条形码' : '纯曲线追踪';
     $('qrEngineActualLabel').textContent = scanOpts.engine === 'auto'
-        ? `自动识别为：${engineLabel}（角落填充 ${(info.cornerFill * 100).toFixed(0)}%）`
+        ? `自动识别为：${engineLabel}（结构特征优先 · 角落填充 ${(info.cornerFill * 100).toFixed(0)}%）`
         : `当前引擎：${engineLabel}`;
 
     // 常规码参数组仅在 QR 引擎生效时展示
@@ -867,10 +1075,43 @@ function runScan(): void {
     if (activeTab === 'scan') renderActivePreview();
 }
 
+/** 滑块对比时：常规码裁剪原图码区四角铺满 pad..pad+512，与重建矢量严格 1:1 对齐 */
+function buildCompareOrigUrl(info: QrImageInfo): string {
+    const sw = sourceCanvas.width, sh = sourceCanvas.height;
+    if (!sw || !sh) return sourcePreviewUrl;
+    let rx = 0, ry = 0, rw = sw, rh = sh;
+    if (scanResult?.engineUsed === 'qr') {
+        const kx = sw / Math.max(1, info.w), ky = sh / Math.max(1, info.h);
+        const a = scanResult.anchor;
+        if (a && scanResult.order && a.N > 7) {
+            const N = scanResult.order;
+            const m = (Math.hypot(a.TR.cx - a.TL.cx, a.TR.cy - a.TL.cy) +
+                Math.hypot(a.BL.cx - a.TL.cx, a.BL.cy - a.TL.cy)) * 0.5 / (a.N - 7);
+            rx = (a.TL.cx - 3.5 * m) * kx;
+            ry = (a.TL.cy - 3.5 * m) * ky;
+            rw = N * m * kx;
+            rh = N * m * ky;
+        } else if (info.maxX > info.minX && info.maxY > info.minY) {
+            rx = info.minX * kx; ry = info.minY * ky;
+            rw = (info.maxX - info.minX + 1) * kx;
+            rh = (info.maxY - info.minY + 1) * ky;
+        }
+    }
+    rx = clamp(rx, 0, sw - 1); ry = clamp(ry, 0, sh - 1);
+    rw = clamp(rw, 1, sw - rx); rh = clamp(rh, 1, sh - ry);
+    const cv = document.createElement('canvas');
+    cv.width = 512; cv.height = 512;
+    const ctx = cv.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(sourceCanvas, rx, ry, rw, rh, 0, 0, 512, 512);
+    return cv.toDataURL('image/png');
+}
+
 function renderActivePreview(): void {
     const isGen = activeTab === 'gen';
-    const svg = isGen ? genSvg : scanSvg;
-    const hasContent = isGen ? !!genResult : !!scanResult;
+    const svg = isGen ? (genKind === 'qr' ? genSvg : barcodeSvg) : scanSvg;
+    const hasContent = isGen ? (genKind === 'qr' ? !!genResult : !!barcodeResult) : !!scanResult;
     const noFull = !isGen && viewMode === 'crop' && !fullCanvas.width;
     $('qrScanEmpty').style.display = ((!isGen && !hasContent && viewMode !== 'crop') || noFull) ? '' : 'none';
     $('qrStage').classList.toggle('qr-stage-empty', (!isGen && !hasContent && viewMode !== 'crop') || noFull);
@@ -883,21 +1124,23 @@ function renderActivePreview(): void {
     } else if (viewMode === 'compare') {
         $('qrCompareVectorHolder').innerHTML = svg;
         $('qrVectorHolder').innerHTML = '';
-        const origUrl = isGen ? genOrigUrl : sourcePreviewUrl;
         // 原图与矢量图共用同一 SVG 坐标系（innerSize=512 + padding），确保滑块两侧 1:1 对齐
         const pad = Math.max(0, Math.min(256, scanOpts.padding));
         const inner = 512, total = inner + pad * 2;
+        const alignQr = !isGen && scanResult?.engineUsed === 'qr';
+        const origUrl = isGen ? genOrigUrl : (alignQr ? compareOrigUrl : sourcePreviewUrl);
         const iw = sourceInfo?.w || 512, ih = sourceInfo?.h || 512;
         const s = Math.min(inner / iw, inner / ih);
-        const ox = pad + (inner - iw * s) / 2, oy = pad + (inner - ih * s) / 2;
+        const ox = alignQr ? pad : pad + (inner - iw * s) / 2;
+        const oy = alignQr ? pad : pad + (inner - ih * s) / 2;
         const origSvg = $('qrCompareOrigSvg');
         origSvg.setAttribute('viewBox', `0 0 ${total} ${total}`);
         const origImg = document.getElementById('qrCompareOrigImg') as unknown as SVGImageElement;
         origImg.setAttribute('href', origUrl || '');
         origImg.setAttribute('x', String(ox));
         origImg.setAttribute('y', String(oy));
-        origImg.setAttribute('width', String(iw * s));
-        origImg.setAttribute('height', String(ih * s));
+        origImg.setAttribute('width', String(alignQr ? inner : iw * s));
+        origImg.setAttribute('height', String(alignQr ? inner : ih * s));
         applySplitPos();
     } else if (viewMode === 'crop') {
         renderCropStage();
@@ -935,6 +1178,18 @@ function solidFill(color: string) {
 /** 把 QrFill（纯色或线性渐变）映射为 Canvas Studio 原生 Fill，解组后可单独调色/改色标 */
 function qrFillToNative(fill: QrFill | undefined, fallback: string) {
     if (fill === 'none') return noFill();
+    if (isQrRadialGradient(fill)) {
+        const g = fill;
+        const stops = g.stops.map(s => ({ color: s.color, pos: Math.max(0, Math.min(100, s.pos * 100)) }));
+        return makeFill({
+            mode: 'radial', enabled: true, alpha: 1, angle: 90, posX: g.cx * 100, posY: g.cy * 100,
+            radialSizeX: g.r * 100, radialSizeY: g.r * 100,
+            color: stops[0]?.color || fallback,
+            start: stops[0]?.color || fallback,
+            end: stops[stops.length - 1]?.color || fallback,
+            stops
+        });
+    }
     if (isQrGradient(fill)) {
         const g = fill;
         // SVG (x1,y1)->(x2,y2) 与原生 angle 约定：dx=sin(rad), dy=-cos(rad)
@@ -975,7 +1230,7 @@ function nodeToCurve(n: QrPathNode, ox: number, oy: number, sx: number, sy: numb
         x: (px - minX) / w, y: (py - minY) / h,
         ix: (ix - minX) / w, iy: (iy - minY) / h,
         ox: (ox2 - minX) / w, oy: (oy2 - minY) / h,
-        t: 'cusp' as CurveNodeType
+        t: (n.nodeType === 'smooth' ? 'smooth' : 'cusp') as CurveNodeType
     };
 }
 
@@ -1033,7 +1288,11 @@ function primitiveToElement(
         out.w = w; out.h = h;
         const nodes = p.rings[0].map(n => nodeToCurve(n, originX, originY, sx, sy, minX, minY, w, h));
         const subpaths = p.rings.slice(1).map(r => ({ nodes: r.map(n => nodeToCurve(n, originX, originY, sx, sy, minX, minY, w, h)) }));
-        out.curve = { nodes, closed: true, filled: true, strokeOn: false, ...(subpaths.length ? { subpaths } : {}) };
+        out.curve = {
+            nodes, closed: true, filled: true, strokeOn: false,
+            ...(subpaths.length ? { subpaths } : {}),
+            ...(p.fillRule ? { fillRule: p.fillRule } : {})
+        };
         out.fill = qrFillToNative(p.fill, scene.color);
         out.line = makeLine({ style: 'solid', width: 1, color: qrFillColor(p.fill, scene.color), startCap: 'none', endCap: 'none' });
         out.stroke = strokeObj(scene.color, 0);
@@ -1073,6 +1332,33 @@ function primitiveToElement(
         out.image = { assetId, originalAssetId: assetId, crop: null, fit: 'cover' };
         out.fill = noFill();
         out.name = `二维码 Logo ${seq}`;
+    } else if (p.kind === 'text') {
+        const fs = Math.max(1, p.fontSize * Math.min(sx, sy));
+        const anchorX = originX + p.x * sx, baselineY = originY + p.y * sy;
+        const t = makeText({
+            runs: [{ text: p.text, bold: false, italic: false, underline: false, color: '' }],
+            fontSize: fs,
+            fontFamily: p.fontFamily || 'OCR-B, monospace',
+            align: p.textAlign || 'center',
+            letterSpacing: (p.letterSpacing || 0) * Math.min(sx, sy),
+            sizeMode: 'fixed'
+        });
+        // 用与画布 / SVG / PNG 导出相同的字体测量和基线公式，确保三端基线与居中完全一致
+        const ctx = textMeasureCtx();
+        const w = Math.max(4, canvasTextWidth(ctx, t, t.runs[0], p.text));
+        const h = Math.max(4, fs * t.lineHeight);
+        const x = p.textAlign === 'left' ? anchorX : p.textAlign === 'right' ? anchorX - w : anchorX - w / 2;
+        out = buildElement('text', x, baselineY);
+        out.w = w; out.h = h; out.text = t;
+        ctx.font = `${t.fontWeight} ${fs}px ${t.fontFamily}`;
+        const m = ctx.measureText('中文Hg');
+        const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || fs * 0.85;
+        const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || fs * 0.15;
+        const ink = textInkFit(out);
+        out.y = baselineY - (ink.padTop + textLineBaseline(fs, t.lineHeight, ascent, descent));
+        out.fill = qrFillToNative(p.fill, scene.color);
+        out.stroke = strokeObj(scene.color, 0);
+        out.name = `条码数字 ${seq}`;
     }
     if (out) {
         out.groupId = groupId;
@@ -1195,6 +1481,11 @@ export function insertQr(): Promise<void> {
 
 async function insertQrInner(): Promise<void> {
     runGen();
+    if (genKind === 'barcode') {
+        if (!barcodeResult) { toast('请输入有效的条码内容', 'error'); return; }
+        await insertSceneToCanvas(barcodeResult.scene, clamp(num('qrBarcodeSize', 240), 64, 2000), 'insert', null);
+        return;
+    }
     if (!genResult) { toast('请输入要编码的文字（不超过 1500 字符）', 'error'); return; }
     await insertSceneToCanvas(genResult.scene, clamp(num('qrSize', genState.size), 64, 2000), 'insert', null);
 }
@@ -1217,6 +1508,10 @@ export function insertQrActive(): Promise<void> {
 
 function activeSvgInfo(): { svg: string; baseName: string; w: number; h: number } | null {
     if (activeTab === 'gen') {
+        if (genKind === 'barcode') {
+            if (!barcodeResult || !barcodeSvg) { toast('请先输入有效的条码内容', 'error'); return null; }
+            return { svg: barcodeSvg, baseName: `条形码_${barcodeResult.format}`, w: barcodeResult.scene.width, h: barcodeResult.scene.height };
+        }
         if (!genResult || !genSvg) { toast('请先输入有效的二维码内容', 'error'); return null; }
         return { svg: genSvg, baseName: `二维码_${genState.style}`, w: genResult.scene.width, h: genResult.scene.height };
     }

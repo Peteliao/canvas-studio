@@ -283,10 +283,10 @@ export function buildSVG(opts: SVGExportOpts): string {
                 const fit = imageFitOf(el.image!);
                 const par = fit === 'fill' ? 'none' : fit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
                 const cid = 'cim' + i;
-                defs.push(`<clipPath id="${cid}" clipPathUnits="userSpaceOnUse"><path d="${d}" fill-rule="${el.curve?.subpaths?.length ? 'evenodd' : 'nonzero'}"/></clipPath>`);
+                defs.push(`<clipPath id="${cid}" clipPathUnits="userSpaceOnUse"><path d="${d}" fill-rule="${el.curve?.fillRule || (el.curve?.subpaths?.length ? 'evenodd' : 'nonzero')}"/></clipPath>`);
                 imageMarkup = `<image x="0" y="0" width="${el.w}" height="${el.h}" preserveAspectRatio="${par}" clip-path="url(#${cid})" href="${xmlEscape(svgAssetURL(el, imgURL))}"/>`;
             }
-            inner = `${imageMarkup}<path d="${d}" fill="${imgURL ? 'none' : (fd ? fd.ref : 'none')}" fill-rule="${el.curve?.subpaths?.length ? 'evenodd' : 'nonzero'}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="${linecap}" stroke-linejoin="round"${dash}/>${capsMarkup}`;
+            inner = `${imageMarkup}<path d="${d}" fill="${imgURL ? 'none' : (fd ? fd.ref : 'none')}" fill-rule="${el.curve?.fillRule || (el.curve?.subpaths?.length ? 'evenodd' : 'nonzero')}" stroke="${strokeRef}" stroke-width="${curveStrokeOn(el) ? ln.width : 0}" stroke-linecap="${linecap}" stroke-linejoin="round"${dash}/>${capsMarkup}`;
         } else if (el.image && state.assets[el.image.assetId]) {
             const source = el.svgEditable ? state.assets[el.image.originalAssetId] : state.assets[el.image.assetId];
             const fit = imageFitOf(el.image);

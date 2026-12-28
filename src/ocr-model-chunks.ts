@@ -17,7 +17,12 @@ export interface ChunkFetchOptions {
     resolveUrl: (rel: string) => string;
     fetchImpl?: typeof fetch;
     concurrency?: number;
+    /** 分片级进度（已完成分片数 / 总分片数） */
     onProgress?: (loaded: number, total: number) => void;
+    /** 字节级进度（已下载字节 / 总字节），由 ReadableStream 流式读取驱动 */
+    onByteProgress?: (loaded: number, total: number) => void;
+    /** 可选取消信号 */
+    signal?: AbortSignal;
 }
 
 export interface OcrModelIndex {
@@ -36,23 +41,41 @@ export function normalizeModelRel(basePath: string): string {
     return basePath.replace(/\\/g, '/').replace(/^(?:\.\/)?ocr\/models\//, '').replace(/^\.\//, '');
 }
 
-/** 读取一次全局模型索引（列出启用分片的模型）；缺失时返回 null，调用方回退逐模型探测清单 */
+/** 读取一次全局模型索引（列出启用分片的模型）；缺失时返回 null，调用方回退逐模型探测清单。
+ *  仅缓存“成功解析的有效索引”与确定的 404/HTML 缺失；网络异常、非 404 失败等瞬时错误会清理缓存以便重试。 */
 export function fetchOcrModelIndex(resolveUrl: (rel: string) => string, fetchImpl?: typeof fetch): Promise<OcrModelIndex | null> {
     const url = resolveUrl('./ocr/models/index.json');
     if (indexCache && indexCache.url === url) return indexCache.promise;
     const fetchFn = fetchImpl || fetch;
-    const promise = (async (): Promise<OcrModelIndex | null> => {
+    let promise!: Promise<OcrModelIndex | null>;
+    let cacheable: boolean | null = null;
+    const settleCacheable = (ok: boolean): void => {
+        cacheable = ok;
+        if (!ok && indexCache?.url === url && indexCache.promise === promise) indexCache = null;
+    };
+    promise = (async (): Promise<OcrModelIndex | null> => {
         try {
             const resp = await fetchFn(url);
-            if (!resp.ok || isHtmlResponse(resp)) return null;
-            const raw = await resp.json();
-            if (!raw || typeof raw !== 'object') return null;
+            if (!resp.ok) {
+                // 404 视为确定不存在，可缓存；5xx/429 等瞬时失败清理缓存，下次调用重试
+                settleCacheable(resp.status === 404);
+                return null;
+            }
+            if (isHtmlResponse(resp)) { settleCacheable(true); return null; }
+            let raw: unknown;
+            try { raw = await resp.json(); } catch { settleCacheable(false); return null; }
+            if (!raw || typeof raw !== 'object') { settleCacheable(true); return null; }
             const m = raw as Record<string, unknown>;
-            if (m.format !== 'canvas-studio-ocr-models-v1' || !Array.isArray(m.chunked)) return null;
+            if (m.format !== 'canvas-studio-ocr-models-v1' || !Array.isArray(m.chunked)) { settleCacheable(true); return null; }
             return { format: m.format, chunked: m.chunked.filter((s): s is string => typeof s === 'string') };
-        } catch { return null; }
+        } catch {
+            settleCacheable(false);
+            return null;
+        }
     })();
     indexCache = { url, promise };
+    // fetchImpl 同步抛错时异步体已在赋值前执行完毕，需补一次清理
+    if (cacheable === false) indexCache = null;
     return promise;
 }
 
@@ -86,15 +109,18 @@ export function chunkUrl(basePath: string, chunkName: string): string {
     return basePath.replace(/[^/]*$/, '') + chunkName;
 }
 
-/** 校验并拼接所有分片；长度不符时抛错 */
+/** 校验并拼接所有分片；长度不符时抛错；每片拷贝后立即释放引用以降低合并内存峰值 */
 export function concatArrayBuffers(parts: ArrayBuffer[], expectedSize: number): ArrayBuffer {
     const total = parts.reduce((sum, p) => sum + p.byteLength, 0);
     if (total !== expectedSize) throw new Error(`模型分片长度不符：期望 ${expectedSize} 字节，实际 ${total} 字节`);
     const out = new Uint8Array(expectedSize);
     let offset = 0;
-    for (const p of parts) {
+    for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
         out.set(new Uint8Array(p), offset);
         offset += p.byteLength;
+        // 释放已拷贝分片引用，避免 parts + merged 同时常驻
+        parts[i] = new ArrayBuffer(0);
     }
     return out.buffer;
 }
@@ -128,14 +154,66 @@ export async function fetchChunkedModel(opts: ChunkFetchOptions): Promise<ArrayB
     const parts = new Array<ArrayBuffer>(manifest.chunks.length);
     let next = 0;
     let loaded = 0;
+    let bytesDone = 0;
     const concurrency = Math.max(1, Math.min(opts.concurrency ?? 3, manifest.chunks.length));
+    const abortError = (): Error => {
+        const e = new Error('模型下载已取消');
+        e.name = 'AbortError';
+        return e;
+    };
+    const fetchChunk = async (idx: number): Promise<ArrayBuffer> => {
+        const url = opts.resolveUrl(chunkUrl(opts.basePath, manifest.chunks[idx]));
+        let lastErr: unknown = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            let retryable = true;
+            try {
+                if (opts.signal?.aborted) throw abortError();
+                const resp = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
+                if (!resp.ok || isHtmlResponse(resp)) {
+                    // 4xx（404/403 等）为确定性失败，不重试；5xx/429 视为瞬时错误短退避重试
+                    retryable = resp.status >= 500 || resp.status === 429;
+                    throw new Error(`模型分片 ${idx + 1}/${manifest.chunks.length} 下载失败`);
+                }
+                const body = resp.body;
+                if (body && typeof body.getReader === 'function') {
+                    const reader = body.getReader();
+                    const chunks: Uint8Array[] = [];
+                    let received = 0;
+                    for (;;) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        if (value) {
+                            chunks.push(value);
+                            received += value.byteLength;
+                            opts.onByteProgress?.(bytesDone + received, manifest.size);
+                        }
+                    }
+                    const mergedChunk = new Uint8Array(received);
+                    let off = 0;
+                    for (const c of chunks) { mergedChunk.set(c, off); off += c.byteLength; }
+                    if (received === 0) throw new Error(`模型分片 ${idx + 1}/${manifest.chunks.length} 为空`);
+                    bytesDone += received;
+                    opts.onByteProgress?.(bytesDone, manifest.size);
+                    return mergedChunk.buffer;
+                }
+                const buf = await resp.arrayBuffer();
+                if (buf.byteLength === 0) throw new Error(`模型分片 ${idx + 1}/${manifest.chunks.length} 为空`);
+                bytesDone += buf.byteLength;
+                opts.onByteProgress?.(bytesDone, manifest.size);
+                return buf;
+            } catch (err) {
+                lastErr = err;
+                if (opts.signal?.aborted) throw abortError();
+                if (!retryable || attempt >= 2) break;
+                await new Promise(r => setTimeout(r, 200 * (attempt + 1)));
+            }
+        }
+        throw lastErr instanceof Error ? lastErr : new Error(`模型分片 ${idx + 1}/${manifest.chunks.length} 下载失败`);
+    };
     const worker = async (): Promise<void> => {
         while (next < manifest.chunks.length) {
             const idx = next++;
-            const resp = await fetchFn(opts.resolveUrl(chunkUrl(opts.basePath, manifest.chunks[idx])));
-            if (!resp.ok || isHtmlResponse(resp)) throw new Error(`模型分片 ${idx + 1}/${manifest.chunks.length} 下载失败`);
-            const buf = await resp.arrayBuffer();
-            if (buf.byteLength === 0) throw new Error(`模型分片 ${idx + 1}/${manifest.chunks.length} 为空`);
+            const buf = await fetchChunk(idx);
             parts[idx] = buf;
             loaded++;
             opts.onProgress?.(loaded, manifest.chunks.length);
@@ -143,6 +221,7 @@ export async function fetchChunkedModel(opts: ChunkFetchOptions): Promise<ArrayB
     };
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
     const merged = concatArrayBuffers(parts, manifest.size);
+    parts.length = 0;
     const actual = await sha256Hex(merged);
     if (actual && actual !== manifest.sha256) throw new Error('模型分片 SHA-256 校验失败，请重试或挂载本地模型');
     return merged;
@@ -158,7 +237,10 @@ export async function chunkedModelExists(opts: ChunkFetchOptions): Promise<boole
         const checks = await Promise.all(manifest.chunks.map(async name => {
             const resp = await fetchFn(opts.resolveUrl(chunkUrl(opts.basePath, name)), { method: 'HEAD' });
             if (!resp.ok || isHtmlResponse(resp)) return false;
-            return Number(resp.headers.get('content-length') || '0') > 0;
+            const lenHeader = resp.headers.get('content-length');
+            // 缺失 Content-Length（gzip/br 传输或 CORS 未暴露）时不能直接判不存在；仅显式 '0' 判 false
+            if (lenHeader === null) return true;
+            return Number(lenHeader) > 0;
         }));
         return checks.every(Boolean);
     } catch { return false; }

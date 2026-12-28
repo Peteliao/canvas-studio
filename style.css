@@ -1209,6 +1209,10 @@ select:focus { border-color: var(--primary); }
 
 .qr-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .qr-seg-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.qr-seg-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.qr-gen-kind-seg { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
+.qr-box-barcode { border-color: #f59e0b !important; background: rgba(245, 158, 11, .12) !important; }
+.qr-box-barcode .qr-crop-box-label { background: #d97706; }
 .qr-logo-seg { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .qr-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; padding: 6px 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-2); font-size: 11px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: all var(--transition); }
 .qr-seg-btn:hover { color: var(--text); border-color: var(--border-strong); background: var(--bg-hover); }
@@ -1231,6 +1235,7 @@ select:focus { border-color: var(--primary); }
 .qr-engine-actual { color: var(--primary); }
 .qr-sub-box { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-surface-2); }
 .qr-insert-box { background: var(--primary-soft); border-color: var(--primary-ring); }
+.qr-photo-hint { padding: 6px 8px; border-radius: var(--radius-sm); background: rgba(247, 144, 9, .1); border: 1px solid rgba(247, 144, 9, .35); color: var(--text-2); font-size: 10px; line-height: 1.5; }
 .qr-custom-logo-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .qr-custom-logo-row .btn-secondary { padding: 5px 8px; font-size: 11px; }
 .qr-custom-logo-row .hint-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
@@ -1568,7 +1573,7 @@ select:focus { border-color: var(--primary); }
 .ocr-entity-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .ocr-entity-chip { cursor: pointer; font-size: 10px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-surface-2); color: var(--text); }
 .ocr-entity-chip b { color: var(--primary); }
-.ocr-out-tabs { display: flex; gap: 3px; margin-bottom: 5px; }
+.ocr-out-tabs { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 5px; }
 .ocr-output, .ocr-log {
     margin: 0; padding: 7px 9px; border-radius: var(--radius-sm); border: 1px solid var(--border);
     background: var(--bg-surface-2); color: var(--text); font-size: 11px; line-height: 1.5;
