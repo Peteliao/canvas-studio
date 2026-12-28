@@ -36,7 +36,7 @@ interface GenUiState {
 const genState: GenUiState = {
     text: QR_DEMO_URL, ec: 'M', style: 'blocks',
     color: '#1c2230', transparent: false, bgColor: '#ffffff',
-    margin: 24, size: 240, redrawFinders: false
+    margin: 24, size: 240, redrawFinders: true
 };
 
 const scanOpts: QrVectorizeOptions = { ...DEFAULT_VECTORIZE_OPTIONS, logoMode: 'vector', padding: 24, color: '#1c2230' };
@@ -113,6 +113,7 @@ export function openQrModal(opts: { initialTab?: QrTab } = {}): void {
     genState.ec = (sel('qrEc').value || 'M') as QrEcLevel;
     genState.color = inp('qrGenColor').value || genState.color;
     genState.bgColor = inp('qrGenBgColor').value || genState.bgColor;
+    genState.redrawFinders = checked('qrGenRedrawFinders');
 
     // 画布联动：打开前恰好选中一张 image 元素时，提供一键载入
     const picked = selectedEls();
