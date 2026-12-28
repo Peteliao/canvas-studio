@@ -893,8 +893,9 @@ export function findAllConcentricRingLocators(
             const innerR = Math.sqrt(dotArea / Math.PI);
             if (innerR > meanD * 0.68) continue;
 
-            // 48 条射线亚像素采集环内外边界 → Kåsa 最小二乘圆拟合
-            const inPts: { x: number; y: number }[] = [], outPts: { x: number; y: number }[] = [];
+            // 48 条射线亚像素采集环内外边界 → 中位数剔除缺口/粘连离群射线 → Kåsa 最小二乘圆拟合
+            const rawIn: number[] = [], rawOut: number[] = [];
+            const hitIn: (number | null)[] = [], hitOut: (number | null)[] = [];
             const N = 48;
             for (let k = 0; k < N; k++) {
                 const ang = (k / N) * Math.PI * 2;
@@ -902,17 +903,29 @@ export function findAllConcentricRingLocators(
                 let ri = -1, ro = -1;
                 const rStart = Math.max(innerR + 1.5, meanD * 0.55);
                 const rEnd = Math.min(w, meanD * 1.65);
-                for (let r = rStart; r <= rEnd; r += 0.35) {
+                for (let r = rStart; r <= rEnd; r += 0.3) {
                     const hit = sampleBilinear(field, w, h, cx0 + ca * r, cy0 + sa * r) >= thresh;
                     if (hit && ri === -1) ri = r;
                     else if (!hit && ri !== -1) { ro = r; break; }
                 }
                 if (ri > 0 && ro > ri && (ro - ri) < meanD * 0.62) {
-                    inPts.push({ x: cx0 + ca * ri, y: cy0 + sa * ri });
-                    outPts.push({ x: cx0 + ca * ro, y: cy0 + sa * ro });
-                }
+                    rawIn.push(ri); rawOut.push(ro);
+                    hitIn.push(ri); hitOut.push(ro);
+                } else { hitIn.push(null); hitOut.push(null); }
             }
-            if (inPts.length < 32 || outPts.length < 32) continue;
+            const minCount = 24;
+            if (rawIn.length < minCount || rawOut.length < minCount) continue;
+            const medIn = median(rawIn, meanD), medOut = median(rawOut, meanD);
+            const tol = Math.max(1.2, meanD * 0.14);
+            const inPts: { x: number; y: number }[] = [], outPts: { x: number; y: number }[] = [];
+            for (let k = 0; k < N; k++) {
+                const ri = hitIn[k], ro = hitOut[k];
+                if (ri === null || ro === null || Math.abs(ri - medIn) > tol || Math.abs(ro - medOut) > tol) continue;
+                const ang = (k / N) * Math.PI * 2;
+                inPts.push({ x: cx0 + Math.cos(ang) * ri, y: cy0 + Math.sin(ang) * ri });
+                outPts.push({ x: cx0 + Math.cos(ang) * ro, y: cy0 + Math.sin(ang) * ro });
+            }
+            if (inPts.length < minCount || outPts.length < minCount) continue;
             const fitIn = fitCircleLeastSquares(inPts);
             const fitOut = fitCircleLeastSquares(outPts);
             if (!fitIn || !fitOut) continue;
@@ -1368,9 +1381,35 @@ function downscaleRgba(data: ArrayLike<number>, w: number, h: number, dw: number
     return out;
 }
 
+/** 射线法兜底候选的圆度/中心点验证，避免彩色徽章或孤立弧线被误当作定位环 */
+function fallbackRayLocators(
+    field: Float32Array, w: number, h: number, cx: number, cy: number, outerR: number, thresh: number
+): LocatorInfo[] {
+    if (outerR < 8) return [];
+    const out: LocatorInfo[] = [];
+    for (const scale of [1, 0.88, 1.12]) {
+        for (const l of detectConcentricLocators(field, w, h, cx, cy, outerR * scale, Math.min(0.5, thresh))) {
+            let ringHit = 0, dotHit = 0;
+            for (let k = 0; k < 24; k++) {
+                const a = k / 24 * Math.PI * 2;
+                if (sampleBilinear(field, w, h, l.cx + Math.cos(a) * l.ringMidR, l.cy + Math.sin(a) * l.ringMidR) >= thresh) ringHit++;
+            }
+            const dotR = Math.max(0.8, l.innerR * 0.6);
+            for (let k = 0; k < 8; k++) {
+                const a = k / 8 * Math.PI * 2;
+                if (sampleBilinear(field, w, h, l.cx + Math.cos(a) * dotR, l.cy + Math.sin(a) * dotR) >= thresh) dotHit++;
+            }
+            if (ringHit < 17 || dotHit < 5) continue;
+            out.push({ ...l, ringOutR: l.ringMidR + l.ringStrokeW * 0.5, score: 0.55 });
+        }
+    }
+    return out;
+}
+
 /**
  * 在完整原图上同时检测所有常规二维码与太阳码（多码海报场景）：
- * 局部自适应阈值通道 + 全局颜色距离通道双路检测，按置信度去重后按阅读顺序（从上到下、从左到右）返回区域坐标。
+ * 小图先上采样至 512 保住细环，局部自适应阈值 + 全局颜色距离 + 柔和阈值 + 射线法兜底，
+ * 按置信度去重后按阅读顺序（从上到下、从左到右）返回区域坐标。
  */
 export function detectAllCodesPixels(
     data: ArrayLike<number>, width: number, height: number,
@@ -1378,9 +1417,10 @@ export function detectAllCodesPixels(
 ): DetectedCode[] {
     const fw = Math.max(1, Math.round(width)), fh = Math.max(1, Math.round(height));
     const maxDim = Math.max(256, opts?.maxDim ?? 1024);
-    const s = Math.min(1, maxDim / Math.max(fw, fh));
+    // 低分辨率截图（最长边 < 512）双线性上采样，检测完坐标再除回 s 映射至原图
+    const s = Math.max(fw, fh) < 512 ? 512 / Math.max(fw, fh) : Math.min(1, maxDim / Math.max(fw, fh));
     const dw = Math.max(1, Math.round(fw * s)), dh = Math.max(1, Math.round(fh * s));
-    const scaled: ArrayLike<number> = s < 1 ? downscaleRgba(data, fw, fh, dw, dh) : data;
+    const scaled: ArrayLike<number> = Math.abs(s - 1) < 1e-6 ? data : downscaleRgba(data, fw, fh, dw, dh);
 
     const adapt = buildAdaptiveFieldAndBin(scaled, dw, dh);
     const info = analyzePixels(scaled, dw, dh, !!opts?.invert);
@@ -1389,26 +1429,36 @@ export function detectAllCodesPixels(
     for (let i = 0; i < dw * dh; i++) globalBin[i] = info.field[i] >= thresh ? 1 : 0;
 
     const minRing = 14, maxRing = Math.min(dw, dh) * 0.28;
-    const wxLocs = mergeUniqueLocators(
+    let wxLocs = mergeUniqueLocators(
         findAllConcentricRingLocators(adapt.bin, adapt.field, dw, dh, 0.50, minRing, maxRing)
             .concat(findAllConcentricRingLocators(globalBin, info.field, dw, dh, thresh, minRing, maxRing))
     );
+    // 柔和阈值仅在主通道不足 3 个定位环时补跑，兼顾模糊细环召回与常规图性能
+    if (wxLocs.length < 3) {
+        wxLocs = mergeUniqueLocators(wxLocs
+            .concat(findAllConcentricRingLocators(adapt.bin, adapt.field, dw, dh, 0.38, minRing, maxRing)));
+    }
     const qrLocs = mergeUniqueLocators(
         findSquareFinderCandidates(adapt.bin, dw, dh)
             .concat(findSquareFinderCandidates(globalBin, dw, dh))
     );
+    // 射线法兜底仅用于疑似太阳码的低清/模糊图，避免对清晰常规二维码做昂贵的极坐标搜索
+    if (wxLocs.length < 3 && qrLocs.length < 3) {
+        wxLocs = mergeUniqueLocators(wxLocs
+            .concat(fallbackRayLocators(info.field, dw, dh, info.cx, info.cy, info.outerR, thresh))
+            .concat(fallbackRayLocators(adapt.field, dw, dh, info.cx, info.cy, info.outerR, 0.5)));
+    }
     const wxBoxes = groupRightAngleTriplets(wxLocs, true);
     const qrBoxes = groupRightAngleTriplets(qrLocs, false);
 
+    // 工作分辨率坐标下先去重，便于把 2D 码框与定位圆盘直接作为条码排除区
     const all = qrBoxes.concat(wxBoxes).map(b => {
-        const x0 = Math.max(0, Math.round(b.x / s)), y0 = Math.max(0, Math.round(b.y / s));
-        const x1 = Math.min(fw, Math.round((b.x + b.w) / s)), y1 = Math.min(fh, Math.round((b.y + b.h) / s));
+        const x0 = Math.max(0, Math.round(b.x)), y0 = Math.max(0, Math.round(b.y));
+        const x1 = Math.min(dw, Math.round(b.x + b.w)), y1 = Math.min(dh, Math.round(b.y + b.h));
         return {
-            type: b.type,
-            score: b.score || 0.5,
+            type: b.type, score: b.score || 0.5,
             x: x0, y: y0,
-            w: Math.max(10, x1 - x0),
-            h: Math.max(10, y1 - y0)
+            w: Math.max(10, x1 - x0), h: Math.max(10, y1 - y0)
         };
     }).sort((a, b) => b.score - a.score);
 
@@ -1421,19 +1471,29 @@ export function detectAllCodesPixels(
         });
         if (!overlap) dedup.push(box);
     }
-    // 一维条码结构张量检测（排除已命中的 2D 码框，避免重叠）
+    // 一维条码结构张量检测：排除已命中的 2D 码框与太阳码定位圆盘，杜绝环状放射误判
     const bars = detectBarcodeRegions(scaled, dw, dh, {
         invert: !!opts?.invert,
-        exclude: dedup.map(b => ({ x: b.x / s, y: b.y / s, w: b.w / s, h: b.h / s }))
+        exclude: dedup,
+        excludeCircles: wxLocs.map(l => ({
+            cx: l.cx, cy: l.cy,
+            r: Math.max(8, (l.maskR || (l.ringOutR || l.ringMidR) * 1.2) * 1.55)
+        }))
     }).map(b => ({
         type: 'barcode' as const, score: b.score,
         x: Math.round(b.x / s), y: Math.round(b.y / s),
         w: Math.max(10, Math.round(b.w / s)), h: Math.max(8, Math.round(b.h / s)),
         angle: b.angle
     }));
-    dedup.push(...bars);
-    dedup.sort((a, b) => (Math.abs(a.y - b.y) > 40 ? a.y - b.y : a.x - b.x));
-    return dedup;
+    const result = dedup.map(b => ({
+        type: b.type, score: b.score,
+        x: Math.max(0, Math.round(b.x / s)), y: Math.max(0, Math.round(b.y / s)),
+        w: Math.max(10, Math.min(fw, Math.round((b.x + b.w) / s)) - Math.max(0, Math.round(b.x / s))),
+        h: Math.max(10, Math.min(fh, Math.round((b.y + b.h) / s)) - Math.max(0, Math.round(b.y / s)))
+    }));
+    result.push(...bars);
+    result.sort((a, b) => (Math.abs(a.y - b.y) > 40 ? a.y - b.y : a.x - b.x));
+    return result;
 }
 
 /* -------------------- 太阳码：同心圆定位点与混合重建 -------------------- */

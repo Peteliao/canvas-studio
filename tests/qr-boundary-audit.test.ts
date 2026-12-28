@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import '../src/state';
 import { makeCurve, makeFill, validateProject, buildElement } from '../src/model';
-import { buildBarcodeScene } from '../src/barcode-core';
+import { buildBarcodeScene, type BarcodeFormat } from '../src/barcode-core';
 import { detectBarcodeRegions, vectorizeBarcodeRegion } from '../src/barcode-vectorize';
 import { qrSceneToSvg } from '../src/qr-core';
 import {
     analyzePixels, classifyAutoEngine, createSampleWxacodePixels, createTinyDotWxacodePixels,
-    snapRayGrid, translateQrPrimitives, vectorizeImage, vectorizeCenterLogoCircle
+    detectAllCodesPixels, snapRayGrid, translateQrPrimitives, vectorizeImage, vectorizeCenterLogoCircle
 } from '../src/qr-vectorize';
 import { gradientDefMarkup } from '../src/style';
 
@@ -37,9 +37,9 @@ function makeRoundCode(K: number): { data: Uint8ClampedArray; width: number; hei
     return { data: rgba, width: size, height: size };
 }
 
-/** 光栅化 EAN-13，可选旋转 90° 与是否保留静区 */
-function makeBarcodeRgba(value: string, angleDeg = 0, quiet = true, X = 3, barH = 80) {
-    const built = buildBarcodeScene({ format: 'EAN-13', value, showText: false, quietZoneModules: 10 });
+/** 光栅化 EAN-13 / Code 128，可选旋转 90° 与是否保留静区 */
+function makeBarcodeRgba(value: string, angleDeg = 0, quiet = true, X = 3, barH = 80, format: BarcodeFormat = 'EAN-13') {
+    const built = buildBarcodeScene({ format, value, showText: false, quietZoneModules: 10 });
     const bits = quiet ? built.bits : built.bits.slice(10, -10);
     const pad = quiet ? 16 : 0, hriH = 14;
     const W = Math.ceil(bits.length * X) + pad * 2, H = barH + hriH + pad * 2;
@@ -67,6 +67,85 @@ function makeBarcodeRgba(value: string, angleDeg = 0, quiet = true, X = 3, barH 
         const i = (y * outW + x) * 4; rgba[i] = v; rgba[i + 1] = v; rgba[i + 2] = v; rgba[i + 3] = 255;
     }
     return { data: rgba, width: outW, height: outH };
+}
+
+/** 合成低清模糊小圆点太阳码：512 示例缩至 260×194（盘径约 150px）+ 金色中心 Logo + 亮绿色 4:30 S 徽章 + 轻微高斯模糊 */
+function makeLowResBlurryWxacode(): { data: Uint8ClampedArray; width: number; height: number; cx: number; cy: number; discR: number } {
+    const src = createTinyDotWxacodePixels('classic');
+    const W = 260, H = 194, cx = 172, cy = 107, discR = 75;
+    const scale = discR / (src.width * 0.4375);
+    const rgba = new Uint8ClampedArray(W * H * 4).fill(255);
+    const blend = (x: number, y: number, r: number, g: number, b: number, a: number) => {
+        if (x < 0 || x >= W || y < 0 || y >= H || a <= 0) return;
+        const i = (Math.round(y) * W + Math.round(x)) * 4;
+        rgba[i] = Math.round(rgba[i] * (1 - a) + r * a);
+        rgba[i + 1] = Math.round(rgba[i + 1] * (1 - a) + g * a);
+        rgba[i + 2] = Math.round(rgba[i + 2] * (1 - a) + b * a);
+    };
+    const disc = (x: number, y: number, rad: number, rgb: [number, number, number]) => {
+        for (let yy = Math.floor(y - rad - 1); yy <= Math.ceil(y + rad + 1); yy++) {
+            for (let xx = Math.floor(x - rad - 1); xx <= Math.ceil(x + rad + 1); xx++) {
+                const a = Math.max(0, Math.min(1, rad + 0.5 - Math.hypot(xx + 0.5 - x, yy + 0.5 - y)));
+                blend(xx, yy, rgb[0], rgb[1], rgb[2], a);
+            }
+        }
+    };
+    const sampleSrc = (sx: number, sy: number): [number, number, number] => {
+        const x0 = Math.max(0, Math.min(src.width - 1, Math.floor(sx)));
+        const y0 = Math.max(0, Math.min(src.height - 1, Math.floor(sy)));
+        const x1 = Math.min(src.width - 1, x0 + 1), y1 = Math.min(src.height - 1, y0 + 1);
+        const fx = sx - x0, fy = sy - y0;
+        const i00 = (y0 * src.width + x0) * 4, i10 = (y0 * src.width + x1) * 4;
+        const i01 = (y1 * src.width + x0) * 4, i11 = (y1 * src.width + x1) * 4;
+        const c = (k: number) => (src.data[i00 + k] * (1 - fx) + src.data[i10 + k] * fx) * (1 - fy) +
+            (src.data[i01 + k] * (1 - fx) + src.data[i11 + k] * fx) * fy;
+        return [c(0), c(1), c(2)];
+    };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const [r, g, b] = sampleSrc(src.width / 2 + (x - cx) / scale, src.height / 2 + (y - cy) / scale);
+        const i = (y * W + x) * 4;
+        rgba[i] = Math.round(r); rgba[i + 1] = Math.round(g); rgba[i + 2] = Math.round(b); rgba[i + 3] = 255;
+    }
+    // 金黄色圆形中心 Logo（与原图截图一致，在颜色距离场中为墨量）
+    disc(cx, cy, 23, [232, 182, 92]);
+    disc(cx, cy, 20, [238, 192, 108]);
+    // 4:30 绿色圆形徽章 + 白色 S 曲线
+    const bx = cx + Math.cos(Math.PI / 4) * discR * 0.8, by = cy + Math.sin(Math.PI / 4) * discR * 0.8;
+    disc(bx, by, 10, [7, 193, 96]);
+    for (let s = 1; s <= 16; s++) {
+        const t = s / 16;
+        const py = by - 6 + 12 * t, px = bx + Math.sin(t * Math.PI * 2) * 3.2;
+        disc(px, py, 1.3, [255, 255, 255]);
+    }
+    // 模拟 JPEG 压缩后的轻微高斯模糊（3-tap 可分离卷积）
+    const tmp = new Uint8ClampedArray(rgba);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        for (let c = 0; c < 3; c++) {
+            const l = tmp[(y * W + Math.max(0, x - 1)) * 4 + c];
+            const m = tmp[i + c];
+            const r = tmp[(y * W + Math.min(W - 1, x + 1)) * 4 + c];
+            rgba[i + c] = Math.round(l * 0.25 + m * 0.5 + r * 0.25);
+        }
+    }
+    tmp.set(rgba);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        for (let c = 0; c < 3; c++) {
+            const u = tmp[(Math.max(0, y - 1) * W + x) * 4 + c];
+            const m = tmp[i + c];
+            const d = tmp[(Math.min(H - 1, y + 1) * W + x) * 4 + c];
+            rgba[i + c] = Math.round(u * 0.25 + m * 0.5 + d * 0.25);
+        }
+    }
+    return { data: rgba, width: W, height: H, cx, cy, discR };
+}
+
+/** 从 RGBA 原图裁出指定矩形（用于模拟截断的放射短线/点阵切片） */
+function cropRgba(src: Uint8ClampedArray, sw: number, x0: number, y0: number, w: number, h: number): Uint8ClampedArray {
+    const out = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) out.set(src.subarray(((y0 + y) * sw + x0) * 4, ((y0 + y) * sw + x0 + w) * 4), y * w * 4);
+    return out;
 }
 
 describe('边界审计回归', () => {
@@ -125,6 +204,40 @@ describe('边界审计回归', () => {
         expect(rVert.engine).toBe('decode');
         expect(rVert.value).toBe('590123412345');
     });
+
+    it('低清模糊小圆点太阳码（260×194 + 金色 Logo + 绿色 4:30 S 徽章）不产生条形码假框且完整检出 1 个太阳码', () => {
+        const px = makeLowResBlurryWxacode();
+        const codes = detectAllCodesPixels(px.data, px.width, px.height);
+        expect(codes.filter(c => c.type === 'barcode')).toEqual([]);
+        const wx = codes.filter(c => c.type === 'wxacode');
+        expect(wx).toHaveLength(1);
+        const box = wx[0];
+        expect(box.x).toBeLessThan(px.cx - px.discR * 0.85);
+        expect(box.x + box.w).toBeGreaterThan(px.cx + px.discR * 0.85);
+        expect(box.y).toBeLessThan(px.cy - px.discR * 0.85);
+        expect(box.y + box.h).toBeGreaterThan(px.cy + px.discR * 0.85);
+        // 局部放射短线 / 点阵截断切片（模拟误报框 77×39 与 31×61）必须被一维条纹校验拒绝
+        for (const [x, y, w, h] of [[136, 37, 77, 39], [102, 80, 31, 61], [206, 82, 35, 64]]) {
+            expect(detectBarcodeRegions(cropRgba(px.data, px.width, x, y, w, h), w, h)).toEqual([]);
+        }
+    }, 30000);
+
+    it('水平 / 90° 竖放 / 紧裁剪 Code 128 与 EAN-13 均保持检出并精确解码', () => {
+        const c128 = makeBarcodeRgba('Hello-128', 0, false, 3, 80, 'CODE-128');
+        const tight = vectorizeBarcodeRegion(c128.data, c128.width, c128.height,
+            { x: 0, y: 0, w: c128.width, h: c128.height }, { angle: 0 });
+        expect(tight.engine).toBe('decode');
+        expect(tight.format).toBe('CODE-128');
+        expect(tight.value).toBe('Hello-128');
+
+        const vert = makeBarcodeRgba('Hello-128', 90, true, 3, 80, 'CODE-128');
+        const regions = detectBarcodeRegions(vert.data, vert.width, vert.height);
+        expect(regions.some(r => r.type === 'barcode' && Math.abs((r.angle || 0) - 90) < 3)).toBe(true);
+        const box = regions.find(r => r.type === 'barcode')!;
+        const res = vectorizeBarcodeRegion(vert.data, vert.width, vert.height, box, { angle: box.angle });
+        expect(res.engine).toBe('decode');
+        expect(res.value).toBe('Hello-128');
+    }, 30000);
 
     it('原生 text 与径向渐变 / Curve.fillRule 在保存读取与 undo/redo JSON 往返中完整保留', () => {
         const b = buildBarcodeScene({ format: 'EAN-13', value: '590123412345', showText: true });

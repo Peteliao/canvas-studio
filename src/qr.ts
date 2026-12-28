@@ -22,7 +22,7 @@ import {
     QR_DEMO_URL, buildQrScene, isQrGradient, isQrRadialGradient, qrMatrix, qrSceneToSvg, qrSvgMarkup, withXmlDeclaration
 } from './qr-core';
 import {
-    DEFAULT_VECTORIZE_OPTIONS, DetectedCode, PixelImage, QrImageInfo, QrVectorizeOptions, QrVectorizeResult,
+    DEFAULT_VECTORIZE_OPTIONS, DetectedCode, PixelImage, QrImageInfo, QrVectorizeOptions, QrVectorizeResult, VectorEngine,
     analyzePixels, classifyAutoEngine, computeLogoWorkArgs, createSamplePosterPixels,
     createSampleWxacodePixels, createTinyDotWxacodePixels, detectAllCodesPixels,
     rasterizeQrMatrix, vectorizeCenterLogoCircle, vectorizeImage
@@ -476,6 +476,20 @@ export function setQrEngine(engine: string): void {
     scanOpts.logoRadiusPct = isQr ? scanOpts.qrLogoRadiusPct : scanOpts.wxaLogoRadiusPct;
     syncSeg('qrEngineSeg', 'data-engine', ok);
     syncScanUiFromState();
+    // 自动框出的错类型小框（如 77×39 假条形码）在手动切到太阳码/二维码时切回整张原图重识别
+    if ((ok === 'qr' || ok === 'parametric') && activeCodeIdx >= 0 && fullCanvas.width && fullCanvas.height) {
+        const box = detectedCodes[activeCodeIdx];
+        const want = ok === 'qr' ? 'qr' : 'wxacode';
+        if (box && box.type !== want) {
+            activeCodeIdx = -1;
+            const roi = $opt('qrCropRoi'); if (roi) roi.style.display = 'none';
+            applyRoi(0, 0, fullCanvas.width, fullCanvas.height, ok);
+            renderDetectedList();
+            renderCropStage();
+            toast('当前框选类型与所选引擎不符，已切回整张原图重新识别', 'success');
+            return;
+        }
+    }
     if (sourceInfo) runScan();
 }
 
@@ -688,6 +702,14 @@ export function qrUseSample(kind: string): void {
     if (kind !== 'poster') toast(`已载入「${label}」并自动识别`, 'success');
 }
 
+/** 引擎专属参数组按当前/实际引擎互斥显隐：QR 显示常规码参数、太阳码显示专属参数、条码/纯曲线均隐藏 */
+function syncEngineOptionBoxes(effective: VectorEngine): void {
+    const current = scanOpts.engine === 'auto' ? effective : scanOpts.engine;
+    const qrOpts = $opt('qrScanQrOpts'), wxaOpts = $opt('qrScanWxaOpts');
+    if (qrOpts) qrOpts.style.display = current === 'qr' ? '' : 'none';
+    if (wxaOpts) wxaOpts.style.display = current === 'parametric' ? '' : 'none';
+}
+
 /** 同步识码相关 UI 控件到 scanOpts（不触发重算，供内部切换 ROI / 示例时调用） */
 function syncScanUiFromState(): void {
     syncSeg('qrEngineSeg', 'data-engine', scanOpts.engine);
@@ -696,6 +718,7 @@ function syncScanUiFromState(): void {
     $('qrLogoRadiusRow').style.display = scanOpts.logoMode === 'none' ? 'none' : '';
     inp('qrLogoRadius').value = String(scanOpts.logoRadiusPct);
     $('qrLogoRadiusVal').textContent = scanOpts.logoRadiusPct + '%';
+    syncEngineOptionBoxes(scanOpts.engine);
     syncTransparentRows();
 }
 
@@ -870,7 +893,7 @@ export function qrRescan(): void {
         renderDetectedList();
         applyRoi(0, 0, fullCanvas.width, fullCanvas.height, 'auto');
         renderCropStage();
-        toast('未检测到独立码区域，已使用整张原图识别', 'error');
+        toast('未检出清晰多码框，已按整张原图识别', 'success');
     }
 }
 
@@ -922,6 +945,7 @@ function setSourceDrawable(drawable: HTMLImageElement | HTMLCanvasElement, _name
         activeCodeIdx = -1;
         renderDetectedList();
         applyRoi(0, 0, fw, fh, null);
+        toast('未检出清晰多码框，已按整张原图识别', 'success');
     }
     if (viewMode === 'crop') renderCropStage();
 }
@@ -1064,8 +1088,8 @@ function runScan(): void {
         ? `自动识别为：${engineLabel}（结构特征优先 · 角落填充 ${(info.cornerFill * 100).toFixed(0)}%）`
         : `当前引擎：${engineLabel}`;
 
-    // 常规码参数组仅在 QR 引擎生效时展示
-    $('qrScanQrOpts').style.display = res.engineUsed === 'qr' ? '' : 'none';
+    // 引擎专属参数组按当前/实际引擎互斥展示
+    syncEngineOptionBoxes(res.engineUsed);
     $('qrHeavyWarn').style.display = res.primitiveCount > 400 ? '' : 'none';
     if (res.primitiveCount > 400) {
         $('qrHeavyText').textContent = `当前识别出 ${res.primitiveCount} 个独立图元，插入画布将生成较多图层。可切换为连通块 / 合并轮廓，或直接插入：`;

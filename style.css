@@ -1180,6 +1180,9 @@ select:focus { border-color: var(--primary); }
 }
 
 /* ==================== 二维码工具工作台（生成 + 图片识码转矢量） ==================== */
+/* 识码弹窗需盖过画布选中浮动工具条（z-index 20001/20002），toast 仍保持在弹窗之上 */
+#qrModal.modal { z-index: 30010; }
+.toast { z-index: 30020; }
 .modal-content.qr-studio-modal { width: 1080px; max-width: 96vw; max-height: 92vh; padding: 16px 18px; gap: 12px; overflow: hidden; }
 .qr-studio-modal .field-input, .qr-studio-modal select, .qr-studio-modal textarea { color: var(--text); font-family: inherit; background: var(--bg-surface-2); }
 .qr-studio-modal .btn-primary, .qr-studio-modal .btn-secondary { width: auto; white-space: nowrap; flex-shrink: 0; }
@@ -1229,8 +1232,9 @@ select:focus { border-color: var(--primary); }
 .qr-btn-row { display: flex; gap: 8px; }
 .qr-flex-btn { flex: 1; }
 #qrLoadSelectedBtn.qr-highlight { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-ring); }
-.qr-sample-row { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--text-3); }
-.qr-sample-row button { border: 1px solid var(--border); background: var(--bg-surface-2); color: var(--text-2); border-radius: 4px; font-size: 10px; padding: 2px 8px; cursor: pointer; }
+.qr-sample-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 10px; color: var(--text-3); }
+.qr-sample-row > span { white-space: nowrap; flex-shrink: 0; }
+.qr-sample-row button { border: 1px solid var(--border); background: var(--bg-surface-2); color: var(--text-2); border-radius: 4px; font-size: 10px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
 .qr-sample-row button:hover { color: var(--primary); border-color: var(--primary-ring); }
 .qr-engine-actual { color: var(--primary); }
 .qr-sub-box { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-surface-2); }

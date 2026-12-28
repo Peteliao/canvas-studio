@@ -64,6 +64,121 @@ export function sampleGray(gray: Float32Array, w: number, h: number, x: number, 
         (gray[i00 + (y1 - y0) * w] * (1 - fx) + gray[i00 + (y1 - y0) * w + (x1 - x0)] * fx) * fy;
 }
 
+/** 一维条纹波形统计：跳变数、逐行一致性、相邻行归一化互相关与估算模块跨度 */
+export interface StripeWaveformStats {
+    transitions: number;
+    stability: number;
+    cv: number;
+    ncc: number;
+    spanOverX: number;
+    ok: boolean;
+    strict: boolean;
+}
+
+/** 在旋平（或按结构张量倾角校正）的候选条纹带内沿条纹方向均匀采样 9 条扫描线做硬性一维波形校验 */
+export function analyzeStripeWaveform(
+    gray: Float32Array, w: number, h: number, box: Box, angleRad = 0
+): StripeWaveformStats {
+    const cx = box.x + box.w * 0.5, cy = box.y + box.h * 0.5;
+    const ca = Math.cos(angleRad), sa = Math.sin(angleRad);
+    // 法向（条纹变化方向）与切向（条纹延伸方向）
+    const span = Math.abs(ca) * box.w + Math.abs(sa) * box.h;
+    const height = Math.abs(sa) * box.w + Math.abs(ca) * box.h;
+    const n = Math.max(8, Math.min(2048, Math.round(span)));
+    const lines: number[][] = [];
+    const counts: number[] = [];
+    let bestLine: number[] = [];
+    for (let k = 0; k < 9; k++) {
+        const t = (0.2 + 0.6 * k / 8 - 0.5) * height;
+        const line = new Array<number>(n);
+        for (let i = 0; i < n; i++) {
+            const u = (i / (n - 1) - 0.5) * span;
+            line[i] = sampleGray(gray, w, h, cx - sa * t + ca * u, cy + ca * t + sa * u);
+        }
+        lines.push(line);
+        const mean = line.reduce((a, c) => a + c, 0) / n;
+        let tr = 0;
+        for (let i = 1; i < n; i++) if ((line[i - 1] < mean) !== (line[i] < mean)) tr++;
+        counts.push(tr);
+        if (!bestLine.length || Math.abs(tr - median(counts, tr)) <= 1) bestLine = line;
+    }
+    const medT = median(counts, 0);
+    const avgT = counts.reduce((a, c) => a + c, 0) / counts.length;
+    const cv = avgT > 0 ? Math.sqrt(counts.reduce((s, c) => s + (c - avgT) ** 2, 0) / counts.length) / avgT : 1;
+    const stability = counts.filter(c => Math.abs(c - medT) <= 0.25 * medT).length / counts.length;
+
+    const centered = lines.map(line => {
+        const m = line.reduce((a, c) => a + c, 0) / n;
+        return line.map(v => v - m);
+    });
+    const nccs: number[] = [];
+    for (let k = 1; k < centered.length; k++) {
+        const a = centered[k - 1], b = centered[k];
+        let dot = 0, ea = 0, eb = 0;
+        for (let i = 0; i < n; i++) { dot += a[i] * b[i]; ea += a[i] * a[i]; eb += b[i] * b[i]; }
+        nccs.push(ea > 1e-6 && eb > 1e-6 ? dot / Math.sqrt(ea * eb) : 0);
+    }
+    const ncc = median(nccs, 0);
+    const runs: number[] = [];
+    const bm = bestLine.reduce((a, c) => a + c, 0) / n;
+    let cur = bestLine[0] < bm, len = 0;
+    for (let i = 0; i < n; i++) {
+        const dark = bestLine[i] < bm;
+        if (dark === cur) len++;
+        else { runs.push(len); cur = dark; len = 1; }
+    }
+    if (len) runs.push(len);
+    const X = runs.length ? Math.max(0.4, fitModuleWidthAndInkSpread(runs).X) : 1;
+    const spanOverX = span / X;
+    const base = medT >= 18 && stability >= 0.70 && cv <= 0.25 && spanOverX >= 22;
+    return {
+        transitions: medT, stability, cv, ncc, spanOverX,
+        ok: base && ncc >= 0.72,
+        strict: base && ncc >= 0.80
+    };
+}
+
+/** 局部旋平 + 条纹带剥离 + 多扫描线一致性校验，避免倾斜/文字行污染波形统计 */
+export function rectifyStripeWaveform(
+    gray: Float32Array, w: number, h: number,
+    x0: number, y0: number, x1: number, y1: number,
+    vertical: boolean, thetaRad: number
+): { band: StripeBand; stats: StripeWaveformStats } {
+    const m = 4;
+    const lx0 = Math.max(0, x0 - m), ly0 = Math.max(0, y0 - m);
+    const lx1 = Math.min(w - 1, x1 + m), ly1 = Math.min(h - 1, y1 + m);
+    const lw = lx1 - lx0 + 1, lh = ly1 - ly0 + 1;
+    const local = new Float32Array(lw * lh);
+    for (let y = 0; y < lh; y++) local.set(gray.subarray((ly0 + y) * w + lx0, (ly0 + y) * w + lx1 + 1), y * lw);
+    let src: { data: Float32Array; w: number; h: number } = { data: local, w: lw, h: lh };
+    let box = { x: x0 - lx0, y: y0 - ly0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    let theta = thetaRad % Math.PI;
+    if (theta > Math.PI / 2) theta -= Math.PI;
+    if (theta < -Math.PI / 2) theta += Math.PI;
+    if (vertical) {
+        const cw = theta < 0;
+        src = rotateGray90(src.data, src.w, src.h, cw);
+        box = transformBox90(box, lw, lh, cw);
+        theta = cw ? theta + Math.PI / 2 : theta - Math.PI / 2;
+    }
+    // 结构张量角有 π 歧义且区域平均可能被边缘污染，旋平角限制在 ±24° 内避免 tan 爆炸
+    theta = clamp(theta, -0.42, 0.42);
+    let rot = rotateCrop(src.data, src.w, src.h, box, -theta * 180 / Math.PI);
+    let band = findStripeBand(rot);
+    let stats = analyzeStripeWaveform(rot.data, rot.w, rot.h,
+        { x: 0, y: band.y0, w: rot.w, h: Math.max(1, band.y1 - band.y0 + 1) }, 0);
+    // 结构张量区域平均倾角可能偏离真实条纹角（竖放/边缘文字污染）→ 仅在疑似真条码时精修倾角
+    if (!stats.ok && band.transitions >= 18 && stats.ncc >= 0.45) {
+        const fine = refineAngle(src.data, src.w, src.h, box, -theta * 180 / Math.PI, 22);
+        const rot2 = rotateCrop(src.data, src.w, src.h, box, fine);
+        const band2 = findStripeBand(rot2);
+        const stats2 = analyzeStripeWaveform(rot2.data, rot2.w, rot2.h,
+            { x: 0, y: band2.y0, w: rot2.w, h: Math.max(1, band2.y1 - band2.y0 + 1) }, 0);
+        if (stats2.ncc > stats.ncc || stats2.ok) { rot = rot2; band = band2; stats = stats2; }
+    }
+    return { band, stats };
+}
+
 /* -------------------- 阶段 1：Sobel 结构张量多码检测 -------------------- */
 
 /** 局部方向相干度 C = √((Gxx-Gyy)² + 4Gxy²) / (Gxx+Gyy) 与条纹法向角 θ = 0.5·atan2(2Gxy, Gxx-Gyy) */
@@ -116,7 +231,7 @@ export function stripeStructureTensor(gray: Float32Array, w: number, h: number, 
 /** 沿条纹法向盒式闭运算把相邻竖条连成矩形块，再按宽高比 / 跳变次数 / 与 2D 码框重叠过滤 */
 export function detectBarcodeRegions(
     data: ArrayLike<number>, w: number, h: number,
-    opts?: { invert?: boolean; exclude?: readonly Box[]; maxDim?: number }
+    opts?: { invert?: boolean; exclude?: readonly Box[]; excludeCircles?: readonly { cx: number; cy: number; r: number }[]; maxDim?: number }
 ): BarcodeRegion[] {
     const maxDim = Math.max(256, opts?.maxDim ?? 1024);
     const s = Math.min(1, maxDim / Math.max(w, h));
@@ -175,6 +290,10 @@ export function detectBarcodeRegions(
             let transitions = 0;
             for (let k = 1; k < vals.length; k++) if ((vals[k - 1] < mean) !== (vals[k] < mean)) transitions++;
             if (transitions < 6) continue;
+            // 硬性一维条纹校验：旋平后纯净条纹带内跳变数、模块跨度与 9 条扫描线一致性 / 归一化互相关
+            const avgAng = angSum / area;
+            const { stats: wave } = rectifyStripeWaveform(gray, dw, dh, x0, y0, x1, y1, vertical, avgAng);
+            if (!wave.ok) continue;
             const box = { x: Math.round(x0 / s), y: Math.round(y0 / s), w: Math.round(bw / s), h: Math.round(bh / s) };
             const overlap = (opts?.exclude || []).some(e => {
                 const ix = Math.max(0, Math.min(e.x + e.w, box.x + box.w) - Math.max(e.x, box.x));
@@ -182,9 +301,16 @@ export function detectBarcodeRegions(
                 return ix * iy > 0.35 * Math.min(e.w * e.h, box.w * box.h);
             });
             if (overlap) continue;
+            // 太阳码圆环定位点圆盘反制：落入任一已检出码圆盘内或大幅重叠的条纹块直接丢弃
+            const inDisc = (opts?.excludeCircles || []).some(c => {
+                const dx = Math.max(box.x - c.cx, 0, c.cx - (box.x + box.w));
+                const dy = Math.max(box.y - c.cy, 0, c.cy - (box.y + box.h));
+                return Math.hypot(dx, dy) < c.r || Math.hypot(box.x + box.w / 2 - c.cx, box.y + box.h / 2 - c.cy) < c.r + 0.25 * Math.min(box.w, box.h);
+            });
+            if (inDisc) continue;
             regions.push({
-                type: 'barcode', score: (cohSum / area) * Math.min(2, transitions / 30),
-                ...box, angle: vertical ? 90 : angSum / area * 180 / Math.PI
+                type: 'barcode', score: (cohSum / area) * Math.min(2, wave.transitions / 30) * (0.65 + 0.35 * wave.ncc),
+                ...box, angle: vertical ? 90 : avgAng * 180 / Math.PI
             });
         }
     }
@@ -194,7 +320,7 @@ export function detectBarcodeRegions(
 /* -------------------- 阶段 2：倾角精修、拉水平与条纹带剥离 -------------------- */
 
 export function rotateCrop(gray: Float32Array, w: number, h: number, box: Box, angleDeg: number): { data: Float32Array; w: number; h: number } {
-    const pad = Math.ceil(Math.abs(Math.tan(angleDeg * Math.PI / 180)) * box.h) + 8;
+    const pad = Math.min(box.w + box.h + 8, Math.ceil(Math.abs(Math.tan(angleDeg * Math.PI / 180)) * box.h) + 8);
     const rw = box.w + pad * 2, rh = box.h + pad * 2;
     const out = new Float32Array(rw * rh);
     const rad = angleDeg * Math.PI / 180, ca = Math.cos(rad), sa = Math.sin(rad);
@@ -225,10 +351,11 @@ function verticalProjectionSharpness(rot: { data: Float32Array; w: number; h: nu
 }
 
 /** 在 ±15° 内以垂直投影边缘锐度精修倾角至 < 0.2° */
-export function refineAngle(gray: Float32Array, w: number, h: number, box: Box, initialAngle = 0): number {
-    const center = clamp(initialAngle, -15, 15);
+export function refineAngle(gray: Float32Array, w: number, h: number, box: Box, initialAngle = 0, searchDeg = 15): number {
+    const range = Math.max(5, searchDeg);
+    const center = clamp(initialAngle, -range, range);
     let best = center, bestScore = -1;
-    for (let a = -15; a <= 15; a += 1.5) {
+    for (let a = -range; a <= range; a += 1.5) {
         const sc = verticalProjectionSharpness(rotateCrop(gray, w, h, box, a));
         if (sc > bestScore) { bestScore = sc; best = a; }
     }
@@ -393,14 +520,14 @@ function decodeCode128(bits: string): { format: BarcodeFormat; value: string; ch
         if (v === undefined) return null;
         symbols.unshift(v);
         if (v === 103 || v === 104 || v === 105) {
-            const check = symbols[symbols.length - 2];
+            const check = symbols[symbols.length - 1];
             let sum = symbols[0];
-            for (let k = 1; k < symbols.length - 2; k++) sum += symbols[k] * k;
+            for (let k = 1; k < symbols.length - 1; k++) sum += symbols[k] * k;
             if (sum % 103 !== check) return null;
-            // 解码符号为文本
+            // 解码符号为文本（末尾最后一个符号为 Mod-103 校验符）
             let set = symbols[0] === 103 ? 'A' : symbols[0] === 104 ? 'B' : 'C';
             let text = '';
-            for (let k = 1; k < symbols.length - 2; k++) {
+            for (let k = 1; k < symbols.length - 1; k++) {
                 const v2 = symbols[k];
                 if (v2 === 99) { set = 'C'; continue; }
                 if (v2 === 100) { set = 'B'; continue; }
@@ -502,8 +629,10 @@ function runStraightPipeline(
             detail: `精确解码 ${decoded.format} · 倾角 ${angle.toFixed(2)}° · ${built.barsCount} 根矢量黑条`
         };
     }
-    // 引擎 B：未知制式或局部破损 → (X, δ) 量化兜底
+    // 引擎 B：未知制式兜底必须满足更严格的一维直条约束，拒绝太阳码射线/点阵等伪条纹
     const fit = fitModuleWidthAndInkSpread(runs);
+    const wave = analyzeStripeWaveform(rot.data, rot.w, rot.h, { x: 0, y: band.y0, w: rot.w, h: band.y1 - band.y0 + 1 }, 0);
+    if (!wave.strict || fit.rmse / fit.X > 0.14) return null;
     const bwr = clamp(fit.delta / fit.X, 0, 0.15);
     const primitives: QrPrimitive[] = [];
     const quiet = 10;
