@@ -70,7 +70,7 @@ function makeBarcodeRgba(value: string, angleDeg = 0, quiet = true, X = 3, barH 
 }
 
 /** 合成低清模糊小圆点太阳码：512 示例缩至 260×194（盘径约 150px）+ 金色中心 Logo + 亮绿色 4:30 S 徽章 + 轻微高斯模糊 */
-function makeLowResBlurryWxacode(): { data: Uint8ClampedArray; width: number; height: number; cx: number; cy: number; discR: number } {
+function makeLowResBlurryWxacode(gradientLogo = false): { data: Uint8ClampedArray; width: number; height: number; cx: number; cy: number; discR: number } {
     const src = createTinyDotWxacodePixels('classic');
     const W = 260, H = 194, cx = 172, cy = 107, discR = 75;
     const scale = discR / (src.width * 0.4375);
@@ -106,9 +106,27 @@ function makeLowResBlurryWxacode(): { data: Uint8ClampedArray; width: number; he
         const i = (y * W + x) * 4;
         rgba[i] = Math.round(r); rgba[i + 1] = Math.round(g); rgba[i + 2] = Math.round(b); rgba[i + 3] = 255;
     }
-    // 金黄色圆形中心 Logo（与原图截图一致，在颜色距离场中为墨量）
-    disc(cx, cy, 23, [232, 182, 92]);
-    disc(cx, cy, 20, [238, 192, 108]);
+    // 金黄色圆形中心 Logo（与原图截图一致，在颜色距离场中为墨量）；可选上浅下深渐变
+    if (gradientLogo) {
+        const logoRad = 30;
+        for (let yy = Math.floor(cy - logoRad - 1); yy <= Math.ceil(cy + logoRad + 1); yy++) {
+            for (let xx = Math.floor(cx - logoRad - 1); xx <= Math.ceil(cx + logoRad + 1); xx++) {
+                const d = Math.hypot(xx + 0.5 - cx, yy + 0.5 - cy);
+                const a = Math.max(0, Math.min(1, logoRad + 0.5 - d));
+                if (a <= 0) continue;
+                const t = Math.max(0, Math.min(1, (yy - (cy - logoRad)) / (logoRad * 2)));
+                blend(xx, yy, 247 - 26 * t, 228 - 52 * t, 175 - 62 * t, a);
+            }
+        }
+        // 全 12 扇区均匀分布的内层小圆点，模拟真实紧留白环
+        for (let i = 0; i < 36; i++) {
+            const a = i * Math.PI * 2 / 36;
+            disc(cx + Math.cos(a) * 33.2, cy + Math.sin(a) * 33.2, 1.5, [17, 24, 39]);
+        }
+    } else {
+        disc(cx, cy, 23, [232, 182, 92]);
+        disc(cx, cy, 20, [238, 192, 108]);
+    }
     // 4:30 绿色圆形徽章 + 白色 S 曲线
     const bx = cx + Math.cos(Math.PI / 4) * discR * 0.8, by = cy + Math.sin(Math.PI / 4) * discR * 0.8;
     disc(bx, by, 10, [7, 193, 96]);
@@ -390,6 +408,42 @@ describe('边界审计回归', () => {
         const [ar, ag, ab] = [1, 3, 5].map(i => parseInt(res.autoColorHex.slice(i, i + 2), 16));
         expect(ag - ar).toBeLessThan(20);
         expect(ag - ab).toBeLessThan(20);
+    }, 90000);
+
+    it('上浅下深渐变金圈 + 绿色 4:30 徽章：中心标徽与定位环圆心同心，内圈白边均匀无贴边', () => {
+        const px = makeLowResBlurryWxacode(true);
+        const info = analyzePixels(px.data, px.width, px.height);
+        const opts = { ...DEFAULT_VECTORIZE_OPTIONS, engine: 'parametric' as const, logoMode: 'vector' as const };
+        const res = vectorizeImage(info, opts);
+        const scale = Math.min(512 / info.w, 512 / info.h);
+        const offX = opts.padding + (512 - info.w * scale) / 2, offY = opts.padding + (512 - info.h * scale) / 2;
+        const raw = runHybridRaw(info, opts, opts.threshold / 100, scale, offX, offY);
+        expect(raw.locators).toHaveLength(3);
+        const codeCx = raw.center.cx * scale + offX, codeCy = raw.center.cy * scale + offY;
+        const logoCircle = res.scene.primitives.find(p => p.kind === 'circle' && (p.r || 0) > 40
+            && Math.hypot(p.cx - codeCx, p.cy - codeCy) < 15);
+        expect(logoCircle && logoCircle.kind === 'circle').toBe(true);
+        const logoR = (logoCircle as { r: number }).r;
+        const dx = (logoCircle as { cx: number }).cx - codeCx, dy = (logoCircle as { cy: number }).cy - codeCy;
+        expect(Math.hypot(dx, dy)).toBeLessThan(0.5);
+        const D = raw.unitD * scale;
+        const inner: { angle: number; gap: number }[] = [];
+        for (const c of raw.circles) {
+            const cx = c.cx * scale + offX, cy = c.cy * scale + offY;
+            inner.push({ angle: Math.atan2(cy - codeCy, cx - codeCx), gap: Math.hypot(cx - codeCx, cy - codeCy) - c.r * scale - logoR });
+        }
+        for (const c of raw.capsules) {
+            const cx = c.cx * scale + offX, cy = c.cy * scale + offY;
+            inner.push({ angle: Math.atan2(cy - codeCy, cx - codeCx), gap: Math.hypot(cx - codeCx, cy - codeCy) - c.len * scale / 2 - logoR });
+        }
+        expect(inner.length).toBeGreaterThan(80);
+        const minGap = Math.min(...inner.map(i => i.gap));
+        expect(minGap).toBeGreaterThanOrEqual(D * 0.65);
+        const sectorGaps = Array.from({ length: 12 }, (_, s) => {
+            const list = inner.filter(i => Math.floor(((i.angle * 180 / Math.PI) + 360 + 15) % 360 / 30) === s).map(i => i.gap);
+            return Math.min(...list);
+        });
+        expect(Math.max(...sectorGaps) - Math.min(...sectorGaps)).toBeLessThanOrEqual(D * 0.6);
     }, 90000);
 
     it('水平 / 90° 竖放 / 紧裁剪 Code 128 与 EAN-13 均保持检出并精确解码', () => {

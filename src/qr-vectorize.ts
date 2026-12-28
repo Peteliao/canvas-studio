@@ -125,6 +125,8 @@ export interface QrVectorizeResult {
     logoTypeHint?: 'vector' | 'photo';
     /** 太阳码吸附到的官方射线网格（36/54/72） */
     rayGrid?: RayGridFit | null;
+    /** 太阳码 3 定位环反推的码盘圆心（工作坐标） */
+    center?: { cx: number; cy: number };
 }
 
 /* -------------------- 基础数值工具 -------------------- */
@@ -2142,10 +2144,13 @@ export function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh
         // 双判据：紧凑上界 + 近 1:1 长宽比，才判正圆；其余（含 1.45D/1.75D 短胶囊）全部保留为径向胶囊
         const isRound = weakDot || (measuredLen <= unitD * 1.28 && measuredLen / Math.max(1e-3, wSeg || unitD) <= 1.26);
         if (isRound) { circles.push({ cx: qx, cy: qy, r: unitR }); return; }
+        // 端到端补长只向外侧延伸，严禁对称内扩挤压中心标徽白边
         const totalLen = Math.max(measuredLen, unitD * 1.32);
-        const cStart = rMid - (totalLen - 1) * 0.5, cEnd = rMid + (totalLen - 1) * 0.5;
+        const cStart = rMid - totalLen * 0.5, cEnd = cStart + totalLen;
+        const capMid = (cStart + cEnd) * 0.5;
         capsules.push({
-            cx: qx, cy: qy, r1: cStart + unitR, r2: cEnd - unitR, len: totalLen,
+            cx: ccx + urx * capMid + utx * tOffset, cy: ccy + ury * capMid + uty * tOffset,
+            r1: cStart + unitR, r2: cEnd - unitR, len: totalLen,
             angleDeg: (Math.atan2(ury, urx) * 180) / Math.PI, urx, ury, utx, uty, tOffset
         });
     };
@@ -2229,6 +2234,89 @@ export function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh
             }
         }
     }
+    // 中心标徽实际半径（径向梯度峰值，工作坐标）与最内层数据留白环 R_dataInner
+    const estLogoR = (): number => {
+        const r0 = info.outerR * 2 * (opts.logoRadiusPct / 100);
+        if (opts.logoMode === 'none' || !info.rgba) return r0;
+        const rgba = info.rgba;
+        const [bgR, bgG, bgB] = hexRgb(info.bgColor || '#ffffff');
+        const distBg = (x: number, y: number): number => {
+            const i = (Math.round(y) * w + Math.round(x)) * 4;
+            return Math.hypot((rgba[i] || 0) - bgR, (rgba[i + 1] || 0) - bgG, (rgba[i + 2] || 0) - bgB);
+        };
+        // 逐射线 50% 局部对比度等值线（自适应上浅下深渐变，抗模糊晕影）
+        const radii: number[] = [];
+        for (let k = 0; k < 72; k++) {
+            const ang = k / 72 * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+            const dIn = distBg(ccx + ca * r0 * 0.62, ccy + sa * r0 * 0.62);
+            if (dIn < 25) continue;
+            const half = dIn * 0.5;
+            let prevR = r0 * 0.62, prevD = dIn, cross = -1;
+            for (let r = r0 * 0.62 + 0.5; r <= r0 * 1.35; r += 0.5) {
+                const d = distBg(ccx + ca * r, ccy + sa * r);
+                if (d < half) { cross = prevR + (prevD - half) / Math.max(1e-3, prevD - d) * (r - prevR); break; }
+                prevR = r; prevD = d;
+            }
+            if (cross > 0) radii.push(cross);
+        }
+        const medR = median(radii, r0);
+        const inl = radii.filter(r => Math.abs(r - medR) <= 2.5);
+        return inl.length >= 24 ? median(inl, r0) : r0;
+    };
+    const logoR = estLogoR();
+    const sectorMin: number[] = [];
+    for (let s = 0; s < 12; s++) {
+        let m = Infinity;
+        const inSector = (x: number, y: number): boolean => {
+            const deg = (Math.atan2(y - ccy, x - ccx) * 180 / Math.PI + 360 + 15) % 360;
+            return Math.floor(deg / 30) === s;
+        };
+        for (const c of circles) if (inSector(c.cx, c.cy)) m = Math.min(m, Math.hypot(c.cx - ccx, c.cy - ccy) - unitR);
+        for (const c of capsules) if (inSector(c.cx, c.cy)) m = Math.min(m, Math.hypot(c.cx - ccx, c.cy - ccy) - c.len * 0.5);
+        if (Number.isFinite(m)) sectorMin.push(m);
+    }
+    const rawRInner = median(sectorMin, logoR + unitD * 0.9);
+    const RDataInner = Math.max(rawRInner, logoR + Math.max(unitD * 0.72, (rawRInner - logoR) * 0.9));
+    // 温和齐平内渗元素：圆点径向外移、胶囊钳制内端并保持外端，绝不缩小全局尺寸或破坏外圈拓扑
+    for (const c of circles) {
+        const r = Math.hypot(c.cx - ccx, c.cy - ccy) || 1;
+        const rIn = r - unitR;
+        if (rIn < RDataInner) {
+            const shift = RDataInner - rIn;
+            c.cx += (c.cx - ccx) / r * shift; c.cy += (c.cy - ccy) / r * shift;
+        }
+    }
+    for (const c of capsules) {
+        const rMid = Math.hypot(c.cx - ccx, c.cy - ccy);
+        let rStart = rMid - c.len * 0.5, rEnd = rMid + c.len * 0.5;
+        if (rStart < RDataInner) {
+            rStart = RDataInner;
+            if (rEnd - rStart < unitD * 1.32) rEnd = rStart + unitD * 1.32;
+            const mid = (rStart + rEnd) * 0.5;
+            c.cx = ccx + c.urx * mid + c.utx * c.tOffset;
+            c.cy = ccy + c.ury * mid + c.uty * c.tOffset;
+            c.len = rEnd - rStart;
+            c.r1 = rStart + unitR; c.r2 = rEnd - unitR;
+        }
+    }
+    // 4:30 绿色徽章保护圈：轻微擦边数据点沿远离徽章方向钳制到 badgeR + 0.5D 外
+    if (opts.preserveEmblem) {
+        const ba = theta0 + Math.PI / 4, bDist = outerR * 0.72;
+        const bx = ccx + Math.cos(ba) * bDist, by = ccy + Math.sin(ba) * bDist;
+        const bR = outerR * 0.135 + unitD * 0.5;
+        const protect = (o: { cx: number; cy: number }): void => {
+            const dx = o.cx - bx, dy = o.cy - by, d = Math.hypot(dx, dy) || 1;
+            const need = bR + unitR - d;
+            if (need > 0 && need <= unitD * 0.6) {
+                const rx = o.cx - ccx, ry = o.cy - ccy, rd = Math.hypot(rx, ry) || 1;
+                // 沿径向向外避让，绝不把元素朝码盘中心方向推挤内圈留白
+                o.cx += rx / rd * need; o.cy += ry / rd * need;
+            }
+        };
+        for (const c of circles) protect(c);
+        for (const c of capsules) protect(c);
+    }
+
     // 官方 36 / 54 / 72 射线角网格吸附：仅用长径向胶囊按长度加权，避免短圆点质心抖动拉低 R(K)
     const angles = [...circles, ...capsules].map(o => Math.atan2(o.cy - ccy, o.cx - ccx));
     const longCaps = capsules.filter(c => c.len >= 1.75 * unitD);
@@ -3034,7 +3122,40 @@ function vectorizeLogoV9(
             if (lx >= 0 && lx < bw && ly >= 0 && ly < bh && !ext[ly * bw + lx]) { edgePts.push({ x: bcx + ca * r, y: bcy + sa * r }); break; }
         }
     }
-    const cFit = edgePts.length >= 40 ? fitCircleLeastSquares(edgePts) : null;
+    let cFit = edgePts.length >= 40 ? fitCircleLeastSquares(edgePts) : null;
+    // 3b) 径向色彩梯度峰值边界：上浅下深渐变时固定色差阈值会浅顶内缩/深底外扩，改以 |d(RGB)/dr| 峰值做亚像素圆拟合
+    const edgeMedR = median(edgePts.map(p => Math.hypot(p.x - bcx, p.y - bcy)), Math.min(bw, bh) * 0.45);
+    const spanR = Math.min(8, edgeMedR * 0.06), rLo = Math.max(2, edgeMedR - spanR), rHi = edgeMedR + spanR;
+    const gradMagAt = (x: number, y: number, ca: number, sa: number): number => {
+        const [r1, g1, b1] = at(x + ca * 0.75, y + sa * 0.75);
+        const [r0, g0, b0] = at(x - ca * 0.75, y - sa * 0.75);
+        return Math.hypot(r1 - r0, g1 - g0, b1 - b0);
+    };
+    const gradPts: { x: number; y: number }[] = [];
+    for (let k = 0; k < 72; k++) {
+        const ang = (k / 72) * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+        let bestR = edgeMedR, bestG = -1;
+        for (let r = rLo; r <= rHi; r += 0.5) {
+            const g = gradMagAt(bcx + ca * r, bcy + sa * r, ca, sa);
+            if (g > bestG) { bestG = g; bestR = r; }
+        }
+        if (bestR > rLo + 0.5 && bestR < rHi - 0.5) {
+            const gm = gradMagAt(bcx + ca * (bestR - 0.5), bcy + sa * (bestR - 0.5), ca, sa);
+            const gp = gradMagAt(bcx + ca * (bestR + 0.5), bcy + sa * (bestR + 0.5), ca, sa);
+            const denom = gm - 2 * bestG + gp;
+            if (Math.abs(denom) > 1e-6) bestR += 0.5 * (gm - gp) / denom;
+        }
+        gradPts.push({ x: bcx + ca * bestR, y: bcy + sa * bestR });
+    }
+    const gradRadii = gradPts.map(p => Math.hypot(p.x - bcx, p.y - bcy));
+    const medGradR = median(gradRadii, edgeMedR);
+    const inlierPts = gradPts.filter((_, i) => Math.abs(gradRadii[i] - medGradR) <= Math.max(3, medGradR * 0.035));
+    const gFit = inlierPts.length >= 36 ? fitCircleLeastSquares(inlierPts) : null;
+    if (gFit && gFit.r > edgeMedR * 0.85 && gFit.r < edgeMedR * 1.10) {
+        let err2 = 0, rMin = Infinity, rMax = 0;
+        for (const p of inlierPts) { const rr = Math.hypot(p.x - gFit.cx, p.y - gFit.cy); err2 += (rr - gFit.r) ** 2; if (rr < rMin) rMin = rr; if (rr > rMax) rMax = rr; }
+        if (Math.sqrt(err2 / inlierPts.length) / Math.max(1, gFit.r) < 0.048 && rMax / Math.max(1, rMin) < 1.15) cFit = gFit;
+    }
     let isCircle = false, rotation = 0;
     if (cFit) {
         let err2 = 0, rMin = Infinity, rMax = 0;
@@ -3598,7 +3719,8 @@ export function vectorizeCenterLogoCircle(
     cx0: number, cy0: number, logoRWork: number,
     scale: number, offX: number, offY: number,
     transparent = false, bgColor = '#ffffff',
-    logoRoi?: QrImageInfo['logoRoi'], meta?: LogoVectorizeMeta
+    logoRoi?: QrImageInfo['logoRoi'], meta?: LogoVectorizeMeta,
+    codeCenter?: { cx: number; cy: number; outerR: number }
 ): QrPrimitive[] | null {
     if (logoRWork <= 2) return null;
     let srcData: ArrayLike<number> = rgba, srcW = w, srcH = h;
@@ -3613,8 +3735,21 @@ export function vectorizeCenterLogoCircle(
         roiHW = Math.max(8, Math.min(h, cy0 + span) - roiY0);
     }
     const v9 = vectorizeLogoV9(srcData, srcW, srcH, roiX0, roiY0, roiWW, roiHW, scale, offX, offY, transparent, bgColor, meta);
-    if (v9 && v9.length) return v9;
-    return vectorizeCenterLogoCircleV8(rgba, w, h, cx0, cy0, logoRWork, scale, offX, offY, transparent, bgColor);
+    const prims = (v9 && v9.length) ? v9
+        : vectorizeCenterLogoCircleV8(rgba, w, h, cx0, cy0, logoRWork, scale, offX, offY, transparent, bgColor);
+    // 与太阳码 3 定位环求出的码盘圆心强制同心（仅允许正常渐变/模糊抖动范围）
+    if (prims && prims.length && codeCenter) {
+        const tx = codeCenter.cx * scale + offX, ty = codeCenter.cy * scale + offY;
+        const base = prims.find(p => p.kind === 'circle' && typeof p.fill === 'object' && p.fill !== null)
+            || prims.filter(p => p.kind === 'circle').sort((a, b) => (b.r || 0) - (a.r || 0))[0];
+        if (base && base.kind === 'circle') {
+            const dx = tx - base.cx, dy = ty - base.cy;
+            if (Math.hypot(dx, dy) / Math.max(1e-3, scale) < codeCenter.outerR * 0.06) {
+                return translateQrPrimitives(prims, dx, dy);
+            }
+        }
+    }
+    return prims;
 }
 
 /* -------------------- 主入口：生成矢量场景 -------------------- */
@@ -3696,7 +3831,8 @@ function buildLogoPrimitives(
             const meta: LogoVectorizeMeta = {};
             const smart = vectorizeCenterLogoCircle(
                 info.rgba || roi!.data, info.rgba ? info.w : roi!.width, info.rgba ? info.h : roi!.height,
-                cxWork, cyWork, args.logoRWork, scale, offX, offY, opts.transparent, opts.bgColor, roi, meta
+                cxWork, cyWork, args.logoRWork, scale, offX, offY, opts.transparent, opts.bgColor, roi, meta,
+                centerX !== undefined && centerY !== undefined ? { cx: centerX, cy: centerY, outerR: info.outerR } : undefined
             );
             if (smart && smart.length) return { primitives: smart, logoSvgCenter, logoTypeHint: meta.logoTypeHint };
         }
@@ -3967,6 +4103,7 @@ export function vectorizeImage(inputInfo: QrImageInfo, options?: Partial<QrVecto
         anchor,
         effectiveLogoRadiusPct,
         rayGrid: rawParametric?.rayGrid,
+        center: rawParametric?.center ? { cx: rawParametric.center.cx, cy: rawParametric.center.cy } : undefined,
         logoTypeHint: logoPart.logoTypeHint
     };
 }

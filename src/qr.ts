@@ -1047,7 +1047,7 @@ function runScan(): void {
         logoRoiCache?.key || `work:${info.w}x${info.h}`, engineForCache,
         info.cx.toFixed(1), info.cy.toFixed(1), info.outerR.toFixed(1),
         info.minX, info.minY, info.maxX, info.maxY,
-        scanOpts.logoRadiusPct, scale.toFixed(5)
+        scanOpts.logoRadiusPct, scanResult?.center?.cx.toFixed(2) || '', scanResult?.center?.cy.toFixed(2) || '', scale.toFixed(5)
     ].join('|');
     let logoVectorCache = logoV9Cache?.key === v9Key
         ? { primitives: logoV9Cache.primitives, logoTypeHint: logoV9Cache.logoTypeHint, pad: logoV9Cache.pad }
@@ -1060,7 +1060,8 @@ function runScan(): void {
             workInput.rgba || roi!.data, workInput.rgba ? workInput.w : roi!.width, workInput.rgba ? workInput.h : roi!.height,
             args.cxWork, args.cyWork, args.logoRWork, scale,
             pad + (512 - info.w * scale) / 2, pad + (512 - info.h * scale) / 2,
-            scanOpts.transparent, scanOpts.bgColor, roi, meta
+            scanOpts.transparent, scanOpts.bgColor, roi, meta,
+            { cx: scanResult?.center?.cx ?? args.cxWork, cy: scanResult?.center?.cy ?? args.cyWork, outerR: info.outerR }
         );
         if (prims && prims.length) {
             logoV9Cache = { key: v9Key, primitives: prims, logoTypeHint: meta.logoTypeHint, pad };
