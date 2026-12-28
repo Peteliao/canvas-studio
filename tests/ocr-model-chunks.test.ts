@@ -139,17 +139,24 @@ describe('OCR 大模型分片下载与合并', () => {
         clearOcrModelIndexCache();
     });
 
-    it('仓库内置模型索引与 medium 分片完整、均小于 50MiB 且可还原原始模型', () => {
+    it('仓库内置模型索引与磁盘分片状态一致（FP16 优化后可转为单文件）', () => {
         const modelsDir = fileURLToPath(new URL('../public/ocr/models/', import.meta.url));
         const index = JSON.parse(readFileSync(join(modelsDir, 'index.json'), 'utf8'));
         expect(index.format).toBe('canvas-studio-ocr-models-v1');
-        expect(index.chunked).toEqual(['medium/det.onnx', 'medium/rec.onnx']);
+        const expected = ['medium/det.onnx', 'medium/rec.onnx'].filter(rel =>
+            existsSync(join(modelsDir, `${rel}.manifest.json`)));
+        expect(index.chunked).toEqual(expected);
     });
 
-    it('仓库内置 medium 分片完整、均小于 50MiB 且可还原原始模型', () => {
+    it('仓库内置 medium 模型完整（单文件或分片）、均小于 50MiB 且分片可还原', () => {
         const modelsDir = fileURLToPath(new URL('../public/ocr/models/', import.meta.url));
         for (const name of ['det.onnx', 'rec.onnx']) {
             const path = join(modelsDir, 'medium', name);
+            if (!existsSync(`${path}.manifest.json`)) {
+                expect(existsSync(path)).toBe(true);
+                expect(readFileSync(path).byteLength).toBeLessThan(50 * 1024 * 1024);
+                continue;
+            }
             const manifest = parseOcrChunkManifest(JSON.parse(readFileSync(`${path}.manifest.json`, 'utf8')));
             expect(manifest).not.toBeNull();
             const parts = manifest!.chunks.map(chunk => {

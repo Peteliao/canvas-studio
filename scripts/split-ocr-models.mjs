@@ -3,7 +3,7 @@
  * 清单格式由 src/ocr-model-chunks.ts 解析，运行时并行下载并按 SHA-256 校验后合并。
  */
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,24 +33,50 @@ function splitModel(path) {
     }
     const maxPart = Math.min(CHUNK_SIZE, size - (chunkCount - 1) * CHUNK_SIZE);
     console.log(`[split] ${relative(MODELS_DIR, path).split(sep).join('/')}: ${(size / 1048576).toFixed(2)} MiB → ${chunkCount} 片 (最大 ${(maxPart / 1048576).toFixed(2)} MiB)`);
+    return chunks;
+}
+
+/** 清理 FP16 转换/重新分片后遗留的过期 .part* 与 .manifest.json */
+function removeStaleParts(dir, modelName, keepParts) {
+    const keep = new Set(keepParts);
+    for (const f of readdirSync(dir)) {
+        if (f.startsWith(modelName + '.part') && !keep.has(f)) {
+            unlinkSync(join(dir, f));
+            console.log(`[clean] ${relative(MODELS_DIR, join(dir, f)).split(sep).join('/')}`);
+        }
+    }
 }
 
 const chunked = [];
 for (const tier of readdirSync(MODELS_DIR)) {
     const dir = join(MODELS_DIR, tier);
     if (!statSync(dir).isDirectory()) continue;
-    for (const name of readdirSync(dir)) {
+    const files = readdirSync(dir);
+    // 单文件优先：若同名 .onnx 已存在（如 FP16 转换后），忽略旧分片清单，避免重复与残留
+    const singles = new Set(files.filter(f => f.endsWith('.onnx')));
+    for (const name of files) {
+        if (name.endsWith('.onnx.manifest.json') && singles.has(name.slice(0, -'.manifest.json'.length))) continue;
         if (name.endsWith('.onnx.manifest.json')) {
-            chunked.push(`${tier}/${name.slice(0, -'.manifest.json'.length)}`);
+            const modelName = name.slice(0, -'.manifest.json'.length);
+            const manifest = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+            removeStaleParts(dir, modelName, manifest.chunks);
+            chunked.push(`${tier}/${modelName}`);
             continue;
         }
         if (!name.endsWith('.onnx')) continue;
         const path = join(dir, name);
         const size = statSync(path).size;
         if (size > SPLIT_THRESHOLD) {
-            splitModel(path);
+            const chunks = splitModel(path);
+            removeStaleParts(dir, name, chunks);
             chunked.push(`${tier}/${name}`);
         } else {
+            removeStaleParts(dir, name, []);
+            const manifestPath = `${path}.manifest.json`;
+            if (existsSync(manifestPath)) {
+                unlinkSync(manifestPath);
+                console.log(`[clean] ${relative(MODELS_DIR, manifestPath).split(sep).join('/')}`);
+            }
             console.log(`[keep]  ${tier}/${name}: ${(size / 1048576).toFixed(2)} MiB (单文件)`);
         }
     }
