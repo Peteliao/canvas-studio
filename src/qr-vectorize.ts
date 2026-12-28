@@ -2078,33 +2078,35 @@ export function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh
 
     const widths = rawBlobs.filter(b => b.tSpan >= 2.5 && b.tSpan < outerR * 0.085).map(b => b.tSpan).sort((a, b) => a - b);
     const widthsMed = widths.length ? widths[Math.floor(widths.length * 0.38)] : Math.max(4, outerR * 0.03);
-    // 横截面 FWHM：优先取长径向胶囊（低清模糊下远比孤立圆点抗衰减），避免 unitD 偏细导致圆点被画成胖椭圆
-    const crossFwhm = (b: RawBlob, rAt: number): number => {
-        const bx = ccx + b.urx * rAt, by = ccy + b.ury * rAt;
+    /** 沿 (dx,dy) 从 (x,y) 测 field == thresh 等值线亚像素全宽（局部峰值低于阈值返回 0） */
+    const contourWidth = (x: number, y: number, dx: number, dy: number, maxR: number): number => {
+        if (sampleBilinear(field, w, h, x, y) < thresh) return 0;
+        let l = 0, r = 0;
+        for (let s = 0.1; s <= maxR; s += 0.1) {
+            if (!l && sampleBilinear(field, w, h, x - dx * s, y - dy * s) < thresh) l = s;
+            if (!r && sampleBilinear(field, w, h, x + dx * s, y + dy * s) < thresh) r = s;
+            if (l && r) break;
+        }
+        return l > 0 && r > 0 ? l + r : 0;
+    };
+    // 全局 unitD 取长径向胶囊与 lSeg 同源的 thresh 等值线横截面宽度中位数（不把四周白底模糊晕影算进去）
+    const longCapsW: number[] = [], allFwhm: number[] = [];
+    for (const b of rawBlobs) {
+        if (b.tSpan < 2.5 || b.tSpan >= outerR * 0.085 || b.rSpan >= outerR * 0.13) continue;
+        const density = b.area / (b.rSpan * b.tSpan);
+        const isLong = b.rSpan >= Math.max(6, widthsMed * 1.8) && b.rSpan / Math.max(1, b.tSpan) >= 1.7 && density >= 0.4;
+        const rAt = (b.rMin + b.rMax) * 0.5, bx = ccx + b.urx * rAt, by = ccy + b.ury * rAt;
         let peak = -1, bestT = b.tCenter;
         for (let t = b.tCenter - 1.5; t <= b.tCenter + 1.5; t += 0.25) {
             const v = sampleBilinear(field, w, h, bx + b.utx * t, by + b.uty * t);
             if (v > peak) { peak = v; bestT = t; }
         }
-        if (peak < thresh) return 0;
-        const half = peak * 0.5, maxR = Math.max(5, widthsMed * 2.2);
-        let l = -1, r = -1;
-        for (let d = 0.2; d <= maxR; d += 0.2) {
-            if (l < 0 && sampleBilinear(field, w, h, bx + b.utx * (bestT - d), by + b.uty * (bestT - d)) < half) l = d;
-            if (r < 0 && sampleBilinear(field, w, h, bx + b.utx * (bestT + d), by + b.uty * (bestT + d)) < half) r = d;
-            if (l > 0 && r > 0) break;
-        }
-        return l > 0 && r > 0 ? l + r : 0;
-    };
-    const longCapsFwhm: number[] = [], allFwhm: number[] = [];
-    for (const b of rawBlobs) {
-        if (b.tSpan < 2.5 || b.tSpan >= outerR * 0.085 || b.rSpan >= outerR * 0.13) continue;
-        const density = b.area / (b.rSpan * b.tSpan);
-        const isLong = b.rSpan >= Math.max(6, widthsMed * 1.8) && b.rSpan / Math.max(1, b.tSpan) >= 1.7 && density >= 0.4;
-        const fw = crossFwhm(b, (b.rMin + b.rMax) * 0.5);
-        if (fw > 0) { allFwhm.push(fw); if (isLong) longCapsFwhm.push(fw); }
+        const maxR = Math.max(5, widthsMed * 2.2);
+        if (peak < thresh) continue;
+        const cw = contourWidth(bx + b.utx * bestT, by + b.uty * bestT, b.utx, b.uty, maxR);
+        if (cw > 0) { allFwhm.push(cw); if (isLong) longCapsW.push(cw); }
     }
-    const rawUnitD = longCapsFwhm.length >= 6 ? median(longCapsFwhm, widthsMed)
+    const rawUnitD = longCapsW.length >= 6 ? median(longCapsW, widthsMed)
         : (allFwhm.length >= 6 ? median(allFwhm, widthsMed) : widthsMed);
     const unitD = Math.max(2, rawUnitD * opts.unitScale), unitR = unitD / 2;
 
@@ -2122,15 +2124,30 @@ export function runHybridRaw(info: QrImageInfo, opts: QrVectorizeOptions, thresh
         const s1 = refineEnd(urx, ury, rEnd - 0.5, tOffset, 1);
         const start = Math.min(s0, rEnd - 0.5), end = Math.max(s1, rStart + 0.5);
         const len = end - start + 1;
-        const rMid = (start + end) * 0.5;
-        const qx = ccx + urx * rMid + (-ury) * tOffset, qy = ccy + ury * rMid + urx * tOffset;
-        // 模糊衰减导致短段 <0.45D 时，只要原始连通域面积/峰值墨量达标仍按满直径正圆保留质心
-        if (len < unitD * 0.45) {
-            if (blobArea >= rawUnitD * rawUnitD * 0.28 && peak >= thresh * 1.05) circles.push({ cx: qx, cy: qy, r: unitR });
-            return;
+        const utx = -ury, uty = urx;
+        // 局部实测：沿径向峰值处测端到端 lSeg、沿切向过中点测 wSeg（各向同性模糊下圆点 lSeg/wSeg≈1）
+        let peakV = -1, rPeak = (start + end) * 0.5;
+        for (let r = start - 1; r <= end + 1; r += 0.25) {
+            const v = sampleBilinear(field, w, h, ccx + urx * r + utx * tOffset, ccy + ury * r + uty * tOffset);
+            if (v > peakV) { peakV = v; rPeak = r; }
         }
-        if (len <= unitD * 1.78) circles.push({ cx: qx, cy: qy, r: unitR });
-        else capsules.push({ cx: qx, cy: qy, r1: start + unitR, r2: end - unitR, len, angleDeg: (Math.atan2(ury, urx) * 180) / Math.PI, urx, ury, utx: -ury, uty: urx, tOffset });
+        const px = ccx + urx * rPeak + utx * tOffset, py = ccy + ury * rPeak + uty * tOffset;
+        const lSeg = peakV >= thresh ? contourWidth(px, py, urx, ury, Math.max(4, len + 4)) : 0;
+        const wSeg = peakV >= thresh ? contourWidth(px, py, utx, uty, Math.max(3, unitD * 2.5)) : 0;
+        const measuredLen = lSeg > 0 ? lSeg : len;
+        const rMid = rPeak;
+        const qx = px, qy = py;
+        // 弱模糊圆点 lSeg 偏短但原始连通域面积/峰值墨量达标：按全局满直径正圆保留质心，不缩水、不丢点
+        const weakDot = len < unitD * 0.45 && blobArea >= rawUnitD * rawUnitD * 0.28 && peak >= thresh * 1.05;
+        // 双判据：紧凑上界 + 近 1:1 长宽比，才判正圆；其余（含 1.45D/1.75D 短胶囊）全部保留为径向胶囊
+        const isRound = weakDot || (measuredLen <= unitD * 1.28 && measuredLen / Math.max(1e-3, wSeg || unitD) <= 1.26);
+        if (isRound) { circles.push({ cx: qx, cy: qy, r: unitR }); return; }
+        const totalLen = Math.max(measuredLen, unitD * 1.32);
+        const cStart = rMid - (totalLen - 1) * 0.5, cEnd = rMid + (totalLen - 1) * 0.5;
+        capsules.push({
+            cx: qx, cy: qy, r1: cStart + unitR, r2: cEnd - unitR, len: totalLen,
+            angleDeg: (Math.atan2(ury, urx) * 180) / Math.PI, urx, ury, utx, uty, tOffset
+        });
     };
 
     const pcaIsTangential = (b: RawBlob): boolean => {

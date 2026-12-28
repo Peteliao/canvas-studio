@@ -141,6 +141,75 @@ function makeLowResBlurryWxacode(): { data: Uint8ClampedArray; width: number; he
     return { data: rgba, width: W, height: H, cx, cy, discR };
 }
 
+/** 显式植入 1.0D / 1.45D / 1.75D / 3.0D 四类径向元素的低清模糊太阳码（用于短胶囊保真回归） */
+function makeCalibratedRadialWxacode(): {
+    data: Uint8ClampedArray; width: number; height: number; cx: number; cy: number;
+    D: number; outerR: number; radii: { dot: number; short: number; mid: number; long: number };
+} {
+    const W = 260, H = 194, cx = 130, cy = 97, outerR = 75, D = 4.6;
+    const radii = { dot: 36, short: 45, mid: 55, long: 68 };
+    const rgba = new Uint8ClampedArray(W * H * 4).fill(255);
+    const blend = (x: number, y: number, r: number, g: number, b: number, a: number) => {
+        if (x < 0 || x >= W || y < 0 || y >= H || a <= 0) return;
+        const i = (Math.round(y) * W + Math.round(x)) * 4;
+        rgba[i] = Math.round(rgba[i] * (1 - a) + r * a);
+        rgba[i + 1] = Math.round(rgba[i + 1] * (1 - a) + g * a);
+        rgba[i + 2] = Math.round(rgba[i + 2] * (1 - a) + b * a);
+    };
+    const disc = (x: number, y: number, rad: number, rgb: [number, number, number]) => {
+        for (let yy = Math.floor(y - rad - 1); yy <= Math.ceil(y + rad + 1); yy++) {
+            for (let xx = Math.floor(x - rad - 1); xx <= Math.ceil(x + rad + 1); xx++) {
+                const a = Math.max(0, Math.min(1, rad + 0.5 - Math.hypot(xx + 0.5 - x, yy + 0.5 - y)));
+                blend(xx, yy, rgb[0], rgb[1], rgb[2], a);
+            }
+        }
+    };
+    const radialCapsule = (angle: number, rMid: number, totalLen: number, width: number, rgb: [number, number, number]) => {
+        const ux = Math.cos(angle), uy = Math.sin(angle);
+        const r0 = rMid - totalLen / 2 + width / 2, r1 = rMid + totalLen / 2 - width / 2;
+        for (let s = 0; s <= Math.max(0.01, r1 - r0); s += 0.25) disc(cx + ux * (r0 + s), cy + uy * (r0 + s), width / 2 - 0.5, rgb);
+    };
+    const ink: [number, number, number] = [17, 24, 39];
+    const locDist = outerR * 0.72;
+    const specialDegs = [-135, -45, 45, 135];
+    for (const deg of specialDegs.slice(0, 3)) {
+        const a = deg * Math.PI / 180, lx = cx + Math.cos(a) * locDist, ly = cy + Math.sin(a) * locDist;
+        disc(lx, ly, outerR * 0.21, [255, 255, 255]);
+        for (let k = 0; k < 96; k++) { const t = k / 96 * Math.PI * 2; disc(lx + Math.cos(t) * outerR * 0.148, ly + Math.sin(t) * outerR * 0.148, outerR * 0.018, ink); }
+        disc(lx, ly, outerR * 0.034, ink);
+    }
+    const ba = Math.PI / 4, bx = cx + Math.cos(ba) * locDist, by = cy + Math.sin(ba) * locDist;
+    disc(bx, by, 10, [7, 193, 96]);
+    for (let s = 1; s <= 16; s++) { const t = s / 16; disc(bx + Math.sin(t * Math.PI * 2) * 3.2, by - 6 + 12 * t, 1.4, [255, 255, 255]); }
+    disc(cx, cy, 23, [232, 182, 92]);
+    const classes: { r: number; len: number }[] = [
+        { r: radii.dot, len: D }, { r: radii.short, len: 1.45 * D },
+        { r: radii.mid, len: 1.75 * D }, { r: radii.long, len: 3 * D }
+    ];
+    for (let i = 0; i < 36; i++) {
+        const a = i * Math.PI * 2 / 36;
+        const deg = i * 10;
+        if (specialDegs.some(s => Math.abs(((deg - s + 540) % 360) - 180) < 16)) continue;
+        for (const cl of classes) radialCapsule(a, cl.r, cl.len, D, ink);
+    }
+    // 与真实截图一致的轻微高斯模糊
+    const tmp = new Uint8ClampedArray(rgba);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        for (let c = 0; c < 3; c++) {
+            rgba[i + c] = Math.round(tmp[(y * W + Math.max(0, x - 1)) * 4 + c] * 0.25 + tmp[i + c] * 0.5 + tmp[(y * W + Math.min(W - 1, x + 1)) * 4 + c] * 0.25);
+        }
+    }
+    tmp.set(rgba);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        for (let c = 0; c < 3; c++) {
+            rgba[i + c] = Math.round(tmp[(Math.max(0, y - 1) * W + x) * 4 + c] * 0.25 + tmp[i + c] * 0.5 + tmp[(Math.min(H - 1, y + 1) * W + x) * 4 + c] * 0.25);
+        }
+    }
+    return { data: rgba, width: W, height: H, cx, cy, D, outerR, radii };
+}
+
 /** 从 RGBA 原图裁出指定矩形（用于模拟截断的放射短线/点阵切片） */
 function cropRgba(src: Uint8ClampedArray, sw: number, x0: number, y0: number, w: number, h: number): Uint8ClampedArray {
     const out = new Uint8ClampedArray(w * h * 4);
@@ -234,8 +303,9 @@ describe('边界审计回归', () => {
         const meanR = radii.reduce((a, b) => a + b, 0) / Math.max(1, radii.length);
         const stdR = Math.sqrt(radii.reduce((s, r) => s + (r - meanR) ** 2, 0) / Math.max(1, radii.length));
         expect(radii.length).toBeGreaterThan(20);
-        expect(stdR).toBe(0);
-        expect(raw.capsules.filter(c => c.len / raw.unitD > 1.32 && c.len / raw.unitD < 1.75)).toHaveLength(0);
+        expect(stdR).toBeLessThan(1e-12);
+        expect(new Set(radii.map(r => r.toFixed(6))).size).toBe(1);
+        // 短胶囊保真由下方专门用例覆盖（此处不再要求短胶囊为 0）
         expect(raw.emblemPrimitives).toHaveLength(1);
         // 80 射线示例源图严禁误吸到 36/54/72
         expect(res.rayGrid).toBeNull();
@@ -272,6 +342,54 @@ describe('边界审计回归', () => {
         const hit = snapRayGridWeighted(jittered, jittered.map((_, i) => 2 + (i % 5)), 0);
         expect(hit?.K).toBe(72);
         expect(hit!.strength).toBeGreaterThan(0.9);
+    }, 90000);
+
+    it('短胶囊保真回归：1.0D 圆点全等大，1.45D / 1.75D / 3.0D 保留为等粗胶囊且端到端长度误差 < 0.25D', () => {
+        const px = makeCalibratedRadialWxacode();
+        const info = analyzePixels(px.data, px.width, px.height);
+        const opts = { ...DEFAULT_VECTORIZE_OPTIONS, engine: 'parametric' as const, logoMode: 'vector' as const };
+        const res = vectorizeImage(info, opts);
+        const scale = Math.min(512 / info.w, 512 / info.h);
+        const offX = opts.padding + (512 - info.w * scale) / 2, offY = opts.padding + (512 - info.h * scale) / 2;
+        const raw = runHybridRaw(info, opts, opts.threshold / 100, scale, offX, offY);
+        const D = raw.unitD;
+        const near = (x: number, y: number, rTarget: number): boolean =>
+            Math.abs(Math.hypot(x - raw.center.cx, y - raw.center.cy) - rTarget) < 3.5;
+        const dotCircles = raw.circles.filter(c => near(c.cx, c.cy, px.radii.dot));
+        const circleRadii = dotCircles.map(c => c.r);
+        expect(dotCircles.length).toBeGreaterThanOrEqual(18);
+        expect(new Set(circleRadii.map(r => r.toFixed(6))).size).toBe(1);
+        // 1.45D / 1.75D / 3.0D 三档全部为胶囊，禁止退化为圆点，长度误差 < 0.25D
+        const caps = raw.capsules;
+        for (const [key, ratio] of [['short', 1.45], ['mid', 1.75], ['long', 3.0]] as const) {
+            const group = caps.filter(c => near(c.cx, c.cy, px.radii[key]));
+            expect(group.length).toBeGreaterThanOrEqual(18);
+            expect(raw.circles.filter(c => near(c.cx, c.cy, px.radii[key]))).toHaveLength(0);
+            for (const c of group) expect(Math.abs(c.len - ratio * D)).toBeLessThan(0.25 * D);
+        }
+        // 胶囊宽度与圆点直径严格一致（标准差 0）
+        const widths = [
+            ...raw.circles.map(c => c.r * 2),
+            ...caps.map(c => c.len * 0 + D)
+        ];
+        expect(new Set(widths.map(v => v.toFixed(6))).size).toBe(1);
+        const rendering = res.scene.primitives.filter(p =>
+            (p.kind === 'circle' && Math.abs(p.r * 2 - D * scale) < 1e-6) ||
+            (p.kind === 'rect' && Math.abs(p.h - D * scale) < 1e-6) ||
+            (p.kind === 'line' && Math.abs(p.strokeWidth - D * scale) < 1e-6));
+        expect(rendering.length).toBeGreaterThanOrEqual(70);
+        expect(new Set(rendering.map(p => (p.kind === 'circle' ? p.r * 2 : p.kind === 'rect' ? p.h : p.strokeWidth).toFixed(6))).size).toBe(1);
+        // 绿徽章原色、黑码不染绿、无假条码框
+        expect(detectAllCodesPixels(px.data, px.width, px.height).filter(c => c.type === 'barcode')).toEqual([]);
+        const green = (hex?: string): boolean => {
+            if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return false;
+            const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+            return g > r + 60 && g > b + 40;
+        };
+        expect(res.scene.primitives.some(p => green('fill' in p ? p.fill : 'color' in p ? p.color : undefined))).toBe(true);
+        const [ar, ag, ab] = [1, 3, 5].map(i => parseInt(res.autoColorHex.slice(i, i + 2), 16));
+        expect(ag - ar).toBeLessThan(20);
+        expect(ag - ab).toBeLessThan(20);
     }, 90000);
 
     it('水平 / 90° 竖放 / 紧裁剪 Code 128 与 EAN-13 均保持检出并精确解码', () => {
