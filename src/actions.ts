@@ -17,7 +17,7 @@ import { adjustZoom, resetView, fitToScreen, viewportRect } from './view';
 import { setSelection, toggleSelectionLock, toggleCanvasLock } from './selection';
 import { alignElements, distributeElements, layerAction, startRelLayer } from './layers';
 import { performBoolean } from './boolean';
-import { closeOcrModal, loadOcrFromSelectedImage, openOcrModal, startOcrRegionCapture } from './ocr';
+import { closeOcrModal, loadOcrFromSelectedImage, openOcrModal, startOcrRegionCapture, warmOcrEngine } from './ocr';
 import { pageOperation, togglePageMenu } from './pages';
 import { initNumberWheel } from './number-wheel';
 import { addShape, toggleLock, duplicateSelected, centerOnCanvas, deleteSelected, resetPivot, resizeCanvasSize, setCanvasSizePx, updateGeo, updatePivotInput, toggleExportVisibility, convertSelectedToCurve } from './elements';
@@ -122,10 +122,10 @@ export const ACTIONS: Record<string, ActionFn> = {
     align: arg => alignElements(arg!),
     distribute: arg => distributeElements(arg as 'h' | 'v'),
     boolean: (arg, _node, e) => performBoolean(arg === 'subtract' && (e as MouseEvent | undefined)?.altKey ? 'subtractBack' : arg!),
-    openOcr: () => openOcrModal(),
+    openOcr: () => { void warmOcrEngine(); openOcrModal(); },
     closeOcr: () => closeOcrModal(),
-    ocrFromSelected: () => void loadOcrFromSelectedImage(),
-    ocrRegion: () => startOcrRegionCapture(),
+    ocrFromSelected: () => { void warmOcrEngine(); void loadOcrFromSelectedImage(); },
+    ocrRegion: () => { void warmOcrEngine(); startOcrRegionCapture(); },
     pageOp: arg => { void pageOperation(arg!); },
     pageMenuToggle: () => togglePageMenu(),
     addShape: arg => addShape(arg as ElementType),

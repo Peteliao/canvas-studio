@@ -18,18 +18,18 @@ export interface OcrBackendStatus {
 }
 
 export type OcrWorkerRequest =
-    | { type: 'init'; wasmPaths: string; forceWasm?: boolean }
-    | { type: 'loadTier'; tier: OcrTier; det: ArrayBuffer; rec: ArrayBuffer; dict: string; forceWasm?: boolean }
-    | { type: 'release' }
+    | { type: 'init'; reqId?: number; wasmPaths: string; forceWasm?: boolean }
+    | { type: 'loadTier'; reqId?: number; tier: OcrTier; det: ArrayBuffer; rec: ArrayBuffer; dict: string; forceWasm?: boolean }
+    | { type: 'release'; reqId?: number }
     | { type: 'detect'; reqId: number; rgba: Uint8ClampedArray; width: number; height: number; detParams: OcrDetParams }
     | { type: 'recognize'; reqId: number; rgba?: Uint8ClampedArray; width?: number; height?: number; useCachedImage?: boolean; boxes: OcrBox[]; recParams: OcrRecParams; dict?: string[]; includeCrops?: boolean }
     | { type: 'getCrop'; reqId: number; box: OcrBox; vertRatio: number }
     | { type: 'repost'; reqId: number; detParams: OcrDetParams; origW: number; offsetY?: number };
 
 export type OcrWorkerResponse =
-    | { type: 'ready' }
-    | { type: 'tierReady'; tier: OcrTier; dictLen: number; backend: OcrBackendStatus }
-    | { type: 'released'; backend: OcrBackendStatus }
+    | { type: 'ready'; reqId?: number }
+    | { type: 'tierReady'; reqId?: number; tier: OcrTier; dictLen: number; backend: OcrBackendStatus }
+    | { type: 'released'; reqId?: number; backend: OcrBackendStatus }
     | { type: 'backendChanged'; backend: OcrBackendStatus }
     | { type: 'progress'; stage: 'det' | 'rec'; current: number; total: number }
     | {
@@ -542,8 +542,7 @@ function handleRepost(msg: Extract<OcrWorkerRequest, { type: 'repost' }>): void 
     post({ type: 'repostDone', reqId: msg.reqId, boxes, funnel });
 }
 
-self.onmessage = async (e: MessageEvent<OcrWorkerRequest>) => {
-    const msg = e.data;
+async function handleWorkerMessage(msg: OcrWorkerRequest): Promise<void> {
     try {
         if (msg.type === 'init') {
             ort.env.wasm.wasmPaths = msg.wasmPaths;
@@ -551,7 +550,7 @@ self.onmessage = async (e: MessageEvent<OcrWorkerRequest>) => {
             const hw = (self as unknown as { navigator?: { hardwareConcurrency?: number } }).navigator?.hardwareConcurrency || 2;
             ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, hw)) : 1;
             if (msg.forceWasm !== undefined) backendState.forceWasm = msg.forceWasm;
-            post({ type: 'ready' });
+            post({ type: 'ready', reqId: msg.reqId });
             return;
         }
         if (msg.type === 'release') {
@@ -559,21 +558,21 @@ self.onmessage = async (e: MessageEvent<OcrWorkerRequest>) => {
             cachedImage = null;
             backendState.det = 'wasm';
             backendState.rec = 'wasm';
-            post({ type: 'released', backend: { ...backendState } });
+            post({ type: 'released', reqId: msg.reqId, backend: { ...backendState } });
             return;
         }
         if (msg.type === 'loadTier') {
-            // 切换档位或强制后端时先释放旧会话，防止内存叠加 OOM
-            await releaseSessions();
-            if (msg.forceWasm !== undefined) backendState.forceWasm = msg.forceWasm;
-            backendState.gpuAdapter = backendState.forceWasm ? false : await detectWebGpuAdapter();
-            webgpuFallbackUsed.det = false;
-            webgpuFallbackUsed.rec = false;
-            detBuffer = msg.det;
-            recBuffer = msg.rec;
-            const det = await createTierSession(detBuffer, 'det');
-            detSession = det;
             try {
+                // 切换档位或强制后端时先释放旧会话，防止内存叠加 OOM
+                await releaseSessions();
+                if (msg.forceWasm !== undefined) backendState.forceWasm = msg.forceWasm;
+                backendState.gpuAdapter = backendState.forceWasm ? false : await detectWebGpuAdapter();
+                webgpuFallbackUsed.det = false;
+                webgpuFallbackUsed.rec = false;
+                detBuffer = msg.det;
+                recBuffer = msg.rec;
+                const det = await createTierSession(detBuffer, 'det');
+                detSession = det;
                 const rec = await createTierSession(recBuffer, 'rec');
                 recSession = rec;
                 activeTier = msg.tier;
@@ -584,11 +583,16 @@ self.onmessage = async (e: MessageEvent<OcrWorkerRequest>) => {
                 if (backendState.det === 'wasm') detBuffer = null;
                 if (backendState.rec === 'wasm') recBuffer = null;
                 if (msg.forceWasm === true) { detBuffer = null; recBuffer = null; }
-                post({ type: 'tierReady', tier: activeTier, dictLen: activeDict.length, backend: { ...backendState } });
+                post({ type: 'tierReady', reqId: msg.reqId, tier: activeTier, dictLen: activeDict.length, backend: { ...backendState } });
             } catch (err) {
-                await releaseSessions();
+                // 任意创建/预热异常：释放半初始化会话并复位全部状态，确保主线程收到带 reqId 的错误而非悬挂
+                try { await releaseSessions(); } catch { /* ignore */ }
+                cachedImage = null;
                 backendState.det = 'wasm';
                 backendState.rec = 'wasm';
+                backendState.gpuAdapter = false;
+                webgpuFallbackUsed.det = false;
+                webgpuFallbackUsed.rec = false;
                 throw err;
             }
             return;
@@ -600,4 +604,11 @@ self.onmessage = async (e: MessageEvent<OcrWorkerRequest>) => {
     } catch (err) {
         post({ type: 'error', message: (err as Error).message || String(err), reqId: 'reqId' in msg ? msg.reqId : undefined });
     }
+}
+
+// Worker 消息串行队列：旧图 detect/recognize 与切档 loadTier 绝不交错执行，避免共享会话状态被并发污染
+let messageQueue: Promise<void> = Promise.resolve();
+self.onmessage = (e: MessageEvent<OcrWorkerRequest>) => {
+    const msg = e.data;
+    messageQueue = messageQueue.then(() => handleWorkerMessage(msg));
 };

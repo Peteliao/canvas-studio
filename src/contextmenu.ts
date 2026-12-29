@@ -5,6 +5,7 @@ import { selectedEls } from './model';
 import { setSelection } from './selection';
 import { canConvertToCurve } from './convert-curve';
 import { linkCompatibility } from './linked';
+import { warmOcrEngine } from './ocr';
 import type { CanvasElement } from './types';
 
 interface MenuItem {
@@ -267,6 +268,8 @@ export function openCanvasContextMenu(e: MouseEvent, hitEl?: CanvasElement | nul
     // 空白处右键显示画布菜单，物件上右键显示物件菜单
     const items = el ? menuItems() : canvasMenuItems();
     if (!items.length) return false;
+    // 打开右键菜单即轻量预热 OCR 引擎（Tiny 会话），点击 OCR 入口时零等待
+    void warmOcrEngine();
     const host = ensureMenu();
     closeSubmenu();
     submenuData.clear();

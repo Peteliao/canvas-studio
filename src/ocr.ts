@@ -126,8 +126,16 @@ let activeTier: OcrTier | null = null;
 let activeDict: string[] = [];
 let reqSeq = 1;
 let pipelineRunId = 0; // 最新任务令牌：切换源图后旧管线后续阶段自动作废
-let pending = new Map<number, { resolve: (v: OcrWorkerResponse) => void; reject: (e: Error) => void }>();
-let controlPending: { resolve: (v: OcrWorkerResponse) => void; reject: (e: Error) => void } | null = null;
+let pipelineSeq = 0; // 递增运行版本号：抢占式丢弃旧任务后续阶段
+type PendingEntry = { resolve: (v: OcrWorkerResponse) => void; reject: (e: Error) => void };
+let pending = new Map<number, PendingEntry>();
+let controlReqIds: number[] = [];
+// 控制消息（init / loadTier / release）并发去重与串行化：绝不同时创建/覆盖会话
+let inFlightInit: Promise<void> | null = null;
+const inFlightTiers = new Map<OcrTier, Promise<boolean>>();
+let controlChain: Promise<unknown> = Promise.resolve();
+let warmPromise: Promise<void> | null = null;
+let warmScheduled = false;
 let regionCleanup: (() => void) | null = null;
 // 概率图/二值图离屏渲染缓存：避免点击选框或缩放时反复遍历百万像素
 let probPreviewCache: {
@@ -476,6 +484,8 @@ async function cachedModelExists(tier: OcrTier, kind: ModelKind): Promise<boolea
 
 /** 档位是否已在本地就绪（已挂载或完整缓存），不把静态内置可下载等同于已就绪 */
 async function isTierLocallyReady(tier: OcrTier): Promise<boolean> {
+    // 已预热激活的会话直接视为就绪，避免打开弹窗时误降级到其他档位重建会话
+    if (activeTier === tier && activeDict.length > 0) return true;
     const mounted = w.mounted[tier];
     if (mounted?.det && mounted?.rec) return true;
     const cached = await Promise.all((['det', 'rec', 'dict'] as ModelKind[]).map(k => cachedModelExists(tier, k)));
@@ -516,8 +526,9 @@ async function resolveModelUncached(tier: OcrTier, kind: ModelKind): Promise<{ d
                 }
             });
             if (merged && merged.byteLength > 1024) {
-                // 克隆后异步缓存：原 ArrayBuffer 将 Transferable 移交 Worker，避免 detach 导致缓存写空
-                void saveOcrModel(tier, kind, merged.slice()).catch(() => {});
+                // 克隆后缓存并等待落盘：原 ArrayBuffer 将 Transferable 移交 Worker，避免 detach 导致缓存写空；
+                // 同时保证 resolveModel 返回后缓存已可读，后台预热不会因写入未完成而误判模型未就绪
+                await saveOcrModel(tier, kind, merged.slice()).catch(() => {});
                 return { data: merged, source: 'builtin' };
             }
         }
@@ -527,7 +538,7 @@ async function resolveModelUncached(tier: OcrTier, kind: ModelKind): Promise<{ d
             if (!ct.includes('text/html')) {
                 const data: ArrayBuffer | string = kind === 'dict' ? await resp.text() : await resp.arrayBuffer();
                 if (kind === 'dict' ? (data as string).length > 100 : (data as ArrayBuffer).byteLength > 1024) {
-                    void saveOcrModel(tier, kind, typeof data === 'string' ? data : data.slice()).catch(() => {});
+                    await saveOcrModel(tier, kind, typeof data === 'string' ? data : data.slice()).catch(() => {});
                     return { data, source: 'builtin' };
                 }
             }
@@ -599,6 +610,40 @@ function updateModelStatus(): void {
 let preloadStarted = false;
 let preloadNote = '';
 
+/** 浏览器空闲时后台静默预热 Worker + Tiny 会话（不阻塞画布交互；Small/Medium 仍按需加载） */
+function scheduleIdleOcrWarm(): void {
+    if (warmScheduled || warmPromise) return;
+    warmScheduled = true;
+    const run = (): void => { warmScheduled = false; void warmOcrEngine(); };
+    const ric = (window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+    }).requestIdleCallback;
+    if (typeof ric === 'function') {
+        try { ric(run, { timeout: 4000 }); return; } catch { /* 回退 setTimeout */ }
+    }
+    window.setTimeout(run, 1800);
+}
+
+/** 轻量预热 OCR 引擎：编译 asyncify.wasm、探测 WebGPU/WASM 并预创建 Tiny 会话；已有会话时不重复重建 */
+export function warmOcrEngine(): Promise<void> {
+    if (warmPromise) return warmPromise;
+    if (workerReady && activeTier) return Promise.resolve();
+    const task = (async () => {
+        try {
+            await initWorker();
+            if (!activeTier) {
+                const ok = await activateOcrTier('tiny');
+                if (!ok) warmPromise = null;
+            }
+        } catch (err) {
+            warmPromise = null;
+            log(`[预热] OCR 引擎后台预热失败：${(err as Error).message || String(err)}`);
+        }
+    })();
+    warmPromise = task;
+    return task;
+}
+
 /** 打开网页后后台自动下载 Tiny / Small 常用档位，已缓存的跳过；不阻塞首屏与编辑 */
 export function preloadDefaultOcrModels(): void {
     if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
@@ -608,18 +653,23 @@ export function preloadDefaultOcrModels(): void {
     preloadStarted = true;
     const kinds: ModelKind[] = ['det', 'rec', 'dict'];
     void (async () => {
-        // 保守策略：仅后台预下载 Small（已覆盖 50 语言，为默认推荐档）；Tiny 在用户显式选择时再按需下载
-        for (const tier of ['small'] as OcrTier[]) {
+        // 先确保轻量 Tiny 1.5M 缓存就绪，空闲时静默预热 Worker + Tiny 会话（打开弹窗 0 等待）；随后继续后台预下载 Small
+        for (const tier of ['tiny', 'small'] as OcrTier[]) {
             try {
                 // 零内存探测已缓存文件，避免把 30MB+ 模型读进内存
                 const cached = await Promise.all(kinds.map(k => cachedModelExists(tier, k)));
-                if (cached.every(Boolean)) continue;
-                preloadNote = `后台下载 ${TIER_INFO[tier].label} 模型…`;
-                updateModelStatus();
-                await Promise.all(kinds.map(async (k, i) => {
-                    if (cached[i]) return;
-                    await resolveModel(tier, k);
-                }));
+                let ready = cached.every(Boolean);
+                if (!ready) {
+                    preloadNote = `后台下载 ${TIER_INFO[tier].label} 模型…`;
+                    updateModelStatus();
+                    const resolved = await Promise.all(kinds.map(async (k, i) => {
+                        if (cached[i]) return true;
+                        const model = await resolveModel(tier, k);
+                        return !!model;
+                    }));
+                    ready = resolved.every(Boolean);
+                }
+                if (tier === 'tiny' && ready) scheduleIdleOcrWarm();
             } catch { /* 后台预下载失败不影响手动识别 */ }
         }
         preloadNote = '';
@@ -631,20 +681,42 @@ export function preloadDefaultOcrModels(): void {
 if (typeof window !== 'undefined' && typeof navigator !== 'undefined') {
     window.setTimeout(() => {
         preloadDefaultOcrModels();
-        // 首次悬停左侧 OCR 按钮即轻量预热 Worker 与 WASM 运行时
-        document.querySelector<HTMLElement>('[data-act="openOcr"]')?.addEventListener('mouseenter', () => {
-            void initWorker().catch(() => {});
-        }, { once: true });
+        // 鼠标悬停左侧 OCR 入口即轻量预热 Worker 与 Tiny 会话（兜底 preload 未完成/被禁用的场景）
+        const bindHoverWarm = (node: HTMLElement | null): void => {
+            if (!node) return;
+            node.addEventListener('pointerenter', () => { void warmOcrEngine(); }, { passive: true });
+        };
+        bindHoverWarm(document.getElementById('railOcr'));
+        document.querySelectorAll<HTMLElement>('[data-act="openOcr"]').forEach(node => bindHoverWarm(node));
     }, 600);
 }
 
 // ---------------------------------------------------------------------------
 // 2. Worker 客户端与档位激活
 // ---------------------------------------------------------------------------
+function takePending(reqId?: number): PendingEntry | undefined {
+    if (reqId !== undefined) {
+        const p = pending.get(reqId);
+        if (!p) return undefined;
+        pending.delete(reqId);
+        const i = controlReqIds.indexOf(reqId);
+        if (i >= 0) controlReqIds.splice(i, 1);
+        return p;
+    }
+    // 兼容未回传 reqId 的旧 Worker 响应：按 FIFO 匹配控制请求
+    while (controlReqIds.length) {
+        const id = controlReqIds.shift()!;
+        const p = pending.get(id);
+        if (p) { pending.delete(id); return p; }
+    }
+    return undefined;
+}
+
 function ensureWorker(): Worker {
     if (worker) return worker;
-    worker = new Worker(new URL('./ocr-worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<OcrWorkerResponse>) => {
+    const wk = new Worker(new URL('./ocr-worker.ts', import.meta.url), { type: 'module' });
+    worker = wk;
+    wk.onmessage = (e: MessageEvent<OcrWorkerResponse>) => {
         const msg = e.data;
         if (msg.type === 'progress') {
             const bar = elById<HTMLDivElement>('ocrProgressBar');
@@ -654,9 +726,7 @@ function ensureWorker(): Worker {
             return;
         }
         if (msg.type === 'error') {
-            const p = msg.reqId !== undefined ? pending.get(msg.reqId) : controlPending;
-            if (msg.reqId !== undefined) pending.delete(msg.reqId);
-            else controlPending = null;
+            const p = takePending(msg.reqId);
             if (p) p.reject(new Error(msg.message));
             else toast(`OCR 引擎错误：${msg.message}`, 'error');
             return;
@@ -673,9 +743,7 @@ function ensureWorker(): Worker {
         if (msg.type === 'released') {
             backendStatus = msg.backend;
             updateBackendDisplay();
-            const p = controlPending;
-            controlPending = null;
-            p?.resolve(msg);
+            takePending(msg.reqId)?.resolve(msg);
             return;
         }
         if (msg.type === 'ready' || msg.type === 'tierReady') {
@@ -683,67 +751,135 @@ function ensureWorker(): Worker {
                 backendStatus = msg.backend;
                 updateBackendDisplay();
             }
-            const p = controlPending;
-            controlPending = null;
-            p?.resolve(msg);
+            takePending(msg.reqId)?.resolve(msg);
             return;
         }
-        if ('reqId' in msg && pending.has(msg.reqId)) {
-            const p = pending.get(msg.reqId)!;
-            pending.delete(msg.reqId);
-            p.resolve(msg);
-        }
+        if ('reqId' in msg) takePending(msg.reqId)?.resolve(msg);
     };
-    worker.onerror = e => {
-        toast(`OCR Worker 异常：${e.message}`, 'error');
-        controlPending?.reject(new Error(e.message));
-        controlPending = null;
+    wk.onerror = e => {
+        const message = e.message || 'OCR Worker 异常';
+        toast(`OCR Worker 异常：${message}`, 'error');
+        const err = new Error(message);
+        const entries = Array.from(pending.values());
+        pending.clear();
+        controlReqIds = [];
+        entries.forEach(p => p.reject(err));
+        workerReady = false;
+        inFlightInit = null;
+        inFlightTiers.clear();
+        activeTier = null;
+        activeDict = [];
+        backendStatus = null;
+        updateBackendDisplay();
+        try { wk.terminate(); } catch { /* ignore */ }
+        if (worker === wk) worker = null;
     };
-    return worker;
+    return wk;
 }
 
 function sendWorker<T extends OcrWorkerResponse>(msg: OcrWorkerRequest, transfer?: Transferable[]): Promise<T> {
     const wk = ensureWorker();
+    const isControl = msg.type === 'init' || msg.type === 'loadTier' || msg.type === 'release';
+    const givenId = (msg as { reqId?: number }).reqId;
+    const reqId = typeof givenId === 'number' ? givenId : reqSeq++;
+    const payload = (isControl ? { ...msg, reqId } : msg) as OcrWorkerRequest;
     return new Promise<T>((resolve, reject) => {
-        if (msg.type === 'detect' || msg.type === 'recognize' || msg.type === 'repost' || msg.type === 'getCrop') {
-            pending.set(msg.reqId, { resolve: v => resolve(v as T), reject });
-        } else {
-            controlPending = { resolve: v => resolve(v as T), reject };
+        pending.set(reqId, { resolve: v => resolve(v as T), reject });
+        if (isControl) controlReqIds.push(reqId);
+        try {
+            wk.postMessage(payload, transfer || []);
+        } catch (err) {
+            takePending(reqId);
+            reject(err as Error);
         }
-        wk.postMessage(msg, transfer || []);
     });
 }
 
 async function initWorker(): Promise<void> {
     if (workerReady) return;
-    await sendWorker({ type: 'init', wasmPaths: resUrl('./ort/'), forceWasm });
-    workerReady = true;
+    if (inFlightInit) return inFlightInit;
+    const wk = ensureWorker();
+    let task!: Promise<void>;
+    task = (async () => {
+        try {
+            await sendWorker({ type: 'init', wasmPaths: resUrl('./ort/'), forceWasm });
+            workerReady = true;
+        } catch (err) {
+            workerReady = false;
+            activeTier = null;
+            activeDict = [];
+            backendStatus = null;
+            updateBackendDisplay();
+            // 初始化失败的 Worker 不再复用：终止并释放，下次调用自动重建，绝不卡在「正在初始化…」
+            if (worker === wk) worker = null;
+            try { wk.terminate(); } catch { /* ignore */ }
+            throw err;
+        } finally {
+            if (inFlightInit === task) inFlightInit = null;
+        }
+    })();
+    inFlightInit = task;
+    return task;
 }
 
-/** 仅激活指定档位的一对 det/rec 会话；切换时 Worker 内部先 release() 旧会话 */
+/** 控制消息串行链：loadTier / release 绝不在 Worker 中交错执行 */
+function enqueueControl<T>(fn: () => Promise<T>): Promise<T> {
+    const run = controlChain.then(fn, fn);
+    controlChain = run.then(() => undefined, () => undefined);
+    return run;
+}
+
+/** 仅激活指定档位的一对 det/rec 会话；同档位并发调用共享同一 Promise，切换时 Worker 内部先 release() 旧会话 */
 export async function activateOcrTier(tier: OcrTier): Promise<boolean> {
-    const [, models] = await Promise.all([
-        initWorker(),
-        Promise.all([resolveModel(tier, 'det'), resolveModel(tier, 'rec'), resolveModel(tier, 'dict')])
-    ]);
-    const [det, rec, dict] = models;
-    if (!det || !rec || !dict) {
-        setStatus(`缺少 ${TIER_INFO[tier].label} 模型，请点击「挂载模型」`);
-        return false;
-    }
-    setStatus(`正在初始化 ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights}）推理会话…`);
-    const detBuf = det.data as ArrayBuffer, recBuf = rec.data as ArrayBuffer;
-    const transfer = det.source !== 'mounted' && rec.source !== 'mounted' ? [detBuf, recBuf] : undefined;
-    await sendWorker({
-        type: 'loadTier', tier, det: detBuf, rec: recBuf, dict: dict.data as string, forceWasm
-    }, transfer);
-    activeTier = tier;
-    activeDict = (dict.data as string).replace(/\r/g, '').split('\n').filter(Boolean);
-    const label = backendLabel(backendStatus);
-    setStatus(`就绪 · ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights}）· ${label} · ${activeDict.length} 字字典（${det.source === 'builtin' ? '内置' : '本地缓存'}）`);
-    log(`[模型] 激活 ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights} 权重，${activeDict.length} 字，${label}：det ${backendStatus?.det || 'wasm'} / rec ${backendStatus?.rec || 'wasm'}）`);
-    updateModelStatus();
-    return true;
+    const inflight = inFlightTiers.get(tier);
+    if (inflight) return inflight;
+    let task!: Promise<boolean>;
+    task = (async (): Promise<boolean> => {
+        try {
+            const [, models] = await Promise.all([
+                initWorker(),
+                Promise.all([resolveModel(tier, 'det'), resolveModel(tier, 'rec'), resolveModel(tier, 'dict')])
+            ]);
+            const [det, rec, dict] = models;
+            if (!det || !rec || !dict) {
+                setStatus(`缺少 ${TIER_INFO[tier].label} 模型，请点击「挂载模型」`);
+                return false;
+            }
+            setStatus(`正在初始化 ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights}）推理会话…`);
+            const detBuf = det.data as ArrayBuffer, recBuf = rec.data as ArrayBuffer;
+            const transfer = det.source !== 'mounted' && rec.source !== 'mounted' ? [detBuf, recBuf] : undefined;
+            return await enqueueControl(async () => {
+                try {
+                    await sendWorker({
+                        type: 'loadTier', tier, det: detBuf, rec: recBuf, dict: dict.data as string, forceWasm
+                    }, transfer);
+                } catch (err) {
+                    // Worker 侧已释放半初始化会话并复位；主线程同步复位，避免残留旧档位状态
+                    activeTier = null;
+                    activeDict = [];
+                    throw err;
+                }
+                activeTier = tier;
+                activeDict = (dict.data as string).replace(/\r/g, '').split('\n').filter(Boolean);
+                const label = backendLabel(backendStatus);
+                setStatus(`就绪 · ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights}）· ${label} · ${activeDict.length} 字字典（${det.source === 'builtin' ? '内置' : '本地缓存'}）`);
+                log(`[模型] 激活 ${TIER_INFO[tier].label}（${TIER_INFO[tier].weights} 权重，${activeDict.length} 字，${label}：det ${backendStatus?.det || 'wasm'} / rec ${backendStatus?.rec || 'wasm'}）`);
+                updateModelStatus();
+                return true;
+            });
+        } catch (err) {
+            const msg = (err as Error).message || String(err);
+            activeTier = null;
+            activeDict = [];
+            setStatus(`初始化 ${TIER_INFO[tier].label} 失败：${msg}`);
+            log(`[错误] 激活 ${TIER_INFO[tier].label} 失败：${msg}`);
+            throw err;
+        } finally {
+            if (inFlightTiers.get(tier) === task) inFlightTiers.delete(tier);
+        }
+    })();
+    inFlightTiers.set(tier, task);
+    return task;
 }
 
 /** 调试/兼容场景：手动切换强制 WASM 与 WebGPU 优先，并重建当前档位会话 */
@@ -773,6 +909,8 @@ async function pickTierForImage(): Promise<OcrTier | null> {
     w.autoReason = info.reason;
     if (avail.includes(picked)) {
         w.tier = picked;
+        // 档位一旦确定立即同步刷新胶囊与状态文字，避免左上角档位与右侧状态文案错位
+        updateModelStatus();
         return picked;
     }
     const fallback = byDist.find(t => avail.includes(t)) || null;
@@ -781,6 +919,7 @@ async function pickTierForImage(): Promise<OcrTier | null> {
         log(`[Auto] ${info.reason} → 推荐 ${picked}，本地可用 ${fallback}`);
     }
     w.tier = fallback || picked;
+    updateModelStatus();
     return fallback;
 }
 
@@ -1022,9 +1161,21 @@ function generateSample(sampleId: string): { canvas: HTMLCanvasElement; gt: Samp
     return { canvas: c, gt };
 }
 
-function setSourceCanvas(canvas: HTMLCanvasElement, opts: { sampleId?: string; sourceElId?: string | null; sourceAssetId?: string | null } = {}): void {
+/** 递增管线版本号并释放 busy 占用：旧样张/旧图后续阶段立即作废，新图无需等待 whenOcrIdle() */
+function invalidateOcrPipeline(): void {
+    pipelineSeq++;
     pipelineRunId++;
+    if (w.busy) {
+        w.busy = false;
+        const busyBtn = elById<HTMLButtonElement>('ocrRunBtn');
+        if (busyBtn) busyBtn.disabled = false;
+    }
+}
+
+function setSourceCanvas(canvas: HTMLCanvasElement, opts: { sampleId?: string; sourceElId?: string | null; sourceAssetId?: string | null } = {}): void {
+    invalidateOcrPipeline();
     w.srcCanvas = canvas;
+    w.activeLayer = 'raw';
     w.sampleId = opts.sampleId || '';
     w.sourceElId = opts.sourceElId ?? null;
     w.sourceAssetId = opts.sourceAssetId ?? null;
@@ -1055,6 +1206,8 @@ function setSourceCanvas(canvas: HTMLCanvasElement, opts: { sampleId?: string; s
     } catch { w.preScene = null; }
     showSceneBadge();
     updateModelStatus();
+    // 立即同步绘制一次源图，弹窗打开瞬间即出图，消灭白屏等待
+    drawOcrPreview();
 }
 
 /** 毫秒级预判结果即时展示在场景徽章 */
@@ -1132,12 +1285,6 @@ function applySceneRecommendation(scene: OcrSceneResult | null): void {
     if (preset.activeStage) w.activeStage = preset.activeStage;
 }
 
-/** 当前推理未结束时排队切换源图，避免旧管线的识别结果混入新图 */
-function runWhenOcrIdle(fn: () => void): void {
-    if (w.busy) { w.afterBusyQueue.push(fn); return; }
-    fn();
-}
-
 function whenOcrIdle(): Promise<void> {
     if (!w.busy) return Promise.resolve();
     return new Promise(resolve => { w.afterBusyQueue.push(resolve); });
@@ -1152,34 +1299,35 @@ function drainAfterBusyQueue(): void {
 }
 
 export function loadOcrSample(sampleId: string): void {
-    if (!w.open) openOcrModal();
-    runWhenOcrIdle(() => {
-        const { canvas } = generateSample(sampleId);
-        setSourceCanvas(canvas, { sampleId });
-        document.querySelectorAll<HTMLElement>('#ocrModal .ocr-sample-btn').forEach(b => b.classList.toggle('active', b.dataset.sample === sampleId));
-        void runOcrPipeline().then(() => {
-            // 仅当当前仍是该样张时才覆盖输出标签与阶段（防止连续切换样张时过期回调覆盖新结果）
-            if (w.sampleId !== sampleId) return;
-            if (sampleId === 'table' && w.post?.tableResult) {
-                w.outTab = 'table';
-                w.quickMode = 'full';
-                renderOcrWorkbench();
-            } else if (sampleId === 'cad' && w.cad) {
-                w.outTab = 'cad';
-                w.activeStage = 3;
-                w.showCad = true;
-                const cadChk = elById<HTMLInputElement>('chkOcrCad');
-                if (cadChk) cadChk.checked = true;
-                renderOcrWorkbench();
-            }
-        });
+    if (!w.open) showOcrModal();
+    const { canvas } = generateSample(sampleId);
+    // setSourceCanvas 递增 pipelineSeq 并立即同步绘制预览，旧样张管线后续阶段自动作废
+    setSourceCanvas(canvas, { sampleId });
+    drawOcrPreview();
+    document.querySelectorAll<HTMLElement>('#ocrModal .ocr-sample-btn').forEach(b => b.classList.toggle('active', b.dataset.sample === sampleId));
+    void runOcrPipeline().then(() => {
+        // 仅当当前仍是该样张时才覆盖输出标签与阶段（防止连续切换样张时过期回调覆盖新结果）
+        if (w.sampleId !== sampleId) return;
+        if (sampleId === 'table' && w.post?.tableResult) {
+            w.outTab = 'table';
+            w.quickMode = 'full';
+            renderOcrWorkbench();
+        } else if (sampleId === 'cad' && w.cad) {
+            w.outTab = 'cad';
+            w.activeStage = 3;
+            w.showCad = true;
+            const cadChk = elById<HTMLInputElement>('chkOcrCad');
+            if (cadChk) cadChk.checked = true;
+            renderOcrWorkbench();
+        }
     });
 }
 
 export async function loadOcrImage(file: File): Promise<void> {
     if (!file.type.startsWith('image/')) return;
     if (!w.open) openOcrModal();
-    await whenOcrIdle();
+    // 立即抢占旧样张/旧图管线（无需等待 whenOcrIdle），解码完成即开始识别新图
+    invalidateOcrPipeline();
     try {
         // 优先 createImageBitmap 直接解码（避免 base64 膨胀）；失败时回退 objectURL 并在 finally 释放
         let bitmap: ImageBitmap | null = null;
@@ -1211,6 +1359,7 @@ export async function loadOcrImage(file: File): Promise<void> {
             c.height = Math.max(32, Math.min(16000, Math.round(natH * scale)));
             c.getContext('2d')!.drawImage(source!, 0, 0, c.width, c.height);
             setSourceCanvas(c);
+            drawOcrPreview();
         } finally {
             bitmap?.close();
         }
@@ -1224,7 +1373,8 @@ export async function loadOcrImage(file: File): Promise<void> {
 async function loadOcrCanvasImageEl(imgEl: CanvasElement): Promise<void> {
     const ref = imgEl.image;
     if (!ref) return;
-    await whenOcrIdle();
+    // 抢占旧样张/旧图管线，马上载入用户选中的画布图片
+    invalidateOcrPipeline();
     const url = state.assets[ref.assetId] || state.assets[ref.originalAssetId];
     if (!url) { toast('未找到图片资源', 'error'); return; }
     try {
@@ -1244,6 +1394,7 @@ async function loadOcrCanvasImageEl(imgEl: CanvasElement): Promise<void> {
         setSourceCanvas(c, { sourceElId: imgEl.id, sourceAssetId: ref.assetId });
         document.querySelectorAll<HTMLElement>('#ocrModal .ocr-sample-btn').forEach(b => b.classList.remove('active'));
         if (!w.open) showOcrModal(); else renderOcrWorkbench();
+        drawOcrPreview();
         log(`[画布] 载入图片「${imgEl.name}」${crop ? '（已按 crop 区域裁切）' : ''}`);
         await runOcrPipeline();
     } catch { toast('载入画布图片失败', 'error'); }
@@ -1275,7 +1426,7 @@ function getCanvasRgba(): Uint8ClampedArray {
     return rgba;
 }
 
-async function runStage1Detection(rgba: Uint8ClampedArray): Promise<void> {
+async function runStage1Detection(rgba: Uint8ClampedArray, isStale?: () => boolean): Promise<void> {
     const id = reqSeq++;
     // Transferable 会 detach 传入缓冲，必须切片发送，保护主线程缓存的 srcRgba
     const copy = rgba.slice();
@@ -1283,6 +1434,7 @@ async function runStage1Detection(rgba: Uint8ClampedArray): Promise<void> {
         { type: 'detect', reqId: id, rgba: copy, width: w.srcCanvas.width, height: w.srcCanvas.height, detParams: w.detParams },
         [copy.buffer]
     );
+    if (isStale?.()) return;
     w.det = {
         probMap: r.probMap, padW: r.padW, padH: r.padH, resizeW: r.resizeW, resizeH: r.resizeH,
         scaleX: r.scaleX, scaleY: r.scaleY, boxes: r.boxes, funnel: r.funnel, tiles: r.tiles
@@ -1292,11 +1444,12 @@ async function runStage1Detection(rgba: Uint8ClampedArray): Promise<void> {
 }
 
 /** 复用首轮 probMap 重新执行 DBNet 后处理，不再次运行 det.onnx */
-async function runZeroRedundantRepost(origW: number, params: OcrDetParams = w.detParams): Promise<OcrBox[]> {
+async function runZeroRedundantRepost(origW: number, params: OcrDetParams = w.detParams, isStale?: () => boolean): Promise<OcrBox[]> {
     const id = reqSeq++;
     const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'repostDone' }>>(
         { type: 'repost', reqId: id, detParams: params, origW }
     );
+    if (isStale?.()) return r.boxes;
     w.det.boxes = r.boxes;
     w.det.funnel = r.funnel;
     log(`[Iter] 复用首轮 probMap 调整阈值 → ${r.boxes.length} 框（未重跑 det.onnx）`);
@@ -1370,12 +1523,13 @@ async function rerunDetParams(): Promise<void> {
     }
 }
 
-async function runStage2Recognition(boxes: OcrBox[], reuseMap = new Map<number, OcrRecItem>()): Promise<void> {
-    if (!boxes.length) { w.rec.items = []; return; }
+async function runStage2Recognition(boxes: OcrBox[], reuseMap = new Map<number, OcrRecItem>(), isStale?: () => boolean): Promise<void> {
+    if (!boxes.length) { if (!isStale?.()) w.rec.items = []; return; }
     const id = reqSeq++;
     const r = await sendWorker<Extract<OcrWorkerResponse, { type: 'recDone' }>>(
         { type: 'recognize', reqId: id, useCachedImage: true, boxes, recParams: w.recParams }
     );
+    if (isStale?.()) return;
     const byId = new Map(r.items.map(it => [it.id, it]));
     const merged = boxes.map(b => {
         const hit = byId.get(b.id);
@@ -1471,20 +1625,18 @@ function runStage3(): void {
     renderOcrWorkbench();
 }
 
-let pipelineQueued = false;
-
 export async function runOcrPipeline(): Promise<void> {
-    if (w.busy) { pipelineQueued = true; return; }
     if (!w.srcCanvas.width || !w.srcCanvas.height) return;
-    pipelineQueued = false;
+    // 每次运行递增版本号：旧任务（如默认样张）在任意 await 后检测到 stale 即丢弃后续阶段，不阻塞新图
+    const seq = ++pipelineSeq;
+    const stale = (): boolean => seq !== pipelineSeq;
+    pipelineRunId++;
     w.busy = true;
     const busyBtn = elById<HTMLButtonElement>('ocrRunBtn');
     if (busyBtn) busyBtn.disabled = true;
     const bar = elById<HTMLDivElement>('ocrProgressBar');
     if (bar) bar.style.width = '0%';
     const t0 = performance.now();
-    const runId = ++pipelineRunId;
-    const stale = (): boolean => runId !== pipelineRunId;
     try {
         const wanted = w.tierMode === 'manual' ? w.tier : await pickTierForImage();
         if (stale()) return;
@@ -1500,9 +1652,9 @@ export async function runOcrPipeline(): Promise<void> {
             if (!ok) { renderOcrWorkbench(); return; }
         }
         const rgba = getCanvasRgba();
-        await runStage1Detection(rgba);
+        await runStage1Detection(rgba, stale);
         if (stale()) return;
-        await runStage2Recognition(w.det.boxes);
+        await runStage2Recognition(w.det.boxes, new Map(), stale);
         if (stale()) return;
         w.iterJ = evaluatePipelineQuality(w.rec.items).J;
 
@@ -1516,7 +1668,7 @@ export async function runOcrPipeline(): Promise<void> {
                 use_dilation: true
             };
             const prevById = new Map(w.rec.items.map(it => [it.id, it]));
-            const boxes = await runZeroRedundantRepost(w.srcCanvas.width, iterParams);
+            const boxes = await runZeroRedundantRepost(w.srcCanvas.width, iterParams, stale);
             if (stale()) return;
             const changed = boxes.filter(b => !prevById.has(b.id));
             if (changed.length) {
@@ -1543,16 +1695,18 @@ export async function runOcrPipeline(): Promise<void> {
         if (txt) txt.textContent = `识别完成 · ${kept} 行 · ${(ms / 1000).toFixed(1)}s`;
         log(`[性能] ${TIER_INFO[w.tier].label} 全流程 ${ms} ms，${kept} 行`);
     } catch (err) {
+        // 被新图/新样张抢占的旧任务静默退出，不弹出过期错误
+        if (stale()) return;
         toast(`OCR 推理失败：${(err as Error).message}`, 'error');
         log(`[错误] ${(err as Error).message}`);
         renderOcrWorkbench();
     } finally {
-        w.busy = false;
-        if (busyBtn) busyBtn.disabled = false;
-        // 顺序排空等待队列（多次 whenOcrIdle / 排队切换样张都能正常 resolve）
-        drainAfterBusyQueue();
-        // 推理期间若又触发新的识别请求（如切换源图/参数），结束后补跑最新一次，避免被 busy 直接吞掉
-        if (pipelineQueued) { pipelineQueued = false; void runOcrPipeline(); }
+        // 仅最新任务拥有 busy 复位权，避免过期任务 finally 误清新任务状态
+        if (seq === pipelineSeq) {
+            w.busy = false;
+            if (busyBtn) busyBtn.disabled = false;
+            drainAfterBusyQueue();
+        }
     }
 }
 
@@ -1572,8 +1726,14 @@ function showOcrModal(): void {
 export function openOcrModal(): void {
     showOcrModal();
     // 首次加载与 w.sampleId 初始值及 index.html 默认 active 样张保持一致（receipt）
-    if (!w.srcCanvas.width) loadOcrSample(w.sampleId || 'receipt');
-    else void runOcrPipeline();
+    if (!w.srcCanvas.width) {
+        loadOcrSample(w.sampleId || 'receipt');
+    } else if (!w.post) {
+        // 已有源图但尚未产出识别结果（如上次被抢占/关闭）才补跑
+        void runOcrPipeline();
+    }
+    // 已有有效识别结果时仅展示既有画面与结果，不重复重跑 runOcrPipeline()
+    drawOcrPreview();
 }
 
 export function closeOcrModal(): void {
@@ -2762,8 +2922,9 @@ export function startOcrRegionCapture(): void {
                 tasks.push(drawCanvasNodeInto(octx, node, nr, sx, sy, sw, sh, destX, destY));
             }
             await Promise.all(tasks);
-            openOcrModal();
+            if (!w.open) showOcrModal();
             setSourceCanvas(out);
+            drawOcrPreview();
             void runOcrPipeline();
             toast('已截取选区并载入 OCR 工作台', 'success');
         })();
@@ -3005,6 +3166,7 @@ function bindOcrEventsOnce(): void {
     elById('ocrReleaseBtn')?.addEventListener('click', async () => {
         if (workerReady) await sendWorker({ type: 'release' });
         activeTier = null; activeDict = [];
+        warmPromise = null;
         setStatus('已释放推理会话内存（WebGPU / WASM）');
         toast('已释放 OCR 模型会话', 'info');
     });
@@ -3118,8 +3280,12 @@ export const __ocrTest = {
     clearEventsBoundForTest(): void { eventsBound = false; },
     clearWorkerForTest(): void {
         worker = null; workerReady = false; activeTier = null; activeDict = [];
-        backendStatus = null; controlPending = null; pending.clear();
+        backendStatus = null; pending.clear(); controlReqIds = [];
+        inFlightInit = null; inFlightTiers.clear(); controlChain = Promise.resolve();
+        warmPromise = null; warmScheduled = false;
     },
+    getActiveTier: (): OcrTier | null => activeTier,
+    getActiveDictLen: (): number => activeDict.length,
     resetCachesForTest(): void {
         inFlightModels.clear(); availTiersPromise = null; probPreviewCache = null;
         cropPending.clear(); cadCache = null;
