@@ -2752,41 +2752,95 @@ export function buildWeChatSNodes(cx: number, cy: number, rArc: number, halfSpin
 export function scoreWeChatSMask(
     holeBin: Uint8Array, bw: number, bh: number,
     lcx: number, lcy: number, rArc: number, halfSpine: number, strokeR: number,
-    angleRad: number, sweepDeg: number, mirrorX: boolean
+    angleRad: number, sweepDeg: number, mirrorX: boolean,
+    stepOverride?: number
 ): number {
+    return scoreWeChatSMaskBatch(holeBin, bw, bh, lcx, lcy, rArc, halfSpine, [strokeR], angleRad, sweepDeg, mirrorX, stepOverride)[0];
+}
+
+/** 同一组几何参数下批量评估多个线宽：minD² 仅计算一次，线宽阈值仅做比较 */
+function scoreWeChatSMaskBatch(
+    holeBin: Uint8Array, bw: number, bh: number,
+    lcx: number, lcy: number, rArc: number, halfSpine: number,
+    strokeRs: readonly number[],
+    angleRad: number, sweepDeg: number, mirrorX: boolean,
+    stepOverride?: number
+): number[] {
     const ca = Math.cos(angleRad), sa = Math.sin(angleRad);
     const sxSign = mirrorX ? -1 : 1;
     const rad = sweepDeg * Math.PI / 180;
     const endAngU = Math.PI + rad, endAngL = rad;
-    const step = Math.max(1, Math.floor(Math.min(bw, bh) / 28));
-    let inter = 0, union = 0;
+    const endUx = rArc * Math.cos(endAngU), endUy = rArc * Math.sin(endAngU);
+    const endLx = rArc * Math.cos(endAngL), endLy = rArc * Math.sin(endAngL);
+    const cRad = Math.cos(rad), sRad = Math.sin(rad), wideSweep = rad >= Math.PI;
+    const m = strokeRs.length;
+    const r2s = new Float64Array(m);
+    let minR2 = Infinity, maxR2 = 0;
+    for (let i = 0; i < m; i++) {
+        const r = r2s[i] = strokeRs[i] * strokeRs[i];
+        if (r < minR2) minR2 = r;
+        if (r > maxR2) maxR2 = r;
+    }
+    const step = stepOverride ?? Math.max(1, Math.floor(Math.min(bw, bh) / 28));
+    let maskCount = 0;
+    const shapeCounts = new Int32Array(m), interCounts = new Int32Array(m);
     for (let y = 0; y < bh; y += step) {
         const dy = y - lcy;
         for (let x = 0; x < bw; x += step) {
             const dx = x - lcx;
             const isMask = holeBin[y * bw + x] === 1;
+            if (isMask) maskCount++;
             const lx = (dx * ca + dy * sa) * sxSign;
             const ly = -dx * sa + dy * ca;
             const cly = Math.max(-halfSpine, Math.min(halfSpine, ly));
-            let minD = Math.hypot(lx, ly - cly);
-            const udx = lx - rArc, udy = ly + halfSpine;
-            let uRel = Math.atan2(udy, udx) - Math.PI;
-            while (uRel < 0) uRel += Math.PI * 2;
-            while (uRel >= Math.PI * 2) uRel -= Math.PI * 2;
-            if (uRel <= rad) minD = Math.min(minD, Math.abs(Math.hypot(udx, udy) - rArc));
-            else minD = Math.min(minD, Math.hypot(udx + rArc, udy), Math.hypot(udx - rArc * Math.cos(endAngU), udy - rArc * Math.sin(endAngU)));
-            const ldx = lx + rArc, ldy = ly - halfSpine;
-            let lRel = Math.atan2(ldy, ldx);
-            while (lRel < 0) lRel += Math.PI * 2;
-            while (lRel >= Math.PI * 2) lRel -= Math.PI * 2;
-            if (lRel <= rad) minD = Math.min(minD, Math.abs(Math.hypot(ldx, ldy) - rArc));
-            else minD = Math.min(minD, Math.hypot(ldx - rArc, ldy), Math.hypot(ldx - rArc * Math.cos(endAngL), ldy - rArc * Math.sin(endAngL)));
-            const isShape = minD <= strokeR;
-            if (isMask && isShape) inter++;
-            if (isMask || isShape) union++;
+            let minD2 = lx * lx + (ly - cly) * (ly - cly);
+            if (minD2 > minR2) {
+                const udx = lx - rArc, udy = ly + halfSpine;
+                // 扇形判据 [0, rad]（省去每像素 atan2）：w = (-udx, -udy)，Δ = angle(w)
+                const uCross = -cRad * udy + sRad * udx;
+                const uIn = wideSweep ? (udy <= 0 || uCross < 0) : (udy <= 0 && uCross <= 0);
+                if (uIn) {
+                    const d = Math.sqrt(udx * udx + udy * udy) - rArc;
+                    const d2 = d * d;
+                    if (d2 < minD2) minD2 = d2;
+                } else {
+                    const e1 = (udx + rArc) * (udx + rArc) + udy * udy;
+                    const eu = udx - endUx, ev = udy - endUy;
+                    const d2 = Math.min(e1, eu * eu + ev * ev);
+                    if (d2 < minD2) minD2 = d2;
+                }
+            }
+            if (minD2 > minR2) {
+                const ldx = lx + rArc, ldy = ly - halfSpine;
+                const lCross = cRad * ldy - sRad * ldx;
+                const lIn = wideSweep ? (ldy >= 0 || lCross < 0) : (ldy >= 0 && lCross <= 0);
+                if (lIn) {
+                    const d = Math.sqrt(ldx * ldx + ldy * ldy) - rArc;
+                    const d2 = d * d;
+                    if (d2 < minD2) minD2 = d2;
+                } else {
+                    const e1 = (ldx - rArc) * (ldx - rArc) + ldy * ldy;
+                    const elx = ldx - endLx, ely = ldy - endLy;
+                    const d2 = Math.min(e1, elx * elx + ely * ely);
+                    if (d2 < minD2) minD2 = d2;
+                }
+            }
+            if (minD2 <= maxR2) {
+                for (let i = 0; i < m; i++) {
+                    if (minD2 <= r2s[i]) {
+                        shapeCounts[i]++;
+                        if (isMask) interCounts[i]++;
+                    }
+                }
+            }
         }
     }
-    return union > 0 ? inter / union : 0;
+    const res = new Array<number>(m);
+    for (let i = 0; i < m; i++) {
+        const union = maskCount + shapeCounts[i] - interCounts[i];
+        res[i] = union > 0 ? interCounts[i] / union : 0;
+    }
+    return res;
 }
 
 export interface CurvedCapsuleResult {
@@ -3061,43 +3115,99 @@ export function fitMiniProgramOuterBadge(
     const sRadii: number[] = [];
     for (let i = 0; i < bw * bh; i++) if (skelHole[i] && dtHole[i] > 0.5) sRadii.push(dtHole[i]);
     sRadii.sort((a, b) => a - b);
-    const rawStrokeR = sRadii.length >= 3 ? sRadii[Math.floor(sRadii.length * 0.50)] * 0.64 : fit.r * 0.062;
-    const estStrokeR = Math.max(fit.r * 0.052, Math.min(fit.r * 0.078, rawStrokeR));
+    // 距离变换 dtHole 本身已是半线宽：去除过激的 ×0.64 收缩，并将上限从 0.078R 放宽至 0.115R
+    const rawStrokeR = sRadii.length >= 3 ? sRadii[Math.floor(sRadii.length * 0.50)] * 0.88 : fit.r * 0.088;
+    const estStrokeR = Math.max(fit.r * 0.055, Math.min(fit.r * 0.115, rawStrokeR));
+
+    // 评分中心与实际绘制中心（fit.cx, fit.cy）对齐，除非孔洞明显偏心 (>0.12R)
+    const hcx = fit.cx - x0, hcy = fit.cy - y0;
+    const fitCx = Math.hypot(hcx - lcx, hcy - lcy) <= fit.r * 0.12 ? hcx : lcx;
+    const fitCy = Math.hypot(hcx - lcx, hcy - lcy) <= fit.r * 0.12 ? hcy : lcy;
 
     const baseAngles = [0, pcaAngle, pcaAngle - Math.PI * 0.5, pcaAngle + Math.PI * 0.5];
-    const rArcCands = [fit.r * 0.21, fit.r * 0.25, fit.r * 0.29, fit.r * 0.33];
-    const spineCands = [fit.r * 0.08, fit.r * 0.14, fit.r * 0.20];
-    const stCands = [estStrokeR * 0.85, estStrokeR * 0.95, estStrokeR * 1.05];
-    let best = { iou: 0, ang: 0, rA: fit.r * 0.25, hs: fit.r * 0.14, sw: 225, stR: estStrokeR, mirrorX: false };
+    const rArcCands = [fit.r * 0.20, fit.r * 0.24, fit.r * 0.28, fit.r * 0.32];
+    const spineCands = [fit.r * 0.08, fit.r * 0.14, fit.r * 0.20, fit.r * 0.25, fit.r * 0.30];
+    const stCands = [
+        Math.max(fit.r * 0.05, estStrokeR * 0.82),
+        estStrokeR * 0.92,
+        estStrokeR,
+        Math.min(fit.r * 0.12, estStrokeR * 1.10),
+        Math.min(fit.r * 0.12, estStrokeR * 1.20)
+    ];
+    let best = { iou: 0, ang: 0, rA: fit.r * 0.28, hs: fit.r * 0.24, sw: 240, stR: estStrokeR, mirrorX: false };
 
-    // 阶段 1：方向 / 镜像 / 弧半径 / 脊长粗搜索
+    // 阶段 1：方向 / 镜像 / 弧半径 / 脊长粗搜索（保持快速 step）
     for (const mirrorX of [false, true]) {
         for (const baseAng of baseAngles) {
             for (const dDeg of [-15, 0, 15]) {
-                const ang = baseAng + dDeg * Math.PI / 180;
+                const ang = baseAng + (dDeg * Math.PI) / 180;
                 for (const rA of rArcCands) {
                     for (const hs of spineCands) {
-                        const iou = scoreWeChatSMask(holeBin, bw, bh, lcx, lcy, rA, hs, estStrokeR, ang, 225, mirrorX);
-                        if (iou > best.iou) best = { iou, ang, rA, hs, sw: 225, stR: estStrokeR, mirrorX };
+                        const iou = scoreWeChatSMask(holeBin, bw, bh, fitCx, fitCy, rA, hs, estStrokeR, ang, 240, mirrorX);
+                        if (iou > best.iou) best = { iou, ang, rA, hs, sw: 240, stR: estStrokeR, mirrorX };
                     }
                 }
             }
         }
     }
-    // 阶段 2：细坐标下降精修
+
+    // 性能保护：真实 S 徽章粗搜索 IoU 通常 > 0.6；中心彩色 Logo 等非徽章圆盘粗搜索 IoU 很低，
+    // 跳过昂贵的全像素细网格与坐标下降，直接走下方非标准徽章兜底
+    if (best.iou >= 0.40) {
+    // 阶段 2：全像素 step=1 细网格搜索
     const bAng = best.ang, bR = best.rA, bHs = best.hs, bMir = best.mirrorX;
     for (const dDeg of [-8, -4, 0, 4, 8]) {
-        const ang = bAng + dDeg * Math.PI / 180;
-        for (const rA of [bR * 0.90, bR * 0.97, bR * 1.04, bR * 1.11]) {
-            for (const hs of [bHs * 0.82, bHs, bHs * 1.18]) {
-                for (const sw of [205, 222, 240, 255]) {
-                    for (const stR of stCands) {
-                        const iou = scoreWeChatSMask(holeBin, bw, bh, lcx, lcy, rA, hs, stR, ang, sw, bMir);
-                        if (iou > best.iou) best = { iou, ang, rA, hs, sw, stR, mirrorX: bMir };
+        const ang = bAng + (dDeg * Math.PI) / 180;
+        for (const rA of [bR * 0.88, bR * 0.95, bR * 1.02, bR * 1.09]) {
+            for (const hs of [bHs * 0.82, bHs * 0.92, bHs, bHs * 1.12, bHs * 1.22]) {
+                for (const sw of [205, 220, 232, 242, 252, 265]) {
+                    const ious = scoreWeChatSMaskBatch(holeBin, bw, bh, fitCx, fitCy, rA, hs, stCands, ang, sw, bMir, 1);
+                    for (let si = 0; si < stCands.length; si++) {
+                        const iou = ious[si];
+                        if (iou > best.iou) best = { iou, ang, rA, hs, sw, stR: stCands[si], mirrorX: bMir };
                     }
                 }
             }
         }
+    }
+
+    // 阶段 3：连续坐标下降精修（角度至 ±1°、线宽 ±0.004R、脊长/半径 ±0.01R、扫角 ±3°）
+    const clampR = (v: number): number => Math.max(fit.r * 0.14, Math.min(fit.r * 0.38, v));
+    const clampHs = (v: number): number => Math.max(fit.r * 0.02, Math.min(fit.r * 0.36, v));
+    const clampSt = (v: number): number => Math.max(fit.r * 0.05, Math.min(fit.r * 0.125, v));
+    const clampSw = (v: number): number => Math.max(180, Math.min(280, v));
+    for (const frac of [1, 0.45]) {
+        const dAng = (4 * frac * Math.PI) / 180;
+        const dR = fit.r * 0.02 * frac;
+        const dHs = fit.r * 0.025 * frac;
+        const dSt = fit.r * 0.01 * frac;
+        const dSw = 8 * frac;
+        for (const d of [-dAng, dAng]) {
+            const ang = best.ang + d;
+            const iou = scoreWeChatSMask(holeBin, bw, bh, fitCx, fitCy, best.rA, best.hs, best.stR, ang, best.sw, bMir, 1);
+            if (iou > best.iou) best = { ...best, iou, ang };
+        }
+        for (const d of [-dR, dR]) {
+            const rA = clampR(best.rA + d);
+            const iou = scoreWeChatSMask(holeBin, bw, bh, fitCx, fitCy, rA, best.hs, best.stR, best.ang, best.sw, bMir, 1);
+            if (iou > best.iou) best = { ...best, iou, rA };
+        }
+        for (const d of [-dHs, dHs]) {
+            const hs = clampHs(best.hs + d);
+            const iou = scoreWeChatSMask(holeBin, bw, bh, fitCx, fitCy, best.rA, hs, best.stR, best.ang, best.sw, bMir, 1);
+            if (iou > best.iou) best = { ...best, iou, hs };
+        }
+        for (const d of [-dSt, dSt]) {
+            const stR = clampSt(best.stR + d);
+            const iou = scoreWeChatSMask(holeBin, bw, bh, fitCx, fitCy, best.rA, best.hs, stR, best.ang, best.sw, bMir, 1);
+            if (iou > best.iou) best = { ...best, iou, stR };
+        }
+        for (const d of [-dSw, dSw]) {
+            const sw = clampSw(best.sw + d);
+            const iou = scoreWeChatSMask(holeBin, bw, bh, fitCx, fitCy, best.rA, best.hs, best.stR, best.ang, sw, bMir, 1);
+            if (iou > best.iou) best = { ...best, iou, sw };
+        }
+    }
     }
 
     const cSx = fit.cx * scale + offX, cSy = fit.cy * scale + offY, cSr = fit.r * scale;
