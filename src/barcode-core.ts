@@ -96,7 +96,7 @@ export const ITF_WIDTHS: Record<string, number[]> = {
 };
 
 // Codabar：1=窄条/宽条按连续 1 个数，0=空（JsBarcode / barcodesymbols 标准表）
-const CODABAR_PATTERNS: Record<string, string> = {
+export const CODABAR_PATTERNS: Record<string, string> = {
     '0': '101010011', '1': '101011001', '2': '101001011', '3': '110010101', '4': '101101001',
     '5': '110101001', '6': '100101011', '7': '100101101', '8': '100110101', '9': '110100101',
     '-': '101001101', '$': '101100101', ':': '1101011011', '/': '1101101011', '.': '1101101101',
@@ -112,8 +112,9 @@ function mod10(digits: string): string {
     return String((10 - (sum % 10)) % 10);
 }
 
-/** 把 'n'/'w' 9 元素 Code 39 模式转成 1/0 位串（宽 = 3X） */
-const code39Bits = (p: string): string => Array.from(p).map(c => c === 'w' ? '111' : '1').join('');
+/** 把 'n'/'w' 9 元素 Code 39 模式转成条空交替的 1/0 位串（宽 = 3X） */
+const code39Bits = (p: string): string =>
+    Array.from(p).map((c, i) => (i % 2 === 0 ? '1' : '0').repeat(c === 'w' ? 3 : 1)).join('');
 
 /** Code 128 Auto A/B/C 智能切换（双数字压缩 + Mod-103 校验） */
 export function encodeCode128(text: string): { bits: string; check: string } {
@@ -149,15 +150,15 @@ export function encodeCode128(text: string): { bits: string; check: string } {
             continue;
         }
         const remaining = upper.slice(i);
-        // 连续 4 个及以上数字或末尾偶数个数字时切换 C 压缩
+        // 连续 4 个及以上数字或末尾恰好偶数个数字时切换 C 压缩
         const digitRun = /^\d+/.exec(remaining)?.[0].length || 0;
-        if (digitRun >= 4 || (digitRun >= 2 && digitRun === remaining.length)) {
+        if (digitRun >= 4 || (digitRun >= 2 && digitRun % 2 === 0 && digitRun === remaining.length)) {
             symbols.push(99); // Code C
             set = 'C';
             continue;
         }
         if (/^[\x00-\x1f]/.test(remaining) && set === 'B') { symbols.push(101); set = 'A'; continue; }
-        if (/^[\x20-\x5f]/.test(remaining) && set === 'A') { symbols.push(100); set = 'B'; continue; }
+        if (/^[\x60-\x7f]/.test(remaining) && set === 'A') { symbols.push(100); set = 'B'; continue; }
         symbols.push(charVal(upper[i], set));
         i++;
     }
@@ -347,11 +348,13 @@ export function buildBarcodeScene(opts: BarcodeBuildOptions): BarcodeBuildResult
         i = j;
     }
     if (opts.frame && opts.format === 'ITF-14') {
-        const fw = Math.min(2.5, X * 1.4);
-        const x0 = quiet * X * 0.45, x1 = moduleCount * X - x0;
-        const y0 = padY + barHeight * 0.14, y1 = padY + barHeight * 0.86;
+        const fw = Math.max(X * 2, Math.min(X * 3, 6));
+        const x0 = Math.max(0, quiet * X * 0.3), x1 = moduleCount * X - x0;
+        const y0 = Math.max(0, padY - fw), y1 = padY + barHeight + fw;
         primitives.push({ kind: 'rect', x: x0, y: y0, w: x1 - x0, h: fw, fill: color });
         primitives.push({ kind: 'rect', x: x0, y: y1 - fw, w: x1 - x0, h: fw, fill: color });
+        primitives.push({ kind: 'rect', x: x0, y: y0, w: fw, h: y1 - y0, fill: color });
+        primitives.push({ kind: 'rect', x: x1 - fw, y: y0, w: fw, h: y1 - y0, fill: color });
     }
     if (opts.showText !== false) {
         for (const h of raw.hri) {

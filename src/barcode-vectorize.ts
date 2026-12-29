@@ -1,7 +1,8 @@
 /* 一维条形码图片转矢量：5 阶段纯函数流水线（Sobel 结构张量检测 → 倾角精修与文字行剥离 → 多扫描线亚像素波形 → 精确解码 / (X,δ) 量化双引擎重建）
  * 严格无 DOM / Canvas 依赖，输入输出均为纯数据。 */
 import {
-    CODE128_PATTERNS, EAN_G, EAN_L, EAN_PARITY, EAN_R,
+    CODE128_PATTERNS, CODE39_PATTERNS, CODABAR_PATTERNS,
+    EAN_G, EAN_L, EAN_PARITY, EAN_R, ITF_WIDTHS,
     buildBarcodeScene, type BarcodeFormat
 } from './barcode-core';
 import type { QrPrimitive, QrVectorScene } from './qr-core';
@@ -11,6 +12,7 @@ export interface BarcodeRegion {
     score: number;
     x: number; y: number; w: number; h: number;
     angle?: number;
+    strict?: boolean;
 }
 
 export interface BarcodeVectorizeOptions {
@@ -25,6 +27,7 @@ export interface BarcodeVectorizeOptions {
 }
 
 export interface BarcodeVectorizeResult {
+    ok?: boolean;
     scene: QrVectorScene;
     format: BarcodeFormat | null;
     value: string;
@@ -269,10 +272,12 @@ export function detectBarcodeRegions(
             if (!closed[stIdx] || vis[stIdx]) continue;
             const q = [stIdx]; vis[stIdx] = 1;
             let x0 = x, x1 = x, y0 = y, y1 = y, area = 0;
-            let cohSum = 0, angSum = 0;
+            let cohSum = 0, sin2Sum = 0, cos2Sum = 0;
             for (let head = 0; head < q.length; head++) {
                 const idx = q[head], px = idx % dw, py = (idx - px) / dw;
-                area++; cohSum += st.coherence[idx]; angSum += st.angle[idx];
+                area++; cohSum += st.coherence[idx];
+                sin2Sum += Math.sin(2 * st.angle[idx]);
+                cos2Sum += Math.cos(2 * st.angle[idx]);
                 if (px < x0) x0 = px; if (px > x1) x1 = px;
                 if (py < y0) y0 = py; if (py > y1) y1 = py;
                 for (const n of [px > 0 ? idx - 1 : -1, px < dw - 1 ? idx + 1 : -1, py > 0 ? idx - dw : -1, py < dh - 1 ? idx + dw : -1]) {
@@ -291,7 +296,7 @@ export function detectBarcodeRegions(
             for (let k = 1; k < vals.length; k++) if ((vals[k - 1] < mean) !== (vals[k] < mean)) transitions++;
             if (transitions < 6) continue;
             // 硬性一维条纹校验：旋平后纯净条纹带内跳变数、模块跨度与 9 条扫描线一致性 / 归一化互相关
-            const avgAng = angSum / area;
+            const avgAng = 0.5 * Math.atan2(sin2Sum, cos2Sum);
             const { stats: wave } = rectifyStripeWaveform(gray, dw, dh, x0, y0, x1, y1, vertical, avgAng);
             if (!wave.ok) continue;
             const box = { x: Math.round(x0 / s), y: Math.round(y0 / s), w: Math.round(bw / s), h: Math.round(bh / s) };
@@ -308,9 +313,10 @@ export function detectBarcodeRegions(
                 return Math.hypot(dx, dy) < c.r || Math.hypot(box.x + box.w / 2 - c.cx, box.y + box.h / 2 - c.cy) < c.r + 0.25 * Math.min(box.w, box.h);
             });
             if (inDisc) continue;
+            const angleDeg = avgAng * 180 / Math.PI;
             regions.push({
                 type: 'barcode', score: (cohSum / area) * Math.min(2, wave.transitions / 30) * (0.65 + 0.35 * wave.ncc),
-                ...box, angle: vertical ? 90 : avgAng * 180 / Math.PI
+                ...box, angle: vertical && angleDeg < 0 ? angleDeg + 180 : angleDeg, strict: wave.strict
             });
         }
     }
@@ -353,9 +359,9 @@ function verticalProjectionSharpness(rot: { data: Float32Array; w: number; h: nu
 /** 在 ±15° 内以垂直投影边缘锐度精修倾角至 < 0.2° */
 export function refineAngle(gray: Float32Array, w: number, h: number, box: Box, initialAngle = 0, searchDeg = 15): number {
     const range = Math.max(5, searchDeg);
-    const center = clamp(initialAngle, -range, range);
+    const center = clamp(initialAngle, -90, 90);
     let best = center, bestScore = -1;
-    for (let a = -range; a <= range; a += 1.5) {
+    for (let a = center - range; a <= center + range; a += 1.5) {
         const sc = verticalProjectionSharpness(rotateCrop(gray, w, h, box, a));
         if (sc > bestScore) { bestScore = sc; best = a; }
     }
@@ -452,13 +458,50 @@ export function extractSubpixelRuns(rot: { data: Float32Array; w: number; h: num
 
 /* -------------------- 阶段 4：双引擎重建 -------------------- */
 
-function runsToBits(runs: readonly number[], X: number): string {
+function runsToBits(runs: readonly number[], X: number, delta = 0): string {
     let bits = '';
     for (let i = 0; i < runs.length; i++) {
-        const k = clamp(Math.round(runs[i] / X), 1, 8);
+        const corrected = runs[i] - (i % 2 === 0 ? delta : -delta);
+        const k = clamp(Math.round(corrected / X), 1, 8);
         bits += (i % 2 === 0 ? '1' : '0').repeat(k);
     }
     return bits;
+}
+
+function decodeCode128Symbols(symbols: readonly number[]): { format: BarcodeFormat; value: string; checkDigit: string } | null {
+    if (symbols.length < 3) return null;
+    const check = symbols[symbols.length - 1];
+    let sum = symbols[0];
+    for (let k = 1; k < symbols.length - 1; k++) sum += symbols[k] * k;
+    if (sum % 103 !== check) return null;
+
+    let set: 'A' | 'B' | 'C' = symbols[0] === 103 ? 'A' : symbols[0] === 104 ? 'B' : 'C';
+    let shiftOnce = false;
+    let text = '';
+    for (let k = 1; k < symbols.length - 1; k++) {
+        const v2 = symbols[k];
+        const curSet: 'A' | 'B' | 'C' = shiftOnce ? (set === 'A' ? 'B' : 'A') : set;
+        shiftOnce = false;
+        if (curSet === 'C') {
+            if (v2 <= 99) text += String(v2).padStart(2, '0');
+            else if (v2 === 100) set = 'B';
+            else if (v2 === 101) set = 'A';
+            continue;
+        }
+        if (v2 === 99) { set = 'C'; continue; }
+        if (v2 === 98) { shiftOnce = true; continue; }
+        if (v2 === 96 || v2 === 97 || v2 === 102) continue;
+        if (curSet === 'A') {
+            if (v2 === 100) { set = 'B'; continue; }
+            if (v2 === 101) continue;
+            text += v2 < 64 ? String.fromCharCode(v2 + 32) : String.fromCharCode(v2 - 64);
+        } else {
+            if (v2 === 101) { set = 'A'; continue; }
+            if (v2 === 100) continue;
+            text += String.fromCharCode(v2 + 32);
+        }
+    }
+    return { format: 'CODE-128', value: text, checkDigit: String(check) };
 }
 
 function decodeEanFamily(bits: string): { format: BarcodeFormat; value: string; checkDigit: string } | null {
@@ -511,48 +554,304 @@ function decodeEanFamily(bits: string): { format: BarcodeFormat; value: string; 
 
 function decodeCode128(bits: string): { format: BarcodeFormat; value: string; checkDigit: string } | null {
     const stop = '1100011101011';
-    const at = bits.indexOf(stop);
-    if (at < 11) return null;
     const byPattern = new Map<string, number>(CODE128_PATTERNS.map((p, v) => [p, v]));
-    const symbols: number[] = [];
-    for (let end = at; end >= 11; end -= 11) {
-        const v = byPattern.get(bits.slice(end - 11, end));
-        if (v === undefined) return null;
-        symbols.unshift(v);
-        if (v === 103 || v === 104 || v === 105) {
-            const check = symbols[symbols.length - 1];
-            let sum = symbols[0];
-            for (let k = 1; k < symbols.length - 1; k++) sum += symbols[k] * k;
-            if (sum % 103 !== check) return null;
-            // 解码符号为文本（末尾最后一个符号为 Mod-103 校验符）
-            let set = symbols[0] === 103 ? 'A' : symbols[0] === 104 ? 'B' : 'C';
-            let text = '';
-            for (let k = 1; k < symbols.length - 1; k++) {
-                const v2 = symbols[k];
-                if (v2 === 99) { set = 'C'; continue; }
-                if (v2 === 100) { set = 'B'; continue; }
-                if (v2 === 101) { set = 'A'; continue; }
-                if (set === 'C') text += String(v2).padStart(2, '0');
-                else text += String.fromCharCode(v2 + (set === 'A' ? 32 : 32));
-            }
-            return { format: 'CODE-128', value: text, checkDigit: String(check) };
+    let searchFrom = 0;
+    while (searchFrom <= bits.length - stop.length) {
+        const at = bits.indexOf(stop, searchFrom);
+        if (at < 0) break;
+        searchFrom = at + 1;
+        if (at < 11) continue;
+        const symbols: number[] = [];
+        let ok = false;
+        for (let end = at; end >= 11; end -= 11) {
+            const v = byPattern.get(bits.slice(end - 11, end));
+            if (v === undefined) break;
+            symbols.unshift(v);
+            if (v === 103 || v === 104 || v === 105) { ok = true; break; }
         }
+        if (!ok) continue;
+        const res = decodeCode128Symbols(symbols);
+        if (res) return res;
     }
     return null;
 }
 
-/** 引擎 A：T-value / 标准模式匹配精确解码并调用 barcode-core 1:1 标准重建 */
-export function decodeRunPattern(runs: readonly number[]): { format: BarcodeFormat; value: string; checkDigit?: string } | null {
-    if (runs.length < 12) return null;
-    // 联合最小二乘 (X, δ) 消除扩墨对窄条/窄空的不对称影响，比单纯取最窄游程更稳健
-    const fit = fitModuleWidthAndInkSpread(runs);
+function normalizeRunsToModules(runs: readonly number[], totalMods: number, minK = 1, maxK = 4): number[] | null {
+    const sum = runs.reduce((a, b) => a + b, 0);
+    if (sum <= 1e-6) return null;
+    const raw = runs.map(r => (r * totalMods) / sum);
+    const ks = raw.map(v => clamp(Math.round(v), minK, maxK));
+    let diff = totalMods - ks.reduce((a, b) => a + b, 0);
+    let guard = 0;
+    while (diff !== 0 && guard++ < totalMods) {
+        let pick = -1, bestErr = -Infinity;
+        for (let i = 0; i < ks.length; i++) {
+            if (diff > 0 && ks[i] >= maxK) continue;
+            if (diff < 0 && ks[i] <= minK) continue;
+            const err = diff > 0 ? raw[i] - ks[i] : ks[i] - raw[i];
+            if (err > bestErr) { bestErr = err; pick = i; }
+        }
+        if (pick < 0) return null;
+        ks[pick] += diff > 0 ? 1 : -1;
+        diff += diff > 0 ? -1 : 1;
+    }
+    return diff === 0 ? ks : null;
+}
+
+function binarizeWideNarrow(elems: readonly number[]): string | null {
+    if (elems.length < 2) return null;
+    let lo = Infinity, hi = -Infinity;
+    for (const v of elems) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (lo <= 0 || hi / lo < 1.45) return null;
+    const thr = Math.sqrt(lo * hi);
+    return elems.map(v => (v >= thr ? 'w' : 'n')).join('');
+}
+
+const CODE39_BY_PAT = new Map<string, string>(Object.entries(CODE39_PATTERNS).map(([ch, pat]) => [pat, ch]));
+const ITF_BY_PAT = new Map<string, string>(Object.entries(ITF_WIDTHS).map(([d, arr]) => [arr.map(x => (x === 3 ? 'w' : 'n')).join(''), d]));
+const CODABAR_BY_PAT = new Map<string, string>(
+    Object.entries(CODABAR_PATTERNS).map(([ch, bits]) => {
+        const ws: string[] = [];
+        for (let i = 0; i < bits.length;) {
+            let j = i;
+            while (j < bits.length && bits[j] === bits[i]) j++;
+            ws.push(j - i >= 2 ? 'w' : 'n');
+            i = j;
+        }
+        return [ws.join(''), ch] as const;
+    })
+);
+
+function reverseOddRuns(runs: readonly number[]): number[] {
+    return runs.length % 2 === 1 ? runs.slice().reverse() : runs.slice(0, runs.length - 1).reverse();
+}
+
+function decodeCode39Runs(runs: readonly number[]): { format: BarcodeFormat; value: string } | null {
+    const tryOrder = (arr: readonly number[]): { format: BarcodeFormat; value: string } | null => {
+        for (let s = 0; s + 19 <= arr.length; s += 2) {
+            if (binarizeWideNarrow(arr.slice(s, s + 9)) !== CODE39_PATTERNS['*']) continue;
+            let text = '';
+            let ok = false;
+            for (let p = s + 10; p + 9 <= arr.length; p += 10) {
+                const pat = binarizeWideNarrow(arr.slice(p, p + 9));
+                const ch = pat ? CODE39_BY_PAT.get(pat) : undefined;
+                if (!ch) break;
+                if (ch === '*') { ok = true; break; }
+                text += ch;
+            }
+            if (ok && text.length >= 2) return { format: 'CODE-39', value: text };
+        }
+        return null;
+    };
+    return tryOrder(runs) || tryOrder(reverseOddRuns(runs));
+}
+
+function decodeItf14Runs(runs: readonly number[]): { format: BarcodeFormat; value: string; checkDigit: string } | null {
+    const checkStop = (a: number, b: number, c: number): boolean =>
+        a > Math.max(b, c) * 1.45 && Math.max(b, c) / Math.max(1e-6, Math.min(b, c)) < 1.8;
+    const tryOrder = (arr: readonly number[]): { format: BarcodeFormat; value: string; checkDigit: string } | null => {
+        for (let s = 0; s + 77 <= arr.length; s += 2) {
+            const start = arr.slice(s, s + 4);
+            const sLo = Math.min(...start), sHi = Math.max(...start);
+            if (sLo <= 0 || sHi / sLo > 1.75) continue;
+            const digits: string[] = [];
+            let p = s + 4, valid = true;
+            for (let pair = 0; pair < 7; pair++, p += 10) {
+                if (p + 10 > arr.length) { valid = false; break; }
+                const bp = binarizeWideNarrow([arr[p], arr[p + 2], arr[p + 4], arr[p + 6], arr[p + 8]]);
+                const sp = binarizeWideNarrow([arr[p + 1], arr[p + 3], arr[p + 5], arr[p + 7], arr[p + 9]]);
+                const d1 = bp ? ITF_BY_PAT.get(bp) : undefined;
+                const d2 = sp ? ITF_BY_PAT.get(sp) : undefined;
+                if (!d1 || !d2) { valid = false; break; }
+                digits.push(d1, d2);
+            }
+            if (!valid || p + 3 > arr.length || !checkStop(arr[p], arr[p + 1], arr[p + 2])) continue;
+            const all = digits.join('');
+            let sum = 0;
+            for (let i = 0; i < 13; i++) sum += Number(all[i]) * (i % 2 === 0 ? 3 : 1);
+            const cd = (10 - (sum % 10)) % 10;
+            if (cd === Number(all[13])) return { format: 'ITF-14', value: all.slice(0, 13), checkDigit: String(cd) };
+        }
+        return null;
+    };
+    return tryOrder(runs) || tryOrder(reverseOddRuns(runs));
+}
+
+function decodeCodabarRuns(runs: readonly number[]): { format: BarcodeFormat; value: string } | null {
+    const isStartStop = (ch: string): boolean => ch === 'A' || ch === 'B' || ch === 'C' || ch === 'D';
+    const tryOrder = (arr: readonly number[]): { format: BarcodeFormat; value: string } | null => {
+        for (let s = 0; s + 23 <= arr.length; s += 2) {
+            const firstPat = binarizeWideNarrow(arr.slice(s, s + 7));
+            const first = firstPat ? CODABAR_BY_PAT.get(firstPat) : undefined;
+            if (!first || !isStartStop(first)) continue;
+            let body = '', endChar = '';
+            for (let p = s + 8; p + 7 <= arr.length; p += 8) {
+                const pat = binarizeWideNarrow(arr.slice(p, p + 7));
+                const ch = pat ? CODABAR_BY_PAT.get(pat) : undefined;
+                if (!ch) break;
+                if (isStartStop(ch)) { endChar = ch; break; }
+                body += ch;
+            }
+            if (endChar && body.length >= 1) return { format: 'CODABAR', value: `${first}${body}${endChar}` };
+        }
+        return null;
+    };
+    return tryOrder(runs) || tryOrder(reverseOddRuns(runs));
+}
+
+function decodeCode128LocalRuns(runs: readonly number[]): { format: BarcodeFormat; value: string; checkDigit: string } | null {
+    const byPattern = new Map<string, number>(CODE128_PATTERNS.map((p, v) => [p, v]));
+    const stopKey = '2,3,3,1,1,1,2';
+    const tryOrder = (arr: readonly number[]): { format: BarcodeFormat; value: string; checkDigit: string } | null => {
+        let startStop = arr.length - 7;
+        if (startStop & 1) startStop--;
+        for (let stopIdx = startStop; stopIdx >= 12; stopIdx -= 2) {
+            const sk = normalizeRunsToModules(arr.slice(stopIdx, stopIdx + 7), 13, 1, 4);
+            if (!sk || sk.join(',') !== stopKey) continue;
+            const symbols: number[] = [];
+            let ok = false;
+            for (let pos = stopIdx - 6; pos >= 0; pos -= 6) {
+                const ks = normalizeRunsToModules(arr.slice(pos, pos + 6), 11, 1, 4);
+                if (!ks) break;
+                const pat = ks.map((k, i) => (i % 2 === 0 ? '1' : '0').repeat(k)).join('');
+                const v = byPattern.get(pat);
+                if (v === undefined) break;
+                symbols.unshift(v);
+                if (v === 103 || v === 104 || v === 105) { ok = true; break; }
+            }
+            if (!ok) continue;
+            const res = decodeCode128Symbols(symbols);
+            if (res) return res;
+        }
+        return null;
+    };
+    return tryOrder(runs) || tryOrder(reverseOddRuns(runs));
+}
+
+function decodeEanLocalRuns(runs: readonly number[]): { format: BarcodeFormat; value: string; checkDigit: string } | null {
+    const segBits = (slice: readonly number[]): string | null => {
+        const ks = normalizeRunsToModules(slice, 7, 1, 4);
+        return ks ? ks.map((k, i) => (i % 2 === 0 ? '0' : '1').repeat(k)).join('') : null;
+    };
+    const segBitsR = (slice: readonly number[]): string | null => {
+        const ks = normalizeRunsToModules(slice, 7, 1, 4);
+        return ks ? ks.map((k, i) => (i % 2 === 0 ? '1' : '0').repeat(k)).join('') : null;
+    };
+    const tryOrder = (arr: readonly number[]): { format: BarcodeFormat; value: string; checkDigit: string } | null => {
+        for (let s = 0; s + 59 <= arr.length; s += 2) {
+            const st = normalizeRunsToModules(arr.slice(s, s + 3), 3, 1, 2);
+            const md = normalizeRunsToModules(arr.slice(s + 27, s + 32), 5, 1, 2);
+            const ed = normalizeRunsToModules(arr.slice(s + 56, s + 59), 3, 1, 2);
+            if (!st || st.join(',') !== '1,1,1' || !md || md.join(',') !== '1,1,1,1,1' || !ed || ed.join(',') !== '1,1,1') continue;
+            const rightDigits: number[] = [];
+            let ok = true;
+            for (let k = 0; k < 6; k++) {
+                const pat = segBitsR(arr.slice(s + 32 + k * 4, s + 36 + k * 4));
+                const idx = pat ? EAN_R.indexOf(pat) : -1;
+                if (idx < 0) { ok = false; break; }
+                rightDigits.push(idx);
+            }
+            if (!ok) continue;
+            for (let first = 0; first < 10; first++) {
+                const par = EAN_PARITY[first], digits = [first];
+                let lok = true;
+                for (let k = 0; k < 6; k++) {
+                    const pat = segBits(arr.slice(s + 3 + k * 4, s + 7 + k * 4));
+                    const idx = pat ? (par[k] === 'L' ? EAN_L : EAN_G).indexOf(pat) : -1;
+                    if (idx < 0) { lok = false; break; }
+                    digits.push(idx);
+                }
+                if (!lok) continue;
+                const all = [...digits, ...rightDigits];
+                const sum = all.slice(0, 12).reduce((acc, d, i) => acc + d * (i % 2 === 0 ? 1 : 3), 0);
+                if ((10 - (sum % 10)) % 10 === all[12]) {
+                    return { format: 'EAN-13', value: all.slice(0, 12).join(''), checkDigit: String(all[12]) };
+                }
+            }
+        }
+        return null;
+    };
+    return tryOrder(runs) || tryOrder(reverseOddRuns(runs));
+}
+
+export function decodeRunPattern(
+    runs: readonly number[],
+    precomputedFit?: { X: number; delta: number; bits: string; rmse: number }
+): { format: BarcodeFormat; value: string; checkDigit?: string } | null {
+    if (runs.length < 12 || runs.length > 600) return null;
+    const localHit = decodeEanLocalRuns(runs)
+        || decodeCode128LocalRuns(runs)
+        || decodeItf14Runs(runs)
+        || decodeCode39Runs(runs)
+        || decodeCodabarRuns(runs);
+    if (localHit) return localHit;
+
+    const fit = precomputedFit ?? fitModuleWidthAndInkSpread(runs);
     for (const scale of [1, 0.96, 1.04]) {
         const X = Math.max(0.4, fit.X * scale);
-        const bits = runsToBits(runs, X);
-        const hit = decodeEanFamily(bits) || decodeCode128(bits);
+        const bits = runsToBits(runs, X, fit.delta);
+        const revBits = bits.split('').reverse().join('');
+        const hit = decodeEanFamily(bits) || decodeCode128(bits)
+            || decodeEanFamily(revBits) || decodeCode128(revBits);
         if (hit) return hit;
     }
     return null;
+}
+
+function extractRunsFromRow(row: Float32Array, w: number): number[] {
+    const win = Math.max(5, Math.round(w / 60));
+    const ink = new Float32Array(w);
+    for (let x = 0; x < w; x++) {
+        let lo = Infinity, hi = -Infinity;
+        for (let dx = -win; dx <= win; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= w) continue;
+            if (row[nx] < lo) lo = row[nx];
+            if (row[nx] > hi) hi = row[nx];
+        }
+        ink[x] = (hi - row[x]) / Math.max(8, hi - lo);
+    }
+    let first = 0, last = w - 1;
+    while (first < w && ink[first] < 0.5) first++;
+    while (last > first && ink[last] < 0.5) last--;
+    if (last - first < 10) return [];
+    const runs: number[] = [];
+    let start = first, curDark = true;
+    for (let x = first + 1; x <= last; x++) {
+        const dark = ink[x] >= 0.5;
+        if (dark !== curDark) {
+            const a = ink[x - 1], b = ink[x];
+            const t = Math.abs(b - a) > 1e-6 ? clamp((0.5 - a) / (b - a), 0, 1) : 0.5;
+            runs.push(Math.max(0.2, x - 1 + t - start));
+            start = x - 1 + t; curDark = dark;
+        }
+    }
+    runs.push(Math.max(0.2, last + 0.5 - start));
+    return runs;
+}
+
+function voteDecodeAcrossScanlines(
+    rot: { data: Float32Array; w: number; h: number }, band: StripeBand
+): { decoded: { format: BarcodeFormat; value: string; checkDigit?: string }; runs: number[] } | null {
+    const votes = new Map<string, { count: number; decoded: { format: BarcodeFormat; value: string; checkDigit?: string }; runs: number[] }>();
+    const row = new Float32Array(rot.w);
+    const nLines = 7;
+    for (let k = 0; k < nLines; k++) {
+        const y = Math.min(rot.h - 1, Math.max(0, Math.round(band.y0 + ((k + 0.5) * (band.y1 - band.y0 + 1)) / nLines)));
+        row.set(rot.data.subarray(y * rot.w, (y + 1) * rot.w));
+        const runs = extractRunsFromRow(row, rot.w);
+        const hit = decodeRunPattern(runs);
+        if (!hit) continue;
+        const key = `${hit.format}|${hit.value}`;
+        const prev = votes.get(key);
+        if (prev) prev.count++;
+        else votes.set(key, { count: 1, decoded: hit, runs });
+    }
+    let best: { count: number; decoded: { format: BarcodeFormat; value: string; checkDigit?: string }; runs: number[] } | null = null;
+    for (const v of votes.values()) {
+        if (!best || v.count > best.count) best = v;
+    }
+    return best ? { decoded: best.decoded, runs: best.runs } : null;
 }
 
 /** 引擎 B：联合最小二乘拟合基准模块宽 X 与整体扩墨偏移 δ（bar≈kX+δ, space≈mX−δ） */
@@ -610,27 +909,33 @@ function runStraightPipeline(
     const angle = refineAngle(gray, w, h, box, initialAngle);
     const rot = withVirtualQuietZone(rotateCrop(gray, w, h, box, angle));
     const band = findStripeBand(rot);
-    const runs = extractSubpixelRuns(rot, band);
+    let runs = extractSubpixelRuns(rot, band);
     if (runs.length < 8) return null;
-    const X = median(runs.slice().sort((a, b) => a - b).slice(0, Math.max(4, Math.floor(runs.length * 0.3))), 1);
-    const delta = runs.length >= 4 ? (runs[0] - runs[1]) * 0.5 : 0;
-    const decoded = decodeRunPattern(runs);
+    let fit = fitModuleWidthAndInkSpread(runs);
+    let decoded = decodeRunPattern(runs, fit);
+    if (!decoded) {
+        const voted = voteDecodeAcrossScanlines(rot, band);
+        if (voted) {
+            decoded = voted.decoded;
+            runs = voted.runs;
+            fit = fitModuleWidthAndInkSpread(runs);
+        }
+    }
     const barHeight = opts?.barHeight ?? Math.max(60, Math.min(220, (band.y1 - band.y0) * 1.5));
     if (decoded) {
         const built = buildBarcodeScene({
             format: decoded.format, value: decoded.value,
-            barHeight, bwr: clamp(delta / X, 0, 0.15),
+            barHeight, bwr: 0,
             showText: opts?.showText !== false, color: opts?.color || '#1c2230',
             bgColor: opts?.bgColor || '#ffffff', transparent: !!opts?.transparent
         });
         return {
+            ok: true,
             scene: built.scene, format: decoded.format, value: decoded.value, checkDigit: decoded.checkDigit,
-            angle, runs, engine: 'decode', X, delta,
-            detail: `精确解码 ${decoded.format} · 倾角 ${angle.toFixed(2)}° · ${built.barsCount} 根矢量黑条`
+            angle, runs, engine: 'decode', X: fit.X, delta: fit.delta,
+            detail: `精确解码 ${decoded.format} · 倾角 ${angle.toFixed(2)}° · 扩墨估算 ${fit.delta.toFixed(2)}px · ${built.barsCount} 根矢量黑条`
         };
     }
-    // 引擎 B：未知制式兜底必须满足更严格的一维直条约束，拒绝太阳码射线/点阵等伪条纹
-    const fit = fitModuleWidthAndInkSpread(runs);
     const wave = analyzeStripeWaveform(rot.data, rot.w, rot.h, { x: 0, y: band.y0, w: rot.w, h: band.y1 - band.y0 + 1 }, 0);
     if (!wave.strict || fit.rmse / fit.X > 0.14) return null;
     const bwr = clamp(fit.delta / fit.X, 0, 0.15);
@@ -656,46 +961,53 @@ function runStraightPipeline(
         bgEnabled: !opts?.transparent, primitives
     };
     return {
+        ok: true,
         scene, format: null, value: '', angle, runs, engine: 'quantize', X: fit.X, delta: fit.delta,
         detail: `未知制式 (X,δ) 量化重建 · X=${fit.X.toFixed(2)}px δ=${fit.delta.toFixed(2)}px · 倾角 ${angle.toFixed(2)}° · RMSE ${fit.rmse.toFixed(2)}`
     };
 }
 
-/** 五阶段主入口：自动识别竖放条码并转平，紧裁剪 ROI 自动补虚拟白静区 */
+/** 五阶段主入口：倾角符号对齐、66°–74° 残余角保留、竖长框兼容原方向，失败不伪造 '0' 假条码 */
 export function vectorizeBarcodeRegion(
     data: ArrayLike<number>, w: number, h: number, box: Box,
     opts?: BarcodeVectorizeOptions
 ): BarcodeVectorizeResult {
-    let gray = grayFromRgba(data, w, h, !!opts?.invert);
-    let gw = w, gh = h, workBox: Box = { ...box };
-    let initial = opts?.angle ?? 0;
-    const candidates: { gray: Float32Array; w: number; h: number; box: Box }[] = [];
-    if (Math.abs(initial) > 45) {
-        // 竖放条码：顺/逆时针两个 90° 方向都试（EAN 有方向性，优先选校验通过的那个）
-        for (const cw of initial > 0 ? [true, false] : [false, true]) {
+    const gray = grayFromRgba(data, w, h, !!opts?.invert);
+    const gw = w, gh = h, workBox: Box = { ...box };
+    const rawAngle = opts?.angle ?? 0;
+    const candidates: { gray: Float32Array; w: number; h: number; box: Box; deskewInit: number }[] = [];
+    if (Math.abs(rawAngle) > 45) {
+        for (const cw of rawAngle > 0 ? [true, false] : [false, true]) {
             const r = rotateGray90(gray, gw, gh, cw);
-            candidates.push({ gray: r.data, w: r.w, h: r.h, box: transformBox90(workBox, gw, gh, cw) });
+            let resNormal = rawAngle + (cw ? 90 : -90);
+            while (resNormal > 90) resNormal -= 180;
+            while (resNormal <= -90) resNormal += 180;
+            candidates.push({ gray: r.data, w: r.w, h: r.h, box: transformBox90(workBox, gw, gh, cw), deskewInit: -resNormal });
         }
-        initial = 0;
     } else if (workBox.h > workBox.w * 1.3) {
+        candidates.push({ gray, w: gw, h: gh, box: workBox, deskewInit: -rawAngle });
         for (const cw of [true, false]) {
             const r = rotateGray90(gray, gw, gh, cw);
-            candidates.push({ gray: r.data, w: r.w, h: r.h, box: transformBox90(workBox, gw, gh, cw) });
+            candidates.push({ gray: r.data, w: r.w, h: r.h, box: transformBox90(workBox, gw, gh, cw), deskewInit: 0 });
         }
     } else {
-        candidates.push({ gray, w: gw, h: gh, box: workBox });
+        candidates.push({ gray, w: gw, h: gh, box: workBox, deskewInit: -rawAngle });
     }
     let fallback: BarcodeVectorizeResult | null = null;
     for (const c of candidates) {
-        const res = runStraightPipeline(c.gray, c.w, c.h, c.box, opts, initial);
+        const res = runStraightPipeline(c.gray, c.w, c.h, c.box, opts, c.deskewInit);
         if (!res) continue;
         if (res.engine === 'decode') return res;
         if (!fallback || res.runs.length > fallback.runs.length) fallback = res;
     }
     if (fallback) return fallback;
-    const empty = buildBarcodeScene({ format: 'CODE-39', value: '0', showText: false });
+    const emptyScene: QrVectorScene = {
+        width: 512, height: 140, color: opts?.color || '#1c2230',
+        transparent: !!opts?.transparent, bgColor: opts?.bgColor || '#ffffff', bgRadius: 0,
+        bgEnabled: !opts?.transparent, primitives: []
+    };
     return {
-        scene: empty.scene, format: null, value: '', angle: initial, runs: [], engine: 'quantize',
+        ok: false, scene: emptyScene, format: null, value: '', angle: rawAngle, runs: [], engine: 'quantize',
         X: 1, delta: 0, detail: '未提取到有效条纹波形'
     };
 }

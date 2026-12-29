@@ -23,11 +23,14 @@ import {
 } from './qr-core';
 import {
     DEFAULT_VECTORIZE_OPTIONS, DetectedCode, PixelImage, QrImageInfo, QrVectorizeOptions, QrVectorizeResult, VectorEngine,
-    analyzePixels, classifyAutoEngine, computeLogoWorkArgs, createSamplePosterPixels,
-    createSampleWxacodePixels, createTinyDotWxacodePixels, detectAllCodesPixels, detectQrCenterBadge,
-    pickPreferredCodeIndex, resolveAutoLogoMode,
-    rasterizeQrMatrix, vectorizeCenterLogoCircle, vectorizeImage
+    analyzePixels, buildAdaptiveFieldAndBin, classifyAutoEngine, computeLogoWorkArgs, createSamplePosterPixels,
+    createSampleWxacodePixels, createTinyDotWxacodePixels, detectAllCodesPixels, detectQrCenterBadge, detectQrFindersAndOrder,
+    findAllConcentricRingLocators, pickPreferredCodeIndex, resolveAutoLogoMode, runHybridRaw,
+    rasterizeQrMatrix, sampleQrMatrixAnchored, selectRightAngleLocatorTriplet, timingPatternScore,
+    vectorizeCenterLogoCircle, vectorizeImage
 } from './qr-vectorize';
+import { mulMat3, tryRectifyPerspectiveQr, warpRgbaHomography, type Mat3 } from './qr-perspective';
+import { tryRectifyPerspectiveWxacode } from './wxa-perspective';
 
 type QrTab = 'gen' | 'scan';
 type QrView = 'vector' | 'compare' | 'code' | 'crop';
@@ -66,6 +69,16 @@ let sourceInfo: QrImageInfo | null = null;
 let workRgba: Uint8ClampedArray | null = null;
 let cachedWorkW = 0, cachedWorkH = 0;
 let sourceInfoInvert = false;
+type ActiveRectifyState = {
+    kind: 'qr' | 'wxacode';
+    rectifiedRgba: Uint8ClampedArray;
+    width: number;
+    height: number;
+    workToRect: Mat3;
+    rectToWork: Mat3;
+};
+/** Pass 2 透视拉正结果（正面 Fast-Path 成功时恒为 null，保证零回归） */
+let activeRectify: ActiveRectifyState | null = null;
 let compareOrigUrl = '';
 let scanResult: QrVectorizeResult | null = null;
 let scanSvg = '';
@@ -79,6 +92,7 @@ let scanTimer: number | null = null;
 let fullPreviewUrl = '';
 let detectedCodes: DetectedCode[] = [];
 let activeCodeIdx = -1;
+let activeCodeAngle = 0;
 let draggingRoi = false;
 
 const fullCanvas = document.createElement('canvas');
@@ -97,6 +111,9 @@ const workCtx = workCanvas.getContext('2d', { willReadFrequently: true })!;
 /** 高清原图 Logo ROI 直采画布（不经过 512px 工作图瓶颈，仅对超大 ROI 限 512） */
 const logoSourceCanvas = document.createElement('canvas');
 const logoSourceCtx = logoSourceCanvas.getContext('2d', { willReadFrequently: true })!;
+/** 高清原图一维条码直采画布（放宽至最长边 1600px，避免 512px 工作图压扁窄条） */
+const barcodeCanvas = document.createElement('canvas');
+const barcodeCtx = barcodeCanvas.getContext('2d', { willReadFrequently: true })!;
 /** 中心 Logo v9 缓存：仅 ROI/半径/引擎/工作尺度变化时重跑双边滤波与 CIELAB 聚类；color/padding/qrStyle/badgeStrokeScale 仅平移或复用 */
 let logoRoiCache: { key: string; roi: NonNullable<QrImageInfo['logoRoi']> } | null = null;
 let logoV9Cache: { key: string; primitives: QrPrimitive[]; logoTypeHint?: 'vector' | 'photo'; pad: number } | null = null;
@@ -276,6 +293,7 @@ function bindQrModalOnce(): void {
     inp('qrInvert').addEventListener('change', () => {
         scanOpts.invert = checked('qrInvert');
         if (fullCanvas.width && fullCanvas.height) scanAllCodes();
+        if (workRgba) evaluateWorkAndMaybeRectify(null);
         runScan();
     });
     inp('qrScanColor').addEventListener('input', () => {
@@ -502,6 +520,7 @@ export function setQrEngine(engine: string): void {
             return;
         }
     }
+    if (workRgba) evaluateWorkAndMaybeRectify(ok);
     if (sourceInfo) runScan();
 }
 
@@ -760,8 +779,112 @@ function detectCenterBadge(): boolean {
     return sourceInfo ? detectQrCenterBadge(sourceInfo, scanOpts.threshold / 100) : false;
 }
 
+/** 仅在正面 Fast-Path 失败或置信度低时触发 Pass 2（QR / 太阳码各自严格门控，静默回退） */
+function evaluateWorkAndMaybeRectify(forcedEngine: 'qr' | 'parametric' | 'barcode' | 'contour' | 'auto' | null): void {
+    if (!workRgba) return;
+    activeRectify = null;
+    logoRoiCache = null;
+    logoV9Cache = null;
+
+    const thresh = Math.max(0.01, Math.min(0.99, scanOpts.threshold / 100));
+    const rawInfo = analyzePixels(workRgba, cachedWorkW, cachedWorkH, scanOpts.invert);
+    let finalInfo = rawInfo;
+
+    const wantEngine = forcedEngine && forcedEngine !== 'auto' ? forcedEngine : scanOpts.engine;
+    const autoClass = wantEngine === 'auto' ? classifyAutoEngine(rawInfo, thresh, scanOpts.invert) : undefined;
+    const allowQrPass2 = (wantEngine === 'qr')
+        || (wantEngine === 'auto' && autoClass?.engine !== 'barcode' && !(autoClass?.engine === 'parametric' && autoClass.wxScore >= 6.5));
+
+    if (allowQrPass2) {
+        const rawAnchor = detectQrFindersAndOrder(rawInfo.field, rawInfo.w, rawInfo.h, thresh);
+        const rawTiming = rawAnchor ? timingPatternScore(sampleQrMatrixAnchored(rawInfo, thresh, 0).matrix) : 0;
+        if (!rawAnchor || rawTiming < 0.85) {
+            const adapt = buildAdaptiveFieldAndBin(workRgba, cachedWorkW, cachedWorkH);
+            const rect = tryRectifyPerspectiveQr(workRgba, cachedWorkW, cachedWorkH, {
+                invert: scanOpts.invert, thresh, outSize: 512, pad: 24,
+                adaptiveBin: adapt.bin, field: rawInfo.field,
+                scoreWarped: (warpedRgba, size) => {
+                    const wi = analyzePixels(warpedRgba, size, size, scanOpts.invert);
+                    const anc = detectQrFindersAndOrder(wi.field, size, size, thresh);
+                    if (!anc) return { hasAnchor: false, timingScore: 0 };
+                    return { hasAnchor: true, timingScore: timingPatternScore(sampleQrMatrixAnchored(wi, thresh, 0).matrix) };
+                }
+            });
+            const accept = rect && (rawAnchor ? rect.timingScore > rawTiming + 0.06 : rect.timingScore >= 0.70);
+            if (accept && rect) {
+                activeRectify = {
+                    kind: 'qr',
+                    rectifiedRgba: rect.rectifiedRgba, width: rect.width, height: rect.height,
+                    workToRect: rect.workToRect, rectToWork: rect.rectToWork
+                };
+                finalInfo = analyzePixels(rect.rectifiedRgba, rect.width, rect.height, scanOpts.invert);
+            }
+        }
+    }
+
+    const allowWxaPass2 = !activeRectify && (
+        wantEngine === 'parametric'
+        || (wantEngine === 'auto' && autoClass?.engine !== 'barcode' && !(autoClass?.engine === 'qr' && autoClass.qrScore >= 6.5))
+    );
+    if (allowWxaPass2) {
+        const bin1 = new Uint8Array(rawInfo.w * rawInfo.h);
+        for (let i = 0; i < bin1.length; i++) bin1[i] = rawInfo.field[i] >= thresh ? 1 : 0;
+        const minRing = Math.max(14, rawInfo.outerR * 0.14);
+        const maxRing = Math.max(minRing + 8, rawInfo.outerR * 0.52);
+        const pass1Locs = findAllConcentricRingLocators(bin1, rawInfo.field, rawInfo.w, rawInfo.h, thresh, minRing, maxRing);
+        if (!selectRightAngleLocatorTriplet(pass1Locs)) {
+            const adapt = buildAdaptiveFieldAndBin(workRgba, cachedWorkW, cachedWorkH);
+            const wxaRect = tryRectifyPerspectiveWxacode(workRgba, cachedWorkW, cachedWorkH, {
+                invert: scanOpts.invert, thresh, outSize: 512, pad: 24,
+                adaptiveBin: adapt.bin, field: rawInfo.field,
+                scoreWarped: (warpedRgba, size) => {
+                    const wi = analyzePixels(warpedRgba, size, size, scanOpts.invert);
+                    const raw = runHybridRaw(wi, { ...scanOpts, engine: 'parametric' }, thresh, 1, 0, 0);
+                    const scores = raw.locators.map(l => l.score ?? 0.5).sort((a, b) => a - b);
+                    return {
+                        locatorCount: raw.locators.length,
+                        medianScore: scores.length ? scores[Math.floor(scores.length / 2)] : 0,
+                        rayStrength: raw.rayGrid?.strength ?? 0
+                    };
+                }
+            });
+            if (wxaRect) {
+                activeRectify = {
+                    kind: 'wxacode',
+                    rectifiedRgba: wxaRect.rectifiedRgba, width: wxaRect.width, height: wxaRect.height,
+                    workToRect: wxaRect.workToRect, rectToWork: wxaRect.rectToWork
+                };
+                finalInfo = analyzePixels(wxaRect.rectifiedRgba, wxaRect.width, wxaRect.height, scanOpts.invert);
+            }
+        }
+    }
+
+    sourceInfo = finalInfo;
+    sourceInfoInvert = scanOpts.invert;
+    if (sourceInfo.detectedHex) {
+        scanOpts.color = sourceInfo.detectedHex;
+        setColorPair('qrScanColor', 'qrScanColorHex', sourceInfo.detectedHex);
+    }
+    const isQr = activeRectify
+        ? activeRectify.kind === 'qr'
+        : (forcedEngine
+            ? (forcedEngine === 'qr' || (forcedEngine === 'auto' && sourceInfo.likelyQr))
+            : sourceInfo.likelyQr);
+    const hasCenterBadge = isQr ? detectCenterBadge() : false;
+    scanOpts.logoRadiusPct = isQr ? scanOpts.qrLogoRadiusPct : scanOpts.wxaLogoRadiusPct;
+    if (forcedEngine) scanOpts.engine = forcedEngine;
+    const autoLogo = resolveAutoLogoMode(isQr, hasCenterBadge, logoModeManual);
+    if (autoLogo) scanOpts.logoMode = autoLogo;
+    if (forcedEngine) syncScanUiFromState();
+}
+
 /** 把完整原图中的矩形区域作为当前识别 ROI，重新分析并矢量化 */
-function applyRoi(x: number, y: number, w: number, h: number, forcedEngine: 'qr' | 'parametric' | 'barcode' | 'auto' | null): void {
+function applyRoi(
+    x: number, y: number, w: number, h: number,
+    forcedEngine: 'qr' | 'parametric' | 'barcode' | 'auto' | null,
+    barcodeAngle = 0
+): void {
+    activeCodeAngle = barcodeAngle;
     const fw = fullCanvas.width, fh = fullCanvas.height;
     if (!fw || !fh) return;
     const fx = clamp(Math.round(x), 0, Math.max(0, fw - 16));
@@ -787,24 +910,7 @@ function applyRoi(x: number, y: number, w: number, h: number, forcedEngine: 'qr'
     const d = workCtx.getImageData(0, 0, workW, workH).data;
     workRgba = new Uint8ClampedArray(d);
     cachedWorkW = workW; cachedWorkH = workH;
-    sourceInfoInvert = scanOpts.invert;
-    sourceInfo = analyzePixels(workRgba, workW, workH, scanOpts.invert);
-    if (sourceInfo.detectedHex) {
-        scanOpts.color = sourceInfo.detectedHex;
-        setColorPair('qrScanColor', 'qrScanColorHex', sourceInfo.detectedHex);
-    }
-    // 新版：分离保护区半径 + hasCenterBadge 自动决定是否启用中心矢量 Logo
-    const isQr = forcedEngine
-        ? (forcedEngine === 'qr' || (forcedEngine === 'auto' && sourceInfo.likelyQr))
-        : sourceInfo.likelyQr;
-    const hasCenterBadge = isQr ? detectCenterBadge() : false;
-    scanOpts.logoRadiusPct = isQr ? scanOpts.qrLogoRadiusPct : scanOpts.wxaLogoRadiusPct;
-    if (forcedEngine) scanOpts.engine = forcedEngine;
-    // 未手动锁定 Logo 模式时始终按当前目标是否含徽章自动选择（含手动框选 forcedEngine='auto'）：
-    // 避免此前无徽章二维码/整张海报留下的 'none' 让当前有徽章二维码把 Logo 画成普通码点
-    const autoLogo = resolveAutoLogoMode(isQr, hasCenterBadge, logoModeManual);
-    if (autoLogo) scanOpts.logoMode = autoLogo;
-    if (forcedEngine) syncScanUiFromState();
+    evaluateWorkAndMaybeRectify(forcedEngine);
     runScan();
 }
 
@@ -814,7 +920,7 @@ export function selectDetectedCode(idx: number): void {
     if (!box) return;
     activeCodeIdx = idx;
     const roi = $opt('qrCropRoi'); if (roi) roi.style.display = 'none';
-    applyRoi(box.x, box.y, box.w, box.h, box.type === 'qr' ? 'qr' : box.type === 'barcode' ? 'barcode' : 'parametric');
+    applyRoi(box.x, box.y, box.w, box.h, box.type === 'qr' ? 'qr' : box.type === 'barcode' ? 'barcode' : 'parametric', box.angle ?? 0);
     renderDetectedList();
     renderCropStage();
     toast(`已切换至 #${idx + 1} ${box.type === 'qr' ? '常规二维码' : box.type === 'barcode' ? '一维条形码' : '小程序太阳码'}`, 'success');
@@ -882,7 +988,7 @@ export function qrRescan(): void {
         activeCodeIdx = pickPreferredCodeIndex(detectedCodes);
         renderDetectedList();
         const b = detectedCodes[activeCodeIdx];
-        applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : b.type === 'barcode' ? 'barcode' : 'parametric');
+        applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : b.type === 'barcode' ? 'barcode' : 'parametric', b.angle ?? 0);
         if (detectedCodes.length >= 2) { viewMode = 'crop'; applyViewMode(); }
         renderCropStage();
         renderActivePreview();
@@ -950,7 +1056,7 @@ function setSourceDrawable(drawable: HTMLImageElement | HTMLCanvasElement, _name
             applyViewMode();
         }
         const b = detectedCodes[activeCodeIdx];
-        applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : b.type === 'barcode' ? 'barcode' : 'parametric');
+        applyRoi(b.x, b.y, b.w, b.h, b.type === 'qr' ? 'qr' : b.type === 'barcode' ? 'barcode' : 'parametric', b.angle ?? 0);
     } else {
         activeCodeIdx = -1;
         renderDetectedList();
@@ -992,6 +1098,31 @@ function cropCircularLogoFromSource(cxNorm: number, cyNorm: number, radiusNorm: 
 function attachHighResLogoRoi(info: QrImageInfo): QrImageInfo {
     const { x: rx, y: ry, w: rw, h: rh } = activeRoi;
     if (!fullCanvas.width || !origCanvas.width || !rw || !rh) return info;
+    if (activeRectify) {
+        const k = scanOpts.logoRadiusPct / 100;
+        const fr = info.outerR * 2 * k * 1.32;
+        if (fr < 6) return info;
+        const srcX0 = Math.max(0, info.cx - fr), srcY0 = Math.max(0, info.cy - fr);
+        const srcW = Math.max(12, Math.min(info.w - srcX0, fr * 2));
+        const srcH = Math.max(12, Math.min(info.h - srcY0, fr * 2));
+        const dw = 320, dh = Math.max(16, Math.round(dw * srcH / srcW));
+        const roiKey = `v${sourceVersion}|rect:${activeRectify.kind}|${rx},${ry},${rw},${rh}|${srcX0.toFixed(1)},${srcY0.toFixed(1)},${srcW.toFixed(1)}|${scanOpts.invert}`;
+        if (logoRoiCache?.key === roiKey) return { ...info, logoRoi: logoRoiCache.roi };
+
+        const kOrig = origCanvas.width / fullCanvas.width;
+        const workToOrig: Mat3 = [
+            (rw / cachedWorkW) * kOrig, 0, rx * kOrig,
+            0, (rh / cachedWorkH) * kOrig, ry * kOrig,
+            0, 0, 1
+        ];
+        const logoToRect: Mat3 = [srcW / dw, 0, srcX0, 0, srcH / dh, srcY0, 0, 0, 1];
+        const logoToOrig = mulMat3(mulMat3(workToOrig, activeRectify.rectToWork), logoToRect);
+        const origData = origCtx.getImageData(0, 0, origCanvas.width, origCanvas.height).data;
+        const warpedLogo = warpRgbaHomography(origData, origCanvas.width, origCanvas.height, logoToOrig, dw, dh);
+        const roi: NonNullable<QrImageInfo['logoRoi']> = { data: warpedLogo, width: dw, height: dh, srcX0, srcY0, srcW, srcH };
+        logoRoiCache = { key: roiKey, roi };
+        return { ...info, logoRoi: roi };
+    }
     const roiKey = `v${sourceVersion}|${fullCanvas.width}x${fullCanvas.height}|${rx},${ry},${rw},${rh}|${info.cx.toFixed(1)},${info.cy.toFixed(1)},${info.outerR.toFixed(1)}|${scanOpts.logoRadiusPct}`;
     if (logoRoiCache?.key === roiKey) return { ...info, logoRoi: logoRoiCache.roi };
     const k = scanOpts.logoRadiusPct / 100;
@@ -1026,6 +1157,25 @@ function attachHighResLogoRoi(info: QrImageInfo): QrImageInfo {
     return { ...info, logoRoi: roi };
 }
 
+function extractHighResBarcodeSource(): { data: Uint8ClampedArray; width: number; height: number } | undefined {
+    const { x: rx, y: ry, w: rw, h: rh } = activeRoi;
+    if (!fullCanvas.width || !origCanvas.width || !rw || !rh) return undefined;
+    const kOrig = origCanvas.width / fullCanvas.width;
+    const ox = Math.max(0, Math.floor(rx * kOrig));
+    const oy = Math.max(0, Math.floor(ry * kOrig));
+    const ow = Math.max(1, Math.min(origCanvas.width - ox, Math.round(rw * kOrig)));
+    const oh = Math.max(1, Math.min(origCanvas.height - oy, Math.round(rh * kOrig)));
+    const s = Math.min(1, 1600 / Math.max(ow, oh));
+    const dw = Math.max(16, Math.round(ow * s));
+    const dh = Math.max(8, Math.round(oh * s));
+    barcodeCanvas.width = dw; barcodeCanvas.height = dh;
+    barcodeCtx.imageSmoothingEnabled = true;
+    barcodeCtx.imageSmoothingQuality = 'high';
+    barcodeCtx.clearRect(0, 0, dw, dh);
+    barcodeCtx.drawImage(origCanvas, ox, oy, ow, oh, 0, 0, dw, dh);
+    return { data: barcodeCtx.getImageData(0, 0, dw, dh).data, width: dw, height: dh };
+}
+
 function runScan(): void {
     if (!sourceInfo) {
         scanResult = null; scanSvg = '';
@@ -1033,39 +1183,65 @@ function runScan(): void {
         return;
     }
     const t0 = performance.now();
-    // #qrInvert 切换时用缓存的工作分辨率 RGBA 重跑 analyzePixels，再执行矢量化
     if (workRgba && scanOpts.invert !== sourceInfoInvert) {
-        sourceInfo = analyzePixels(workRgba, cachedWorkW, cachedWorkH, scanOpts.invert);
-        sourceInfoInvert = scanOpts.invert;
-        if (sourceInfo.detectedHex) {
-            scanOpts.color = sourceInfo.detectedHex;
-            setColorPair('qrScanColor', 'qrScanColorHex', sourceInfo.detectedHex);
-        }
+        evaluateWorkAndMaybeRectify(null);
     }
     const info = sourceInfo;
-    const workInput: QrImageInfo = scanOpts.logoMode === 'vector' ? attachHighResLogoRoi(info) : info;
+    if (!info) return;
+    const thresh = Math.max(0.01, Math.min(0.99, scanOpts.threshold / 100));
+    const autoClass = activeRectify
+        ? {
+            engine: activeRectify.kind === 'qr' ? 'qr' as const : 'parametric' as const,
+            qrScore: 10, wxScore: 10, reason: 'rectified'
+        }
+        : (scanOpts.engine === 'auto' ? classifyAutoEngine(info, thresh, scanOpts.invert) : undefined);
+    const engineForCache = autoClass ? autoClass.engine : scanOpts.engine;
+    const isBarcodeEngine = engineForCache === 'barcode';
+
+    const workInput: QrImageInfo = (!isBarcodeEngine && scanOpts.logoMode === 'vector')
+        ? attachHighResLogoRoi(info) : info;
     const radiusNorm = (info.outerR * 2 * (scanOpts.logoRadiusPct / 100)) / Math.min(info.w, info.h);
-    extractedLogoDataUrl = cropCircularLogoFromSource(info.cx / info.w, info.cy / info.h, radiusNorm);
+    if (isBarcodeEngine) {
+        extractedLogoDataUrl = '';
+    } else if (activeRectify) {
+        const sw = activeRectify.width, sh = activeRectify.height;
+        const c = document.createElement('canvas');
+        const outSize = 320;
+        c.width = outSize; c.height = outSize;
+        const ctx = c.getContext('2d')!;
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        ctx.beginPath(); ctx.arc(outSize / 2, outSize / 2, outSize / 2, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+        const rPx = Math.max(2, info.outerR * 2 * (scanOpts.logoRadiusPct / 100));
+        const tmp = document.createElement('canvas');
+        tmp.width = sw; tmp.height = sh;
+        tmp.getContext('2d')!.putImageData(
+            new ImageData(new Uint8ClampedArray(activeRectify.rectifiedRgba), sw, sh), 0, 0
+        );
+        ctx.drawImage(tmp, info.cx - rPx, info.cy - rPx, rPx * 2, rPx * 2, 0, 0, outSize, outSize);
+        extractedLogoDataUrl = c.toDataURL('image/png');
+    } else {
+        extractedLogoDataUrl = cropCircularLogoFromSource(info.cx / info.w, info.cy / info.h, radiusNorm);
+    }
 
     let logoHref: string | null = null;
-    if (scanOpts.logoMode === 'original') logoHref = extractedLogoDataUrl;
-    else if (scanOpts.logoMode === 'custom') logoHref = customLogoDataUrl || extractedLogoDataUrl;
+    if (!isBarcodeEngine) {
+        if (scanOpts.logoMode === 'original') logoHref = extractedLogoDataUrl;
+        else if (scanOpts.logoMode === 'custom') logoHref = customLogoDataUrl || extractedLogoDataUrl;
+    }
 
-    // 仅当 ROI / 保护区半径 / 引擎 / 工作尺度变化时才重跑 v9 双边滤波与 CIELAB 聚类
-    const thresh = Math.max(0.01, Math.min(0.99, scanOpts.threshold / 100));
-    const engineForCache = scanOpts.engine === 'auto' ? classifyAutoEngine(info, thresh).engine : scanOpts.engine;
     const pad = Math.max(0, Math.min(256, scanOpts.padding));
     const scale = Math.min(512 / info.w, 512 / info.h);
     const v9Key = [
-        sourceVersion, logoRoiCache?.key || `work:${info.w}x${info.h}`, engineForCache,
+        sourceVersion, activeRectify ? `rect:${activeRectify.kind}` : 'raw',
+        logoRoiCache?.key || `work:${info.w}x${info.h}`, engineForCache,
         info.cx.toFixed(1), info.cy.toFixed(1), info.outerR.toFixed(1),
         info.minX, info.minY, info.maxX, info.maxY,
         scanOpts.logoRadiusPct, scanResult?.center?.cx.toFixed(2) || '', scanResult?.center?.cy.toFixed(2) || '', scale.toFixed(5)
     ].join('|');
-    let logoVectorCache = logoV9Cache?.key === v9Key
+    let logoVectorCache = (!isBarcodeEngine && logoV9Cache?.key === v9Key)
         ? { primitives: logoV9Cache.primitives, logoTypeHint: logoV9Cache.logoTypeHint, pad: logoV9Cache.pad }
         : undefined;
-    if (!logoVectorCache && scanOpts.logoMode === 'vector' && engineForCache !== 'barcode' && (workInput.rgba || workInput.logoRoi)) {
+    if (engineForCache !== 'barcode' && engineForCache !== 'auto' && !logoVectorCache && scanOpts.logoMode === 'vector' && (workInput.rgba || workInput.logoRoi)) {
         const roi = workInput.logoRoi;
         const args = computeLogoWorkArgs(workInput, { ...scanOpts }, engineForCache);
         const meta: { logoTypeHint?: 'vector' | 'photo' } = {};
@@ -1083,7 +1259,19 @@ function runScan(): void {
             logoV9Cache = null;
         }
     }
-    const res = vectorizeImage(workInput, { ...scanOpts, logoHref, logoVectorCache });
+    const barcodeSource = isBarcodeEngine ? extractHighResBarcodeSource() : undefined;
+    const res = vectorizeImage(workInput, {
+        ...scanOpts,
+        logoHref,
+        logoVectorCache,
+        preclassifiedAuto: autoClass,
+        ...(isBarcodeEngine ? {
+            barcodeAngle: activeCodeAngle,
+            barcodeSource,
+            barcodeBox: barcodeSource ? { x: 0, y: 0, w: barcodeSource.width, h: barcodeSource.height } : undefined
+        } : {})
+    });
+    res.pass2Used = Boolean(activeRectify);
     scanResult = res;
     scanSvg = qrSceneToSvg(res.scene);
     compareOrigUrl = buildCompareOrigUrl(info);
@@ -1093,7 +1281,7 @@ function runScan(): void {
     $('qrOrderDetected').textContent = res.order ? `${res.order}×${res.order}` : '—';
     $('qrScanStatCount').textContent = String(res.primitiveCount);
     $('qrScanStatBytes').textContent = (scanSvg.length / 1024).toFixed(1) + ' KB';
-    $('qrScanStatDetail').textContent = res.detail + ` · 耗时 ${elapsed}ms`;
+    $('qrScanStatDetail').textContent = res.detail + (res.pass2Used ? ' · 已自动透视拉正' : '') + ` · 耗时 ${elapsed}ms`;
     $('qrPhotoHint').style.display = res.logoTypeHint === 'photo' && scanOpts.logoMode === 'vector' ? '' : 'none';
     if (res.engineUsed === 'qr' && res.effectiveLogoRadiusPct !== undefined && res.effectiveLogoRadiusPct < scanOpts.logoRadiusPct) {
         $('qrLogoRadiusVal').textContent = res.effectiveLogoRadiusPct.toFixed(1) + '%（上限）';
@@ -1118,7 +1306,18 @@ function runScan(): void {
 
 /** 滑块对比时：常规码裁剪原图码区四角铺满 pad..pad+512，与重建矢量严格 1:1 对齐 */
 function buildCompareOrigUrl(info: QrImageInfo): string {
-    const sw = sourceCanvas.width, sh = sourceCanvas.height;
+    let srcDrawable: HTMLCanvasElement = sourceCanvas;
+    let sw = sourceCanvas.width, sh = sourceCanvas.height;
+    if (activeRectify) {
+        const tmp = document.createElement('canvas');
+        tmp.width = activeRectify.width; tmp.height = activeRectify.height;
+        tmp.getContext('2d')!.putImageData(
+            new ImageData(new Uint8ClampedArray(activeRectify.rectifiedRgba), activeRectify.width, activeRectify.height),
+            0, 0
+        );
+        srcDrawable = tmp;
+        sw = tmp.width; sh = tmp.height;
+    }
     if (!sw || !sh) return sourcePreviewUrl;
     let rx = 0, ry = 0, rw = sw, rh = sh;
     if (scanResult?.engineUsed === 'qr') {
@@ -1145,7 +1344,7 @@ function buildCompareOrigUrl(info: QrImageInfo): string {
     const ctx = cv.getContext('2d')!;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(sourceCanvas, rx, ry, rw, rh, 0, 0, 512, 512);
+    ctx.drawImage(srcDrawable, rx, ry, rw, rh, 0, 0, 512, 512);
     return cv.toDataURL('image/png');
 }
 
@@ -1536,7 +1735,10 @@ export function insertQrScan(): Promise<void> {
 }
 
 async function insertQrScanInner(): Promise<void> {
-    if (!scanResult) { toast('请先上传、粘贴或选择一张二维码图片进行识别', 'error'); return; }
+    if (!scanResult || scanResult.barcodeOk === false) {
+        toast('未识别到有效矢量内容，无法插入画布', 'error');
+        return;
+    }
     const mode = importMode === 'replace' && sourceImageElId ? 'replace' : 'insert';
     await insertSceneToCanvas(scanResult.scene, num('qrScanSize', 300), mode, sourceImageElId);
 }
