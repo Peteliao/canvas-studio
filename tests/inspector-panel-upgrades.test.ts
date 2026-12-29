@@ -214,7 +214,7 @@ describe('右侧检查器：同类型多选与按类型显隐', () => {
     });
 
     it('填充卡片已去除重复圆角，角点处理统一归入「形状参数」卡片', () => {
-        const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+        const html = readFileSync(new URL('../app.html', import.meta.url), 'utf8');
         expect(html).not.toMatch(/id="borderRadiusRow"|id="borderRadiusInput"/);
         expect(html).toMatch(/id="shapeCornerControls"/);
         expect(html).toMatch(/data-corner-mode="2"/);

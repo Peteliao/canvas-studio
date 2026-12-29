@@ -195,6 +195,10 @@ button.status-flag:hover { color: var(--text); }
 .menu.open .menu-pop { display: block; animation: popIn .13s ease; }
 @keyframes popIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .menu-pop button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border: 0; background: transparent; border-radius: var(--radius-sm); text-align: left; font-size: 12px; color: var(--text); }
+.menu-pop a { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border-radius: var(--radius-sm); text-align: left; font-size: 12px; color: var(--text); text-decoration: none; }
+.menu-pop a:hover { background: var(--primary-soft); color: var(--primary); }
+.menu-pop a .ic { width: 14px; height: 14px; color: var(--text-3); }
+.menu-pop a:hover .ic { color: inherit; }
 .menu-pop button:hover { background: var(--primary-soft); color: var(--primary); }
 .menu-pop button.danger { color: var(--danger); }
 .menu-pop button.danger:hover { background: var(--danger-soft); }

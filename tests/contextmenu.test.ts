@@ -31,7 +31,7 @@ describe('锁徽标与右键快捷菜单', () => {
     it('右键菜单提供翻转、沿轴镜像与镜像副本，且图标精灵齐备', () => {
         const ctx = read('../src/contextmenu.ts');
         const actions = read('../src/actions.ts');
-        const html = read('../index.html');
+        const html = read('../app.html');
         expect(ctx).toContain("label: '左右翻转', act: 'flipHorizontal', icon: 'flip-h'");
         expect(ctx).toContain("label: '上下翻转', act: 'flipVertical', icon: 'flip-v'");
         expect(ctx).toContain("label: '沿轴镜像', act: 'mirrorAxis', icon: 'mirror-axis'");

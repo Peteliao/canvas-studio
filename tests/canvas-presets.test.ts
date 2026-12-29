@@ -11,7 +11,7 @@ import { defaultModel } from '../src/model';
 import { rulerTickStep } from '../src/grid';
 import { adaptiveControlWidth } from '../src/utils';
 
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../app.html', import.meta.url), 'utf8');
 
 describe('默认 A4 画布与国内外尺寸预设', () => {
     it('默认模型和新建页面均为 A4 纵向（210×297mm @ 96dpi）', () => {

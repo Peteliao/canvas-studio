@@ -164,7 +164,7 @@ describe('透明工具升级：范围、蒙版色标、旋转坐标系、反相�
     });
 
     it('面板提供反相、椭圆中心与起止不透明度控件，并支持多选同步', () => {
-        const html = read('../index.html');
+        const html = read('../app.html');
         for (const id of ['btnTransparencyInvert', 'transparencyPosX', 'transparencyPosY',
             'transparencyStartAlpha', 'transparencyEndAlpha', 'transparencyStartAlphaRange', 'transparencyEndAlphaRange']) {
             expect(html).toContain(`id="${id}"`);

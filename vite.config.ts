@@ -10,8 +10,8 @@ function manifestSource(svgIcon: string, pngIcon: string): string {
     return JSON.stringify({
         name: 'Canvas Studio — 离线设计编辑器',
         short_name: 'Canvas Studio',
-        description: '首次联网打开后即可离线使用的单页画布编辑器',
-        start_url: './',
+        description: '浏览器里开箱即用的离线设计编辑器：矢量绘图、PSD 导入、CAD 标注、二维码与 PP-OCRv6 离线文字识别',
+        start_url: './app.html',
         scope: './',
         display: 'standalone',
         background_color: '#ffffff',
@@ -82,9 +82,10 @@ self.addEventListener('fetch', event => {
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) return;
 
-    // 页面导航：始终先取网络（保证新版本能加载），离线时回退到缓存的首页
+    // 页面导航：始终先取网络（保证新版本能加载），离线时编辑器回退 app.html、官网回退 index.html
     if (request.mode === 'navigate') {
-        event.respondWith(networkFirst(request, './index.html'));
+        const fallback = new URL(request.url).pathname.endsWith('/app.html') ? './app.html' : './index.html';
+        event.respondWith(networkFirst(request, fallback));
         return;
     }
     // 版本清单必须走网络，否则永远检测不到新版本；离线时用缓存副本
@@ -182,8 +183,13 @@ export default defineConfig({
             // ORT 伴随 .mjs 体积很小，随外壳预缓存；.wasm 较大，首次按需请求时由 sw.js 通用缓存策略写入 Cache Storage
             const ortDir = fileURLToPath(new URL('./public/ort', import.meta.url));
             const ortScripts = readdirSync(ortDir).filter(f => /\.mjs$/i.test(f)).sort().map(f => `./ort/${f}`);
+            // 官网首屏截图与模板画廊图随外壳预缓存，断网打开官网也有完整画面
+            const landingDir = fileURLToPath(new URL('./public/landing', import.meta.url));
+            const landingImgs = readdirSync(landingDir).filter(f => /\.webp$/i.test(f)).sort().map(f => `./landing/${f}`);
             const precache = [...new Set([
-                './', './index.html', './version.json', './manifest.webmanifest',
+                './', './index.html', './app.html', './version.json', './manifest.webmanifest',
+                './screenshot-editor.webp',
+                ...landingImgs,
                 ...files.filter(f => !/\.(?:woff2?|ttf|otf)$/i.test(f) && !/^assets\/ag-psd-.*\.js$/i.test(f)).map(f => `./${f}`),
                 ...thumbs,
                 ...ortScripts
@@ -210,6 +216,11 @@ export default defineConfig({
         emptyOutDir: false,
         target: 'es2020',
         rollupOptions: {
+            // 多页入口：index.html 为官网落地页，app.html 为画布编辑器
+            input: {
+                main: fileURLToPath(new URL('./index.html', import.meta.url)),
+                app: fileURLToPath(new URL('./app.html', import.meta.url))
+            },
             output: {
                 manualChunks(id) {
                     if (id.includes('node_modules/ag-psd')) return 'ag-psd';

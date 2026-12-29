@@ -77,7 +77,7 @@ describe('吸管取色像素工具', () => {
 describe('吸管工具：取色期间保留画布缩放', () => {
     it('吸管是独立工具且按钮进入应用内取色模式', () => {
         expect(read('../src/types.ts')).toContain("'eyedropper'");
-        const html = read('../index.html');
+        const html = read('../app.html');
         expect(html).toContain('id="railEyedropper" data-act="setTool" data-arg="eyedropper"');
         expect(html).toContain('id="eyedropperHover"');
     });
@@ -110,8 +110,8 @@ describe('吸管工具：取色期间保留画布缩放', () => {
         expect(src).toContain('imageSmoothingEnabled = false');
         expect(src).toContain('loupeSourceRect(');
         expect(src).toContain('placeLoupe(');
-        expect(read('../index.html')).toContain('id="eyedropperLoupe"');
-        expect(read('../index.html')).toContain('id="eyedropperLoupeCanvas"');
+        expect(read('../app.html')).toContain('id="eyedropperLoupe"');
+        expect(read('../app.html')).toContain('id="eyedropperLoupeCanvas"');
         const css = read('../style.css');
         expect(css).toContain('.eyedropper-loupe.on');
         expect(css).toContain('image-rendering: pixelated');

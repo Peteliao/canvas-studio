@@ -4,9 +4,9 @@
 
 Canvas Studio 是一个运行在浏览器里的画布编辑器：无需联网，所有数据只保存在本机。在线版打开即用；源码使用 TypeScript（严格模式）编写，按模块组织，由 Vite 构建。
 
-**在线使用：<https://peteliao.github.io/canvas-studio/>** —— 打开即用，无需下载安装。
+**官网：<https://peteliao.github.io/canvas-studio/>** · **在线编辑器：<https://peteliao.github.io/canvas-studio/app.html>** —— 打开即用，无需下载安装。
 
-**当前版本：2.5.7**（2026-12-29）
+**当前版本：2.6.0**（2026-12-29）
 
 - **PP-OCRv6 离线 OCR 工作台**：纯前端三段式识别（检测 → 识别 → 后处理），Tiny / Small / Medium 三档 ONNX 模型 + 智能档位路由，支持任意图片上传、画布选区识别、混合版面自动解析、表格识别、CAD 工程图矢量化（DXF / SVG 导出）、原地擦字替换与实体抽取；打开网页即后台自动下载并缓存 Tiny / Small 常用档位，Tiny 缓存完成后在浏览器空闲时静默预热 Worker 与 Tiny 会话，打开弹窗零等待直出；点击其他档位按需下载对应模型，大模型支持分片下载与 SHA-256 校验，也可挂载本地模型。Small / Medium 采用 FP16 权重优化版（保留 FP32 IO 与敏感层，体积减半），推理引擎为 WebGPU 优先 + WASM 自动兜底，自动拒绝 SwiftShader / WARP 等软件适配器，并支持 WebGPU 尺寸分桶与手动强制 WASM。表格识别升级：线检测支持 1px 浅灰细线（亮度 238~251）与分段竖线，并查集按分隔线段还原 `rowSpan` / `colSpan` 合并单元格（跨行照片框、通栏标题、空网格），单元格采样灰底、按首行特征推断表头；修复多行段落字号按整段高度放大导致的巨型文字遮挡；表格外文字按独立 OCR 框还原并与表格统一等比缩放；无线表支持单图多表格区块交错输出。
 - **原生表格**：悬停 8×8 网格快速插入，4 种风格预设，单元格编辑、合并 / 拆分、增删行列、拖拽调整行列宽高，支持 Excel / CSV / Markdown 粘贴建表与 CSV 导出。
@@ -25,13 +25,13 @@ Canvas Studio 是一个运行在浏览器里的画布编辑器：无需联网，
 - 稳定性：百分号编码的 SVG 资源（二维码、图标）可直接进入内容寻址资产库；描边对齐高亮与剪切蒙版内容层正确共存。
 - 本地存储根治（v2.5.1）：自动保存与项目列表全部迁至 IndexedDB v5（旧 `localStorage` 存档启动时校验并无损迁移），`localStorage` 仅留轻量偏好；图片以原生 Blob 内容寻址存储并兼容旧 Base64 资产；孤儿资产 GC（保护其他项目、版本快照与内存撤销栈）、历史重复项目清理与 `-poster` / OCR 分档缓存释放集成于「项目 → 存储空间管理」面板，存储不足时给出分类占用诊断并静默申请持久存储优先级。
 
-验证：`npm test`（112 个测试文件 / 792 项）与 `npm run build` 均通过，Biome lint 无 error（仅存量测试 3 条未使用导入 warning）。
+验证：`npm test`（113 个测试文件 / 810 项）与 `npm run build` 均通过，Biome lint 无 error（仅存量测试 3 条未使用导入 warning）。
 
 ## 快速开始
 
 **在线版（推荐）**
 
-直接打开 <https://peteliao.github.io/canvas-studio/>。首次联网打开后会自动缓存应用外壳与全部模板缩略图（内置字体与高清海报预览按需缓存，不随首访预缓存），之后断网时直接打开同一网址即可继续使用；文档仍保存在当前浏览器中。打开网页后会在后台自动下载并缓存 Tiny / Small 两档 OCR 模型（约 36MB，可通过「挂载本地模型」覆盖）；Medium 档在点击该档位时按需下载，超过 50MB 的模型按 32MiB 分片并行加载并校验，下载后均写入 IndexedDB / OPFS，离线仍可识别。
+直接打开 <https://peteliao.github.io/canvas-studio/app.html>（或从官网 <https://peteliao.github.io/canvas-studio/> 点击「打开编辑器」）。首次联网打开后会自动缓存应用外壳与全部模板缩略图（内置字体与高清海报预览按需缓存，不随首访预缓存），之后断网时直接打开同一网址即可继续使用；文档仍保存在当前浏览器中。打开网页后会在后台自动下载并缓存 Tiny / Small 两档 OCR 模型（约 36MB，可通过「挂载本地模型」覆盖）；Medium 档在点击该档位时按需下载，超过 50MB 的模型按 32MiB 分片并行加载并校验，下载后均写入 IndexedDB / OPFS，离线仍可识别。
 
 **本地开发**
 
@@ -287,7 +287,7 @@ npm run lint      # Biome 静态检查（仅 lint，不做全量格式化）
 
 ## 数据与隐私
 
-编辑与识别全程在浏览器本地完成，不向任何外部服务器上传图片或文档；首次联网打开时会从同源地址加载应用外壳，使用 OCR 时在首次加载对应档位模型时才按需从同源静态资源下载分片（下载后由浏览器缓存，离线可继续使用）。应用不含第三方统计或外部 API 请求：
+编辑与识别全程在浏览器本地完成，不向任何外部服务器上传图片或文档；首次联网打开时会从同源地址加载应用外壳，使用 OCR 时在首次加载对应档位模型时才按需从同源静态资源下载分片（下载后由浏览器缓存，离线可继续使用）。编辑器页面（`app.html`）不含第三方统计或外部 API 请求；仅官网落地页（`index.html`）按配置加载访问统计，详见「官网与访问统计」：
 
 | 位置 | 内容 |
 | --- | --- |
@@ -302,10 +302,14 @@ npm run lint      # Biome 静态检查（仅 lint，不做全量格式化）
 ## 项目结构
 
 ```
-├── index.html        # 页面结构、SVG 图标与全部对话框（入口挂载 /src/main.ts）
-├── style.css         # 浅色 / 深色主题与全部样式
-├── src/              # TypeScript 源码（严格模式，147 个模块）
-│   ├── main.ts       # 启动入口
+├── index.html        # 官网落地页（SEO / GEO：结构化数据、FAQ、对比表、访问统计配置，入口挂载 /src/landing.ts）
+├── app.html          # 画布编辑器页面结构、SVG 图标与全部对话框（入口挂载 /src/main.ts）
+├── style.css         # 浅色 / 深色主题与全部样式（编辑器）
+├── src/              # TypeScript 源码（严格模式）
+│   ├── main.ts       # 编辑器启动入口
+│   ├── landing.ts    # 官网落地页交互（导航、滚动显现、统计绑定）
+│   ├── landing.css   # 官网独立样式（不进入编辑器样式包）
+│   ├── analytics.ts  # 官网访问统计：百度统计 / GA4 / Umami / Clarity / 页脚访问量计数
 │   ├── types.ts      # 全部数据模型与交互状态类型
 │   ├── constants.ts  # 常量、预设与本地存储键（快捷键表位于 hotkey-core.ts）
 │   ├── state.ts      # 全局状态与 DOM 节点缓存
@@ -332,9 +336,15 @@ npm run lint      # Biome 静态检查（仅 lint，不做全量格式化）
 │   ├── project-package.ts / project.ts / projects.ts  # 项目包与多项目管理
 │   └── ...           # 面板、图层、样式、标注、裁剪、模板等其余模块
 ├── public/ocr/models/index.json  # 模型索引：声明哪些档位启用分片，避免单文件清单 404
-├── public/           # 运行时静态资源（OCR ONNX 模型与分片、ORT WASM、模板与缩略图）
+├── public/robots.txt             # 允许搜索引擎与 AI 爬虫抓取，声明站点地图
+├── public/sitemap.xml            # 官网首页与编辑器页的站点地图
+├── public/llms.txt               # 面向生成式引擎的产品事实摘要（GEO）
+├── public/og-image.png           # 1200×630 社交分享图
+├── public/screenshot-editor.webp # 官网 Hero 编辑器截图（1600×1000）
+├── public/landing/               # 官网模板画廊图（8 张 540×960 WebP）
+├── public/           # 其余运行时静态资源（OCR ONNX 模型与分片、ORT WASM、模板与缩略图）
 ├── scripts/split-ocr-models.mjs  # 将 >50MB 模型拆分为 32MiB 分片并生成清单与模型索引
-├── tests/            # Vitest 单元测试（109 个测试文件 / 782 项）
+├── tests/            # Vitest 单元测试（113 个测试文件 / 810 项）
 ├── docs/coreldraw-roadmap.html  # CorelDRAW 兼容能力路线图（独立参考文档）
 ├── pp_ocrv6_pipeline_project/   # PP-OCRv6 纯前端实验台与历史迭代文档
 ├── LICENSE           # GNU General Public License v3.0 全文
@@ -350,6 +360,29 @@ npm run lint      # Biome 静态检查（仅 lint，不做全量格式化）
 - 数据格式 schema v4（兼容 v2 / v3 存档），带校验与旧版本自动迁移
 - 无框架、无外部服务（内置字体随构建输出）；运行时依赖 4 项：`ag-psd`（仅导入 PSD 时按需加载）、`onnxruntime-web`（仅 OCR 推理时按需加载 WASM 与模型）、`polygon-clipping`（矢量布尔运算）、`qrcode-generator`（二维码编码）。TypeScript 完全严格模式，Vite 开发热更新、构建产物为纯静态文件
 
+## 官网与访问统计
+
+`index.html` 是产品官网落地页，`app.html` 是编辑器本体；官网所有「打开编辑器 / 立即使用」按钮均指向 `./app.html`（带 `data-cta` 位置标记）。Vite 多页构建同时输出两页，Service Worker 预缓存两页并在离线时按路径回退（编辑器 → `app.html`，官网 → `index.html`）；PWA manifest 的 `start_url` 指向 `./app.html`，安装后直接进入编辑器。
+
+**SEO / GEO**：官网内置完整 `<title>` / description / keywords / canonical / Open Graph / Twitter Card，`application/ld+json` 结构化数据（`WebSite`、`WebApplication`、`Person`、`FAQPage`、`HowTo`，其中 FAQ 答案与页面可见正文逐字一致），以及「产品速览」事实表、工具对比表、快速上手与 FAQ；同时提供 `public/robots.txt`（显式允许 GPTBot、OAI-SearchBot、ChatGPT-User、ClaudeBot、PerplexityBot、Google-Extended、Bytespider、CCBot 等）、`public/sitemap.xml` 与 `public/llms.txt`（面向生成式引擎的产品摘要）。
+
+**访问统计**：配置写在 `index.html` 的 `window.CANVAS_ANALYTICS` 中，留空即不加载对应脚本、不发起任何外部请求：
+
+```js
+window.CANVAS_ANALYTICS = {
+  baidu: '',            // 百度统计 siteId（hm.js? 后的字符串）
+  ga4: '',              // Google Analytics 4 衡量 ID，如 G-XXXXXXXXXX
+  umami: { src: '', id: '' }, // Umami 脚本地址与 website id（两项都填才生效）
+  clarity: '',          // Microsoft Clarity project id（可选）
+  counter: { namespace: 'canvas-studio-site', key: 'pageviews' } // 页脚「本站访问量」：Abacus 免费计数 API；设为 null 关闭
+};
+```
+
+- 统计脚本仅在官网 `index.html` 加载，编辑器 `app.html` 不包含任何统计代码，隐私声明保持不变。
+- 自动上报的事件：`cta_click`（点击任意进入编辑器的按钮，带 `position`）、`outbound_click`（点击 GitHub 等外链）、`faq_open`（展开 FAQ）；GA4 使用 `transport_type: 'beacon'`，点击跳转时事件仍能送达。
+- 页脚访问量由 `src/analytics.ts` 在页面加载完成后的空闲时请求 Abacus 计数接口并展示，服务不可用时自动隐藏，不阻塞页面；不使用已受 Chrome ORB 拦截的不蒜子脚本。
+- 相关回归测试见 `tests/landing-site.test.ts`（元信息、JSON-LD 与可见 FAQ 一致性、CTA、静态文件、统计配置归一化）。
+
 ## 部署
 
 推送到 `main` 分支后，GitHub Actions 自动执行单元测试（`npm test`）、Biome 静态检查（`npm run lint`）、严格类型检查与生产构建，并把 `dist/` 发布到 GitHub Pages（仓库 Settings → Pages 的 Source 需设为 **GitHub Actions**）。
@@ -360,7 +393,7 @@ npm run lint      # Biome 静态检查（仅 lint，不做全量格式化）
 
 右侧「项目」面板 → 诊断 → 运行内置自检，覆盖数据模型、渲染、序列化、导出链路、多色标渐变填充与渐变描边、闭合曲线填充、曲线真实边界、捕捉点生成与吸附、矢量形状库、透明特效与光照效果库、16 种形状参数、多行段落排版与文本自动尺寸、文本与物件描边三种对齐、描边对齐悬停试穿与边界虚线缩放适配、形状转换、组合选择、关联副本同步、旋转与倾斜几何、沿轴镜像、缩放浮钮、本地存储、标注编辑、辅助线测距、空心图形穿透拾取等 59 项检查。
 
-单元测试使用 Vitest（`npm test`），覆盖 109 个测试文件 / 782 项用例，包含 OCR 三段式算法、模型索引与分片还原校验、表格、CAD 标注、透明工具、快捷键、项目包、矢量布尔与导出等核心模块；CI 在部署前自动执行。
+单元测试使用 Vitest（`npm test`），覆盖 113 个测试文件 / 810 项用例，包含 OCR 三段式算法、模型索引与分片还原校验、表格、CAD 标注、透明工具、快捷键、项目包、矢量布尔、官网 SEO/GEO 与访问统计配置等核心模块；CI 在部署前自动执行。
 
 ## 开源许可证
 

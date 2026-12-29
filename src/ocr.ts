@@ -1725,7 +1725,7 @@ function showOcrModal(): void {
 
 export function openOcrModal(): void {
     showOcrModal();
-    // 首次加载与 w.sampleId 初始值及 index.html 默认 active 样张保持一致（receipt）
+    // 首次加载与 w.sampleId 初始值及 app.html 默认 active 样张保持一致（receipt）
     if (!w.srcCanvas.width) {
         loadOcrSample(w.sampleId || 'receipt');
     } else if (!w.post) {

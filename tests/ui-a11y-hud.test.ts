@@ -16,7 +16,7 @@ function contrast(a: string, b: string): number {
 }
 
 const css = read('../style.css');
-const html = read('../index.html');
+const html = read('../app.html');
 
 describe('主题对比度与高对比度模式', () => {
     it('浅色与深色次级文字达到 WCAG AA（≥4.5:1）', () => {

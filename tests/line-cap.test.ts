@@ -193,7 +193,7 @@ describe('端点样式接入：编辑器 / 导出 / 面板', () => {
     });
 
     it('面板有起点 / 终点按钮与样式浮层', () => {
-        const html = read('../index.html');
+        const html = read('../app.html');
         expect(html).toContain('id="lineCapStartBtn"');
         expect(html).toContain('id="lineCapEndBtn"');
         expect(html).toContain('id="lineCapPopover"');
@@ -306,7 +306,7 @@ describe('开放曲线端点切线与旧存档兼容', () => {
         expect(read('../src/vector-export.ts')).toContain('curveCapsMarkup(');
         expect(read('../src/exporter.ts')).toContain('drawCurveCaps(');
         expect(read('../src/export-bounds.ts')).toContain("el.type === 'curve' && el.curve && !el.curve.closed");
-        const html = read('../index.html');
+        const html = read('../app.html');
         expect(html).toContain('id="lineCapSwapBtn"');
         expect(html).toContain('id="lineCapModeSeg"');
         expect(html).toContain('id="wavyFreqRange"');

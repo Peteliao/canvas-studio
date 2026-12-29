@@ -57,7 +57,7 @@ describe('文本框不再自动撑得过大', () => {
 
 describe('段落文本行间距调整功能', () => {
     it('检查器提供行间距输入并接入样式更新', () => {
-        expect(read('../index.html')).toContain('id="lineSpacingInput"');
+        expect(read('../app.html')).toContain('id="lineSpacingInput"');
         expect(read('../src/actions.ts')).toContain("lineSpacingInput: () => updateTextStyle('lineSpacing'),");
         expect(read('../src/panel.ts')).toContain("setInputValue('lineSpacingInput', String(t.lineSpacing));");
         const richtext = read('../src/richtext.ts');

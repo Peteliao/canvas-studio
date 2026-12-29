@@ -138,7 +138,7 @@ describe('透明渐变工具', () => {
     });
 
     it('工具按钮、导线图层、快捷键与检查器均已接入', () => {
-        const html = read('../index.html');
+        const html = read('../app.html');
         const types = read('../src/types.ts');
         const shortcuts = read('../src/shortcuts.ts');
         const actions = read('../src/actions.ts');

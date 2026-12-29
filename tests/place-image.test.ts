@@ -107,7 +107,7 @@ describe('双击置入图片与全链路渲染接线', () => {
     });
 
     it('置入弹窗同时提供画布已有图片、两种置入方式与本地文件入口', () => {
-        const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+        const html = readFileSync(new URL('../app.html', import.meta.url), 'utf8');
         expect(html).toContain('id="placeImageModal"');
         expect(html).toContain('id="placeImageGrid"');
         expect(html).toContain('data-place-mode="fill"');

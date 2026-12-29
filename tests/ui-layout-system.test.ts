@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 const css = read('../style.css');
-const html = read('../index.html');
+const html = read('../app.html');
 
 describe('工具架信息架构与固定色槽', () => {
     it('高频创建工具排在装饰工具之前，色槽固定在滚动区外', () => {

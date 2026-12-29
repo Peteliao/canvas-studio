@@ -1,0 +1,57 @@
+# Canvas Studio
+
+> Canvas Studio 是一款免费开源、可在浏览器中离线运行的设计编辑器：支持矢量绘图、PSD/PSB 导入、原生表格、CAD 尺寸标注、矢量二维码与条码、71 套可编辑模板，以及基于 PP-OCRv6 的离线 OCR 工作台。无需安装、无需注册，设计文件只保存在本机浏览器，不上传服务器。
+
+## 关键信息
+
+- 产品名称：Canvas Studio（离线设计编辑器）
+- 官网：https://peteliao.github.io/canvas-studio/
+- 在线编辑器：https://peteliao.github.io/canvas-studio/app.html
+- 源码仓库：https://github.com/Peteliao/canvas-studio
+- 当前版本：v2.6.0（2026-12-29）
+- 开源许可：GPL-3.0-only
+- 价格：免费，无订阅、无广告
+- 运行方式：纯前端单页应用（TypeScript + Vite + PWA），首次联网加载后可离线使用
+- 数据存储：浏览器本地 IndexedDB / localStorage；编辑器本身不包含第三方统计或外部 API 请求
+- 浏览器要求：支持 ES2020、WebAssembly、IndexedDB 与 Canvas 2D 的现代浏览器，推荐最新版 Chrome / Edge
+
+## 核心能力
+
+- 矢量绘图：16 种参数化形状、贝塞尔钢笔与节点编辑、合并/减去/交集/异或布尔运算、剪切蒙版、阵列复制、形状转曲线与剪刀断开。
+- 文字排版：多行段落、首行缩进、行高字距、文字描边（居外/居中/居内），内置思源黑体、思源宋体、霞鹜文楷、得意黑、站酷小薇体、Playfair Display、Space Grotesk、Fraunces、Syne 等开源字体，可导入本机 TTF/OTF/WOFF/WOFF2 字体。
+- 图片与 PSD：导入 PNG/JPEG/WebP/GIF/SVG；PSD/PSB 按图层树还原为独立元素（最多 500 图层，保留分组、蒙版、不透明度与混合模式）；SVG 取消编组为可编辑路径；裁剪支持 1:1、4:3、3:2、16:9、9:16 等比例。
+- 原生表格：8×8 网格插入、4 种风格预设、合并/拆分单元格、拖拽行列宽高，支持 Excel/CSV/Markdown 粘贴建表与 CSV 导出。
+- CAD 尺寸标注：线性、对齐、角度、半径、直径、引线 6 种标注，支持 px/mm/cm/m/in/pt 单位、1:1–1:100 比例尺、智能捕捉与端点关联绑定。
+- 二维码与条码：矢量二维码（L/M/Q/H 纠错、中心 Logo、圆角/圆点码点、渐变色）；识别常规码、太阳码与 EAN-13/8、UPC-A、Code 128/39、ITF-14、Codabar 条码并转为矢量。
+- 模板与图标：71 套可编辑模板（21 套成品海报 + 50 套原生矢量模板）、40 个单色图标。
+- PP-OCRv6 离线 OCR：检测 → 识别 → 后处理三段式流水线在浏览器内由 ONNX Runtime Web 推理（WebGPU 优先、WASM 兜底）；Tiny 1.5M（49 种语言）、Small 7.7M（50 种语言）、Medium 34.5M（50 种语言）三档模型；支持表格识别、CAD 工程图矢量化（DXF/SVG 导出）、原地擦字替换，结果可导出 TXT/Markdown/CSV/JSON 或回写画布。
+- 项目管理与导出：多页面、版本快照、自动保存、跨页查找替换；.canvas / .cstudio / .zip 项目包；导出 PNG、JPEG、WebP、SVG、PDF，宽度 16–16000 px。
+
+## 常见问题
+
+### Canvas Studio 是什么？
+Canvas Studio 是一款免费开源、可在浏览器中离线运行的设计编辑器，集成矢量绘图、PSD/PSB 导入、原生表格、CAD 尺寸标注、矢量二维码与条码、模板库和 PP-OCRv6 离线 OCR，可导出 PNG、JPEG、WebP、SVG 与 PDF。
+
+### 真的可以离线使用吗？
+可以。首次联网打开后，应用外壳与模板缩略图由 Service Worker 缓存，Tiny / Small 两档 OCR 模型后台下载并保存到 IndexedDB / OPFS；之后断网刷新仍可编辑、识别与导出。首次打开需要联网。
+
+### 图片和设计文件会被上传吗？
+不会。编辑、OCR 推理、二维码识别与导出都在浏览器本地完成，作品保存在本机 IndexedDB。编辑器本身不包含第三方统计或外部 API 请求；只有官网首页使用访问统计了解页面访问量，不涉及设计内容。
+
+### 免费吗？可以商用吗？
+免费，无订阅、无广告。软件以 GPL-3.0-only 协议开源，可自由使用、修改和分发；分发修改版需同样以 GPLv3 开源并保留版权与许可声明。用户创作的作品不会被本项目主张版权。
+
+### 支持哪些格式？
+导入：PNG、JPEG、WebP、GIF、SVG、PSD、PSB，字体 TTF/OTF/WOFF/WOFF2，项目 .canvas/.cstudio/.zip。导出：PNG、JPEG、WebP、SVG、PDF；表格 CSV；OCR 文本 TXT/Markdown/JSON 与 CAD DXF。
+
+### 数据保存在哪里？换设备能同步吗？
+项目、素材、版本快照与自定义字体保存在当前浏览器 IndexedDB / localStorage，不自动云端同步。换设备请导出 .canvas 或 .cstudio / .zip 项目包再载入；清空浏览器数据会删除本地项目。
+
+## 链接
+
+- 官网首页：https://peteliao.github.io/canvas-studio/
+- 在线编辑器：https://peteliao.github.io/canvas-studio/app.html
+- 站点地图：https://peteliao.github.io/canvas-studio/sitemap.xml
+- GitHub：https://github.com/Peteliao/canvas-studio
+- 使用说明：https://github.com/Peteliao/canvas-studio#readme
+- 开源许可：https://github.com/Peteliao/canvas-studio/blob/main/LICENSE

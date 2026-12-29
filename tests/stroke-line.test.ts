@@ -20,14 +20,14 @@ const gradient = (extra: Partial<StrokeGradient> = {}): StrokeGradient => ({
 
 describe('描边粗细：滑块右侧数值框', () => {
     it('数值框存在且替换了只读数值标签', () => {
-        const html = read('../index.html');
+        const html = read('../app.html');
         expect(html).toContain('id="strokeWidthInput"');
         expect(html).not.toContain('id="strokeWidthVal"');
         expect(html).toMatch(/id="strokeWidth" min="0" max="30"/);
     });
 
     it('描边粗细控件支持一位小数（step=0.1）', () => {
-        const html = read('../index.html');
+        const html = read('../app.html');
         expect(html).toMatch(/id="strokeWidth" min="0" max="30" step="0\.1"/);
         expect(html).toMatch(/id="strokeWidthInput"[^>]*step="0\.1"/);
         expect(html).toMatch(/id="paintPopWidthRange"[^>]*step="0\.1"/);

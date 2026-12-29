@@ -42,7 +42,7 @@ describe('项目文字汇总', () => {
     });
 
     it('按钮、模态窗口与复制入口都已接入', () => {
-        const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+        const html = readFileSync(new URL('../app.html', import.meta.url), 'utf8');
         const actions = readFileSync(new URL('../src/actions.ts', import.meta.url), 'utf8');
         const inventory = readFileSync(new URL('../src/text-inventory.ts', import.meta.url), 'utf8');
         expect(html).toContain('data-act="showTextInventory"');

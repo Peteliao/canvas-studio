@@ -235,7 +235,7 @@ describe('measureApplySize 多选比例锁与标尺 / 网格步长', () => {
     });
 
     it('底部状态栏网格为可交互按钮并同步 aria-pressed', () => {
-        const html = read('../index.html');
+        const html = read('../app.html');
         expect(html).toContain('id="statusGrid" data-act="toggleGrid" aria-pressed="false"');
         expect(html).toContain('<button type="button" class="status-item status-flag" id="statusGrid"');
         const theme = read('../src/theme.ts');

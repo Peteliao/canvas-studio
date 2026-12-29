@@ -141,7 +141,7 @@ describe('统一原语接线校验', () => {
 
     it('渐变编辑器合并为两份共享状态（Fill / Stroke），保留四个 DOM 宿主', () => {
         const src = readFileSync(new URL('../src/gradeditor.ts', import.meta.url), 'utf8');
-        const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+        const html = readFileSync(new URL('../app.html', import.meta.url), 'utf8');
         expect(src).toContain('两份共享状态（Fill 填充 / Stroke 描边）');
         expect(src).toMatch(/let fillEd: Editor \| null = null;\s*let strokeEd: Editor \| null = null;/);
         expect(src).toContain('setCurveGradientStops = (stops: GradientStop[]): void => setStops(fillEd, stops)');
@@ -160,7 +160,7 @@ describe('统一原语接线校验', () => {
         ['elColorInput', 'curveFillColor', 'curveStrokeColor', 'strokeColor', 'shadowColor'].forEach(picker => {
             expect(actions).toContain('bindColorField(\'' + picker + '\'');
         });
-        const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+        const html = readFileSync(new URL('../app.html', import.meta.url), 'utf8');
         ['elColorHex', 'curveFillHex', 'curveStrokeHex', 'strokeColorHex', 'shadowColorHex'].forEach(hex => {
             expect(html).toContain('id="' + hex + '"');
         });

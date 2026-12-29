@@ -7,7 +7,9 @@ describe('离线优先：Service Worker 与缓存清单', () => {
     it('预缓存排除字体与 ag-psd 懒加载 chunk，并包含模板缩略图', () => {
         const cfg = read('../vite.config.ts');
         expect(cfg).toContain("fileName: 'sw.js'");
-        expect(cfg).toContain("'./', './index.html', './version.json', './manifest.webmanifest'");
+        expect(cfg).toContain("'./', './index.html', './app.html', './version.json', './manifest.webmanifest'");
+        expect(cfg).toContain("'./screenshot-editor.webp'");
+        expect(cfg).toContain('...landingImgs');
         expect(cfg).toContain('woff2?|ttf|otf');
         expect(cfg).toContain('ag-psd-');
         expect(cfg).toContain("...thumbs");
@@ -15,10 +17,11 @@ describe('离线优先：Service Worker 与缓存清单', () => {
         expect(cfg).toContain("fileName: 'manifest.webmanifest'");
     });
 
-    it('导航网络优先并离线回退首页，模板大图独立缓存且设有数量上限', () => {
+    it('导航网络优先并离线回退，编辑器回退 app.html、官网回退 index.html，模板大图独立缓存且设有数量上限', () => {
         const cfg = read('../vite.config.ts');
         expect(cfg).toContain("if (request.mode === 'navigate')");
-        expect(cfg).toContain("networkFirst(request, './index.html')");
+        expect(cfg).toContain("pathname.endsWith('/app.html') ? './app.html' : './index.html'");
+        expect(cfg).toContain('networkFirst(request, fallback)');
         expect(cfg).toContain("url.pathname.endsWith('/version.json')");
         expect(cfg).toContain('const cached = await caches.match(request, { ignoreVary: true });');
         expect(cfg).toContain('POSTER_CACHE_MAX = 60');
@@ -42,8 +45,8 @@ describe('离线优先：Service Worker 与缓存清单', () => {
         expect(check).not.toContain('window.setInterval(() => void reloadIfIdle');
     });
 
-    it('首页声明 manifest', () => {
-        expect(read('../index.html')).toContain('<link rel="manifest" href="./manifest.webmanifest"/>');
+    it('编辑器页面声明 manifest', () => {
+        expect(read('../app.html')).toContain('<link rel="manifest" href="./manifest.webmanifest"/>');
     });
 
     it('模板转换 iframe 带允许同源与脚本的沙箱属性', () => {

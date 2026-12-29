@@ -1,0 +1,2290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="color-scheme" content="light dark"/>
+<title>Canvas Studio 编辑器 — 在线离线设计工具（矢量绘图 / PSD / OCR）</title>
+<meta name="description" content="Canvas Studio 离线设计编辑器在线版：打开即用，支持矢量绘图、PSD 导入、CAD 尺寸标注、矢量二维码与 PP-OCRv6 离线文字识别，可导出 PNG / JPEG / SVG / PDF，数据只保存在本机。"/>
+<meta name="robots" content="index,follow"/>
+<meta name="theme-color" content="#4f6bff"/>
+<link rel="canonical" href="https://peteliao.github.io/canvas-studio/app.html"/>
+<meta property="og:type" content="website"/>
+<meta property="og:site_name" content="Canvas Studio"/>
+<meta property="og:title" content="Canvas Studio 编辑器 — 离线设计编辑器在线版"/>
+<meta property="og:description" content="打开即用的离线设计编辑器：矢量绘图、PSD 导入、CAD 标注、矢量二维码与离线 OCR，数据只保存在本机。"/>
+<meta property="og:url" content="https://peteliao.github.io/canvas-studio/app.html"/>
+<meta property="og:image" content="https://peteliao.github.io/canvas-studio/og-image.png"/>
+<link rel="manifest" href="./manifest.webmanifest"/>
+<link rel="icon" type="image/svg+xml" href="favicon.svg"/>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png"/>
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png"/>
+<link rel="icon" href="favicon.ico" sizes="32x32"/>
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png"/>
+<link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<!-- 本地图标精灵：全部内联，无任何外部请求 -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.5 13.5l3-3M9.5 6.5l1.5-1.5a4 4 0 0 1 6 6l-2 2M14.5 17.5l-1.5 1.5a4 4 0 0 1-6-6l2-2"/></symbol>
+  <symbol id="i-unlink" viewBox="0 0 24 24"><path d="M10 7l1.5-1.5a4 4 0 0 1 6 6L16 13M14 17l-1.5 1.5a4 4 0 0 1-6-6L8 11M4 4l16 16"/></symbol>
+  <symbol id="i-align-justify" viewBox="0 0 24 24"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></symbol>
+  <symbol id="i-align-left" viewBox="0 0 24 24"><path d="M4 4v16M7 8h10M7 12h10M7 16h6"/></symbol>
+  <symbol id="i-align-center" viewBox="0 0 24 24"><path d="M12 3v18M5 8h14M5 12h14M7 16h10"/></symbol>
+  <symbol id="i-align-right" viewBox="0 0 24 24"><path d="M20 4v16M7 8h10M7 12h10M11 16h6"/></symbol>
+  <symbol id="i-distribute-h" viewBox="0 0 24 24"><path d="M4 4v16M20 4v16M9 8h6v8H9z"/></symbol>
+  <symbol id="i-distribute-v" viewBox="0 0 24 24"><path d="M4 4h16M4 20h16M9 9h6v6H9z"/></symbol>
+  <symbol id="i-union" viewBox="0 0 24 24"><path d="M4 8h9v9H4zM11 7h9v9h-9z"/></symbol>
+  <symbol id="i-subtract" viewBox="0 0 24 24"><path d="M4 8h9v9H4zM11 7h9v9h-9zM3 21 21 3"/></symbol>
+  <symbol id="i-subtract-back" viewBox="0 0 24 24"><path d="M4 8h9v9H4zM11 7h9v9h-9zM3 3 21 21"/></symbol>
+  <symbol id="i-intersect" viewBox="0 0 24 24"><path d="M4 8h10v8H4zM10 8h10v8H10zM11 8v8"/></symbol>
+  <symbol id="i-xor" viewBox="0 0 24 24"><path d="M4 8h10v8H4zM10 8h10v8H10z"/><path d="M10.6 10.6l2.8 2.8M13.4 10.6l-2.8 2.8" stroke-width="1.4"/></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+  <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+  <symbol id="i-triangle" viewBox="0 0 24 24"><path d="M12 4 20 19H4z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M14 7l5 5-5 5"/></symbol>
+  <symbol id="i-line" viewBox="0 0 24 24"><path d="M3 12h18"/></symbol>
+  <symbol id="i-curve" viewBox="0 0 24 24"><path d="M4 18C7 5 17 19 20 6"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="6" r="1.6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 3l7 7-9.5 9.5L3 21l1.5-6.5z"/><path d="M9.5 8.5l6 6"/><circle cx="12" cy="3" r="1.4"/></symbol>
+  <symbol id="i-bucket" viewBox="0 0 24 24"><path d="M5 10l7-7 8 8-7 7zM5 10l8 8M11 4l6 6"/><path d="M18.5 15.5c1.3 1.8 2 2.8 2 3.5a2 2 0 0 1-4 0c0-.7.7-1.7 2-3.5z"/></symbol>
+  <symbol id="i-node" viewBox="0 0 24 24"><path d="M4 19C4 9 20 15 20 5"/><rect x="2" y="17" width="4" height="4" rx=".6"/><rect x="18" y="3" width="4" height="4" rx=".6"/><circle cx="12" cy="12" r="1.6"/></symbol>
+  <symbol id="i-corner" viewBox="0 0 24 24"><path d="M3 19h8v-8"/><rect x="11" y="11" width="4" height="4" rx=".6"/><path d="M21 5l-6 6" stroke-dasharray="2.5 2.5"/></symbol>
+  <symbol id="i-pivot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><path d="M12 2v4.5M12 17.5V22M2 12h4.5M17.5 12H22"/><circle cx="12" cy="12" r="1.2"/></symbol>
+  <symbol id="i-font" viewBox="0 0 24 24"><path d="M5 18 10 6h4l5 12M7 14h10"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/><circle cx="9" cy="10" r="1.5"/><path d="M5 17l5-5 4 4 3-3 2 2"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="6" y="11" width="12" height="9" rx="1"/><path d="M9 11V8a3 3 0 0 1 6 0"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="6" y="11" width="12" height="9" rx="1"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="10" height="10" rx="1"/><path d="M5 15H4V5h10v1"/></symbol>
+  <symbol id="i-center" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M12 9v6M9 12h6"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></symbol>
+  <symbol id="i-text-height" viewBox="0 0 24 24"><path d="M4 4v16M20 4v16M8 12h8M10 9l-2 3 2 3M14 9l2 3-2 3"/></symbol>
+  <symbol id="i-text-width" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16M8 12h8M9 10l-2 2 2 2M15 10l2 2-2 2"/></symbol>
+  <symbol id="i-bold" viewBox="0 0 24 24"><path d="M7 5h6a3 3 0 0 1 0 6H7zM7 11h7a3 3 0 0 1 0 6H7z"/></symbol>
+  <symbol id="i-italic" viewBox="0 0 24 24"><path d="M10 5h8M6 19h8M14 5 10 19"/></symbol>
+  <symbol id="i-underline" viewBox="0 0 24 24"><path d="M7 4v7a5 5 0 0 0 10 0V4M5 20h14"/></symbol>
+  <symbol id="i-layer-top" viewBox="0 0 24 24"><path d="M6 8l6-5 6 5M6 13l6-5 6 5M4 20h16"/></symbol>
+  <symbol id="i-layer-up" viewBox="0 0 24 24"><path d="M12 5l6 6-6 6M5 20h14"/></symbol>
+  <symbol id="i-layer-down" viewBox="0 0 24 24"><path d="M12 19l-6-6 6-6M5 4h14"/></symbol>
+  <symbol id="i-layer-bottom" viewBox="0 0 24 24"><path d="M6 16l6 5 6-5M6 11l6 5 6-5M4 4h16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M8 11l4 4 4-4M5 19h14"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5zM3 13l9 5 9-5M3 18l9 5 9-5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16M9.5 9.6A3 3 0 0 0 12 15c.8 0 1.6-.3 2.1-.9M6.2 6.6C3.7 8.2 2 12 2 12s4 7 10 7c1.6 0 3-.4 4.3-1M10 5.2A9.7 9.7 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-2.2 2.9"/></symbol>
+  <symbol id="i-group" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><path d="M11 7h3a3 3 0 0 1 3 3v3M13 17H8a3 3 0 0 1-3-3v-3"/></symbol>
+  <symbol id="i-ungroup" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M14 6h4v4M6 14v4h4"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></symbol>
+  <symbol id="i-dimension" viewBox="0 0 24 24"><path d="M4 6v12M20 6v12M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3"/></symbol>
+  <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 15 15 3l6 6L9 21zM7 11l2 2M10 8l2 2M13 5l2 2"/></symbol>
+  <symbol id="i-guide" viewBox="0 0 24 24"><path d="M4 18 18 4" stroke-dasharray="3 2.5"/><path d="M9 20 20 9" opacity=".45"/></symbol>
+  <symbol id="i-magnet" viewBox="0 0 24 24"><path d="M5 4v9a7 7 0 0 0 14 0V4h-4v9a3 3 0 0 1-6 0V4zM5 8h4M15 8h4"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></symbol>
+  <symbol id="i-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1 1-1.1 1.8M12 17h.01"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h12"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h5a4 4 0 0 0 4-4 6 6 0 0 0-9-6z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16 16l4 4"/></symbol>
+  <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12V6a1.5 1.5 0 0 1 3 0v5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 10V6a1.5 1.5 0 0 1 3 0v7c0 4-2.5 7-6 7s-6-2.5-6-6v-3a1.5 1.5 0 0 1 3 0"/></symbol>
+  <symbol id="i-stroke" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 4v16" stroke-dasharray="2 2"/></symbol>
+  <symbol id="i-shadow" viewBox="0 0 24 24"><rect x="3" y="3" width="13" height="13" rx="2"/><path d="M8 20h11a2 2 0 0 0 2-2V7"/></symbol>
+  <symbol id="i-blend" viewBox="0 0 24 24"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></symbol>
+  <symbol id="i-transparency" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16v8H4z" fill="currentColor" fill-opacity=".22" stroke="none"/><path d="M19 5 5 19" stroke="currentColor" stroke-width="1.6"/><path d="M7 5h5M5 7v5M17 19h-5M19 17v-5" stroke="currentColor" stroke-width="1.4" opacity=".75"/></symbol>
+  <symbol id="i-canvas-align" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 7v10M9 12h6"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M8 11l4 4 4-4M4 20h16"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 17V5M8 9l4-4 4 4M4 20h16"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></symbol>
+  <symbol id="i-snapshot" viewBox="0 0 24 24"><path d="M4 7h4l2-2h4l2 2h4v12H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-bug" viewBox="0 0 24 24"><rect x="7" y="8" width="10" height="11" rx="5"/><path d="M9 8V6a3 3 0 0 1 6 0v2M3 12h4M17 12h4M4 7l3 2M20 7l-3 2M4 18l3-2M20 18l-3-2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+  <symbol id="i-eyedropper" viewBox="0 0 24 24"><path d="M14 4l6 6-2 2-1-1-7 7-4 1 1-4 7-7-1-1zM13 11l-8 8"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-convert" viewBox="0 0 24 24"><path d="M3.5 4.5h8v8h-8z" opacity=".35"/><path d="M10.5 11.5h10l-3 8h-10z"/></symbol>
+  <!-- 描边对齐：放大后的物件左上角。浅色方块=物件，蓝色虚线 L=物件边界，粗色 L=描边断面（居外在边界之外 / 居中压在边界上 / 居内在边界之内） -->
+  <symbol id="i-sa-outside" viewBox="0 0 24 24">
+    <rect x="8" y="8" width="13" height="13" rx="1.4" fill="currentColor" fill-opacity=".16" stroke="none"/>
+    <path d="M4 21V4h17" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 21V8h13" fill="none" stroke="#ffffff" stroke-opacity=".9" stroke-width="2.9" stroke-dasharray="2.8 2.2"/>
+    <path d="M8 21V8h13" fill="none" stroke="#4f6bff" stroke-width="1.35" stroke-dasharray="2.8 2.2"/>
+  </symbol>
+  <symbol id="i-sa-center" viewBox="0 0 24 24">
+    <rect x="8" y="8" width="13" height="13" rx="1.4" fill="currentColor" fill-opacity=".16" stroke="none"/>
+    <path d="M8 21V8h13" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 21V8h13" fill="none" stroke="#ffffff" stroke-opacity=".9" stroke-width="2.9" stroke-dasharray="2.8 2.2"/>
+    <path d="M8 21V8h13" fill="none" stroke="#4f6bff" stroke-width="1.35" stroke-dasharray="2.8 2.2"/>
+  </symbol>
+  <symbol id="i-sa-inside" viewBox="0 0 24 24">
+    <rect x="8" y="8" width="13" height="13" rx="1.4" fill="currentColor" fill-opacity=".16" stroke="none"/>
+    <path d="M12 21V12h9" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 21V8h13" fill="none" stroke="#ffffff" stroke-opacity=".9" stroke-width="2.9" stroke-dasharray="2.8 2.2"/>
+    <path d="M8 21V8h13" fill="none" stroke="#4f6bff" stroke-width="1.35" stroke-dasharray="2.8 2.2"/>
+  </symbol>
+  <symbol id="i-paragraph" viewBox="0 0 24 24"><path d="M13 4H8a4 4 0 0 0 0 8h5M13 4v16M16 4v16M8 16h8" stroke-width="1.6"/></symbol>
+  <symbol id="i-indent" viewBox="0 0 24 24"><path d="M4 4h16M10 9h10M10 15h10M4 20h16M4 9l4 3-4 3"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4h8l9 9-8 8z"/><circle cx="7.5" cy="7.5" r="1.2"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></symbol>
+  <symbol id="i-style-brush" viewBox="0 0 24 24"><path d="M14.5 3.5l6 6-8.5 8.5-4.5-1.5-1.5-4.5z"/><path d="M7.5 13.5l-3 3c-1 1-1 2.5 0 3.5s2.5 1 3.5 0l3-3"/><path d="M15.5 5.5l3 3"/></symbol>
+  <symbol id="i-style-all" viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="15" height="15" rx="2" fill="currentColor" fill-opacity=".18" stroke-width="2.6"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-style-fill" viewBox="0 0 24 24"><path d="M12 3.5c3.4 3.7 6 6.7 6 10a6 6 0 0 1-12 0c0-3.3 2.6-6.3 6-10z" fill="currentColor" fill-opacity=".22"/></symbol>
+  <symbol id="i-style-stroke" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-style-stroke-width" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" stroke-width="3"/></symbol>
+  <symbol id="i-style-width" viewBox="0 0 24 24"><path d="M5 6.5h14" stroke-width="1.2"/><path d="M5 12h14" stroke-width="2.2"/><path d="M5 17.5h14" stroke-width="3.4"/></symbol>
+  <!-- 翻转与镜像：虚线为对称轴，三角/图形展示翻转后的朝向 -->
+  <symbol id="i-flip-h" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2.5 2.5"/><path d="M9 8.5 4 12l5 3.5z"/><path d="M15 8.5 20 12l-5 3.5z"/></symbol>
+  <symbol id="i-flip-v" viewBox="0 0 24 24"><path d="M3 12h18" stroke-dasharray="2.5 2.5"/><path d="M8.5 9 12 4l3.5 5z"/><path d="M8.5 15 12 20l3.5-5z"/></symbol>
+  <symbol id="i-mirror-axis" viewBox="0 0 24 24"><path d="M3 21 21 3" stroke-dasharray="3 2.5"/><path d="M6.5 6.5 12.5 8.5 9.5 11.5z"/><path d="M17.5 17.5 15.5 11.5 12.5 14.5z"/></symbol>
+  <symbol id="i-mirror-copy" viewBox="0 0 24 24"><path d="M12 2.5v19" stroke-dasharray="2.5 2.5"/><path d="M9 7 4 10l5 3z"/><path d="M15 7l5 3-5 3z"/><path d="M15.5 17.5h5M18 15v5"/></symbol>
+  <symbol id="i-clip-mask" viewBox="0 0 24 24"><path d="M4 4h10v10H4z" opacity=".4"/><path d="M10 10h10v10H10z"/><path d="M7 12h3M13 7v3" stroke-dasharray="2 2"/></symbol>
+  <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><path d="M8 7.5 20 18M8 16.5 20 6M13 12l-1 1"/></symbol>
+  <symbol id="i-array" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+  <symbol id="i-ocr" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12h8M8 15h5"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6" height="6" rx=".8"/><rect x="14.5" y="3.5" width="6" height="6" rx=".8"/><rect x="3.5" y="14.5" width="6" height="6" rx=".8"/><path d="M14.5 14.5h2.5v2.5h-2.5zM18 18h2.5v2.5H18zM14.5 20.5h1.5M20.5 14.5v1.5"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><circle cx="7" cy="7" r="3"/><path d="M14 4h6v6h-6z"/><path d="M7 14l3.5 6h-7z"/><path d="M14.5 14.5h6v6h-6z" stroke-dasharray="2 2"/></symbol>
+  <symbol id="i-template" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9h17M9.5 9v11.5"/></symbol>
+</svg>
+
+<div class="app-shell">
+
+  <!-- ============ 顶部品牌栏 ============ -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark"><svg class="ic"><use href="#i-sparkle"/></svg></span>
+      <span class="brand-name">Canvas <b>Studio</b></span>
+      <span class="brand-version">v2.6.0</span>
+    </div>
+
+    <nav class="menubar" aria-label="主菜单">
+      <div class="menu">
+        <button type="button" class="menu-trigger" data-menu="file">文件 <svg class="ic ic-sm"><use href="#i-chevron"/></svg></button>
+        <div class="menu-pop" data-pop="file">
+          <button type="button" data-act="newProject"><svg class="ic"><use href="#i-file"/></svg>新建项目 <kbd>Ctrl+Alt+N</kbd></button>
+          <button type="button" data-act="exportConfig"><svg class="ic"><use href="#i-save"/></svg>保存项目 (.canvas) <kbd>Ctrl+S</kbd></button>
+          <button type="button" data-act="exportPackage"><svg class="ic"><use href="#i-download"/></svg>导出项目包 (.cstudio)</button>
+          <button type="button" data-act="exportPackageZip"><svg class="ic"><use href="#i-download"/></svg>导出项目包 (.zip)</button>
+          <button type="button" data-act="importConfig"><svg class="ic"><use href="#i-upload"/></svg>载入项目 / 项目包</button>
+          <div class="menu-sep"></div>
+          <button type="button" data-act="showExportModal"><svg class="ic"><use href="#i-download"/></svg>导出</button>
+          <button type="button" data-act="createVersion"><svg class="ic"><use href="#i-snapshot"/></svg>创建版本快照</button>
+          <div class="menu-sep"></div>
+          <button type="button" data-act="resetToDefault" class="danger"><svg class="ic"><use href="#i-refresh"/></svg>恢复默认设置</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button type="button" class="menu-trigger" data-menu="edit">编辑 <svg class="ic ic-sm"><use href="#i-chevron"/></svg></button>
+        <div class="menu-pop" data-pop="edit">
+          <button type="button" data-act="undo"><svg class="ic"><use href="#i-undo"/></svg>撤销 <kbd>Ctrl+Z</kbd></button>
+          <button type="button" data-act="redo"><svg class="ic"><use href="#i-redo"/></svg>重做 <kbd>Ctrl+Y</kbd></button>
+          <div class="menu-sep"></div>
+          <button type="button" data-act="copyClipboard"><svg class="ic"><use href="#i-copy"/></svg>复制 <kbd>Ctrl+C</kbd></button>
+          <button type="button" data-act="pasteClipboard"><svg class="ic"><use href="#i-clipboard"/></svg>粘贴 <kbd>Ctrl+V</kbd></button>
+          <button type="button" data-act="pasteInPlace"><svg class="ic"><use href="#i-clipboard"/></svg>原位粘贴 <kbd>Ctrl+Shift+V</kbd></button>
+          <button type="button" data-act="duplicateSelected"><svg class="ic"><use href="#i-copy"/></svg>创建副本 <kbd>Ctrl+D</kbd></button>
+          <button type="button" data-act="selectAll"><svg class="ic"><use href="#i-square"/></svg>全选 <kbd>Ctrl+A</kbd></button>
+          <div class="menu-sep"></div>
+          <button type="button" data-act="deleteSelected" class="danger"><svg class="ic"><use href="#i-trash"/></svg>删除 <kbd>Del</kbd></button>
+        </div>
+      </div>
+      <div class="menu">
+        <button type="button" class="menu-trigger" data-menu="view">视图 <svg class="ic ic-sm"><use href="#i-chevron"/></svg></button>
+        <div class="menu-pop" data-pop="view">
+          <button type="button" data-act="fitToScreen"><svg class="ic"><use href="#i-fit"/></svg>适应屏幕 <kbd>Alt+Z</kbd></button>
+          <button type="button" data-act="resetView"><svg class="ic"><use href="#i-center"/></svg>复位视图 (100%)</button>
+          <button type="button" data-act="togglePreview"><svg class="ic"><use href="#i-eye"/></svg>预览画布 <kbd>Esc</kbd></button>
+          <div class="menu-sep"></div>
+          <button type="button" data-act="toggleGrid"><svg class="ic"><use href="#i-grid"/></svg>显示网格 <kbd>Ctrl+'</kbd></button>
+          <button type="button" data-act="setGridSize" data-arg="10">网格间距 10px</button>
+          <button type="button" data-act="setGridSize" data-arg="20">网格间距 20px</button>
+          <button type="button" data-act="setGridSize" data-arg="40">网格间距 40px</button>
+          <button type="button" data-act="setGridSize" data-arg="50">网格间距 50px</button>
+          <button type="button" data-act="toggleRulers"><svg class="ic"><use href="#i-ruler"/></svg>显示标尺</button>
+          <button type="button" data-act="toggleGuideLines" title="辅助线：从标尺拖出创建，可旋转/删除，与物件双向测距"><svg class="ic"><use href="#i-guide"/></svg>显示辅助线</button>
+          <button type="button" data-act="toggleSnap" title="智能捕捉：端点 / 中心 / 黄金分割 / 圆心 / 象限点，以及边缘、辅助线与网格"><svg class="ic"><use href="#i-magnet"/></svg>智能捕捉 <kbd>6</kbd></button>
+          <button type="button" data-act="toggleGuides" title="尺寸标注：蓝=自身尺寸与画布边距，玫红=相邻物件间距（负值=重叠），橙=边缘对齐差（0=对齐），青=辅助线距离；点击数值可直接编辑"><svg class="ic"><use href="#i-move"/></svg>尺寸标注</button>
+          <div class="menu-sep"></div>
+          <button type="button" data-act="toggleTheme"><svg class="ic"><use href="#i-moon"/></svg>切换主题</button>
+          <button type="button" data-act="toggleContrast" id="btnContrast" role="menuitemcheckbox" aria-checked="false" title="高对比度模式：加深边框并提亮文字，适合强光环境或低视力用户"><svg class="ic"><use href="#i-contrast"/></svg>高对比度模式<span class="menu-check" aria-hidden="true">✓</span></button>
+          <button type="button" data-act="showShortcuts"><svg class="ic"><use href="#i-keyboard"/></svg>快捷键说明 <kbd>?</kbd></button>
+        </div>
+      </div>
+      <div class="menu">
+        <button type="button" class="menu-trigger" data-menu="arrange">排列 <svg class="ic ic-sm"><use href="#i-chevron"/></svg></button>
+        <div class="menu-pop" data-pop="arrange">
+          <button type="button" data-act="groupSelected"><svg class="ic"><use href="#i-group"/></svg>组合 <kbd>Ctrl+G</kbd></button>
+          <button type="button" data-act="ungroupSelected"><svg class="ic"><use href="#i-ungroup"/></svg>解组 <kbd>Ctrl+Shift+G</kbd></button>
+          <div class="menu-sep"></div>
+          <button type="button" data-act="boolean" data-arg="union"><svg class="ic"><use href="#i-union"/></svg>合并</button>
+          <button type="button" data-act="boolean" data-arg="subtract" title="底层减上层（按住 Alt 点击 = 顶层减底层）"><svg class="ic"><use href="#i-subtract"/></svg>减去</button>
+          <button type="button" data-act="boolean" data-arg="subtractBack" title="顶层减底层（顶层减去其余底层）"><svg class="ic"><use href="#i-subtract-back"/></svg>顶层减底层</button>
+          <button type="button" data-act="boolean" data-arg="intersect"><svg class="ic"><use href="#i-intersect"/></svg>交集</button>
+          <button type="button" data-act="boolean" data-arg="xor"><svg class="ic"><use href="#i-xor"/></svg>异或</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button type="button" class="menu-trigger" data-menu="help">帮助 <svg class="ic ic-sm"><use href="#i-chevron"/></svg></button>
+        <div class="menu-pop" data-pop="help">
+          <button type="button" data-act="showShortcuts"><svg class="ic"><use href="#i-keyboard"/></svg>快捷键说明</button>
+          <button type="button" data-act="runSelfTest"><svg class="ic"><use href="#i-bug"/></svg>运行内置自检</button>
+          <button type="button" data-act="showAbout"><svg class="ic"><use href="#i-info"/></svg>关于</button>
+          <a href="./" target="_blank" rel="noopener"><svg class="ic"><use href="#i-link"/></svg>访问官网（功能介绍与下载）</a>
+        </div>
+      </div>
+    </nav>
+
+    <div class="topbar-spacer"></div>
+
+    <div class="project-chip" id="projectChip" title="当前项目">
+      <svg class="ic"><use href="#i-folder"/></svg>
+      <span id="projectName">未命名设计</span>
+      <span class="save-dot" id="saveDot" title="已自动保存"></span>
+    </div>
+    <button type="button" class="icon-btn" data-act="showTextInventory" title="提取当前项目所有文字内容" aria-label="提取文字"><svg class="ic"><use href="#i-list"/></svg></button>
+    <button type="button" class="icon-btn" data-act="toggleTheme" id="btnTheme" title="切换明暗主题" aria-label="切换主题"><svg class="ic"><use href="#i-moon"/></svg></button>
+    <button type="button" class="icon-btn" data-act="showShortcuts" title="快捷键说明 (?)" aria-label="快捷键说明"><svg class="ic"><use href="#i-help"/></svg></button>
+    <button type="button" class="icon-btn" data-act="toggleInspector" id="btnInspector" title="显示/隐藏检查器" aria-label="切换检查器"><svg class="ic"><use href="#i-more"/></svg></button>
+  </header>
+
+  <!-- ============ 上下文工具条 ============ -->
+  <div class="contextbar">
+    <div class="contextbar-main" id="contextbarMain">
+    <div class="tool-group">
+      <button type="button" class="icon-btn" data-act="undo" id="btnUndo" title="撤销 (Ctrl+Z)" aria-label="撤销"><svg class="ic"><use href="#i-undo"/></svg></button>
+      <button type="button" class="icon-btn" data-act="redo" id="btnRedo" title="重做 (Ctrl+Y)" aria-label="重做"><svg class="ic"><use href="#i-redo"/></svg></button>
+    </div>
+    <div class="tool-divider"></div>
+
+    <div class="tool-group">
+      <span class="tool-label">视图</span>
+      <button type="button" class="icon-btn" data-act="zoom" data-arg="-0.1" title="缩小" aria-label="缩小"><svg class="ic"><use href="#i-minus"/></svg></button>
+      <button type="button" class="zoom-chip" id="zoomDisplay" data-act="resetView" title="点击复位到 100%">100%</button>
+      <button type="button" class="icon-btn" data-act="zoom" data-arg="0.1" title="放大" aria-label="放大"><svg class="ic"><use href="#i-plus"/></svg></button>
+      <button type="button" class="text-btn" data-act="fitToScreen" title="全显 (Alt+Z)">适应</button>
+    </div>
+    <div class="tool-divider"></div>
+
+    <div class="tool-group">
+      <span class="tool-label">画布</span>
+      <input type="number" id="canvasW" value="793.7" title="画布宽度（px）" aria-label="画布宽度">
+      <button type="button" class="lock-btn-small" id="btnCanvasLock" data-act="toggleCanvasLock" title="锁定宽高比" aria-label="锁定宽高比"><svg class="ic"><use href="#i-unlink"/></svg></button>
+      <input type="number" id="canvasH" value="1122.52" title="画布高度（px）" aria-label="画布高度">
+      <span class="unit" id="canvasSizeUnit">px</span>
+      <select id="canvasPreset" class="mini-select canvas-preset-select" title="常用画布尺寸预设（含国内外纸张、开本与社媒规格）" aria-label="画布尺寸预设">
+        <option value="">预设尺寸</option>
+      </select>
+    </div>
+    <div class="tool-divider"></div>
+
+    <div class="tool-group" id="alignTools" style="display:none;">
+      <span class="tool-label">对齐</span>
+      <select id="alignBase" class="mini-select" title="对齐基准">
+        <option value="selection">相对选区</option>
+        <option value="canvas">相对画布</option>
+      </select>
+      <button type="button" class="icon-btn" data-act="align" data-arg="left" title="左对齐"><svg class="ic"><use href="#i-align-left"/></svg></button>
+      <button type="button" class="icon-btn" data-act="align" data-arg="center" title="水平居中"><svg class="ic"><use href="#i-align-center"/></svg></button>
+      <button type="button" class="icon-btn" data-act="align" data-arg="right" title="右对齐"><svg class="ic"><use href="#i-align-right"/></svg></button>
+      <button type="button" class="icon-btn" data-act="align" data-arg="top" title="顶对齐"><svg class="ic rot90"><use href="#i-align-left"/></svg></button>
+      <button type="button" class="icon-btn" data-act="align" data-arg="middle" title="垂直居中"><svg class="ic rot90"><use href="#i-align-center"/></svg></button>
+      <button type="button" class="icon-btn" data-act="align" data-arg="bottom" title="底对齐"><svg class="ic rot90"><use href="#i-align-right"/></svg></button>
+      <div id="distributeTools" style="display:none; gap:4px; align-items:center;">
+        <button type="button" class="icon-btn" data-act="distribute" data-arg="h" title="水平分布"><svg class="ic"><use href="#i-distribute-h"/></svg></button>
+        <button type="button" class="icon-btn" data-act="distribute" data-arg="v" title="垂直分布"><svg class="ic"><use href="#i-distribute-v"/></svg></button>
+      </div>
+    </div>
+
+    <div class="tool-group" id="booleanTools" style="display:none;">
+      <span class="tool-label">运算</span>
+      <button type="button" class="icon-btn" data-act="boolean" data-arg="union" title="合并"><svg class="ic"><use href="#i-union"/></svg></button>
+      <button type="button" class="icon-btn" data-act="boolean" data-arg="subtract" title="底层减上层（按住 Alt 点击 = 顶层减底层）"><svg class="ic"><use href="#i-subtract"/></svg></button>
+      <button type="button" class="icon-btn" data-act="boolean" data-arg="subtractBack" title="顶层减底层（顶层减去其余底层）"><svg class="ic"><use href="#i-subtract-back"/></svg></button>
+      <button type="button" class="icon-btn" data-act="boolean" data-arg="intersect" title="交集"><svg class="ic"><use href="#i-intersect"/></svg></button>
+      <button type="button" class="icon-btn" data-act="boolean" data-arg="xor" title="异或（保留不重叠部分）"><svg class="ic"><use href="#i-xor"/></svg></button>
+    </div>
+
+    <div class="tool-group" id="groupTools" style="display:none;">
+      <button type="button" class="text-btn" id="btnGroupSelected" data-act="groupSelected" title="组合 (Ctrl+G)"><svg class="ic"><use href="#i-group"/></svg> 组合</button>
+      <button type="button" class="text-btn" data-act="ungroupSelected" id="btnUngroup" title="解组 (Ctrl+Shift+G)"><svg class="ic"><use href="#i-ungroup"/></svg> 解组</button>
+    </div>
+
+    <div class="tool-group" id="linkTools" style="display:none;">
+      <button type="button" class="text-btn" id="btnLinkSelected" data-act="linkSelected" title="关联副本：选中两个以上同类型物件后建立属性同步"><svg class="ic"><use href="#i-link"/></svg> 关联副本</button>
+      <button type="button" class="text-btn" id="btnUnlinkSelected" data-act="unlinkSelected" title="断开所选物件的关联同步"><svg class="ic"><use href="#i-unlink"/></svg> 断开关联</button>
+    </div>
+
+    <div class="tool-group" id="componentTools" style="display:none;">
+      <button type="button" class="text-btn" id="btnCreateComponent" data-act="createComponent" title="将所选元素创建为可复用组件"><svg class="ic"><use href="#i-group"/></svg> 创建组件</button>
+      <button type="button" class="text-btn" id="btnDetachComponent" data-act="detachComponent" title="保留所选元素，断开组件关联"><svg class="ic"><use href="#i-unlink"/></svg> 脱离组件</button>
+    </div>
+
+    </div>
+    <div class="contextbar-fixed">
+    <div class="tool-group">
+      <button type="button" class="icon-btn toggleable" id="btnPreview" data-act="togglePreview" title="预览画布：隐藏选中外框、组合/关联标识与所有编辑辅助（Esc 退出）" aria-label="预览画布" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnSnap" data-act="toggleSnap" title="智能捕捉：端点 / 中心 / 黄金分割 / 圆心 / 象限点（6）" aria-pressed="true"><svg class="ic"><use href="#i-magnet"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnGrid" data-act="toggleGrid" title="显示网格" aria-pressed="false"><svg class="ic"><use href="#i-grid"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnRulers" data-act="toggleRulers" title="显示标尺（从标尺拖出可创建辅助线）" aria-pressed="true"><svg class="ic"><use href="#i-ruler"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnGuideLines" data-act="toggleGuideLines" title="显示辅助线：从标尺拖出创建，可旋转/删除/测距" aria-pressed="true"><svg class="ic"><use href="#i-guide"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnGuides" data-act="toggleGuides" title="尺寸标注：蓝=边距，玫红=物件间距（负=重叠），橙=边缘对齐差（0=对齐），青=辅助线；点击可编辑" aria-pressed="true"><svg class="ic"><use href="#i-move"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnDimContinuous" data-act="toggleDimContinuous" title="连续标注模式：线性/对齐标注完成后自动沿同一直线接续下一段" aria-label="连续标注模式" aria-pressed="false"><svg class="ic"><use href="#i-dimension"/></svg></button>
+    </div>
+    <div class="tool-divider"></div>
+    <div class="tool-group">
+      <span class="tool-label">步长</span>
+      <input type="number" id="moveStep" value="1" min="0.01" max="10000" step="1" class="sm-input" title="方向键移动步长" aria-label="移动步长">
+      <select id="moveStepUnit" class="mini-select step-unit-select" title="步长单位（毫米/厘米/英寸按 96dpi 换算为 px）" aria-label="步长单位">
+        <option value="px">px</option>
+        <option value="mm">毫米 mm</option>
+        <option value="cm">厘米 cm</option>
+        <option value="in">英寸 in</option>
+      </select>
+    </div>
+    </div>
+  </div>
+
+  <div class="page-strip" id="pageStrip" aria-label="文档页面" role="toolbar"></div>
+
+  <!-- ============ 工作区 ============ -->
+  <div class="workspace">
+
+    <!-- 左侧工具架 -->
+    <aside class="tool-rail" aria-label="插入工具">
+      <div class="rail-group">
+        <button type="button" class="rail-btn active" id="railSelect" data-act="setTool" data-arg="select" title="选择工具 (V)"><svg class="ic"><use href="#i-move"/></svg><span>选择</span></button>
+        <button type="button" class="rail-btn" id="railPan" data-act="setTool" data-arg="pan" title="抓手平移 (H / 空格)"><svg class="ic"><use href="#i-hand"/></svg><span>平移</span></button>
+      </div>
+      <div class="rail-sep"></div>
+      <div class="rail-group rail-scroll">
+        <div class="rail-menu-wrap" id="railShapeGroup">
+          <button class="rail-btn has-menu" id="railShapeBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="形状库：矩形、圆形、三角、星形及 12 种矢量形状（点击展开）">
+            <span class="rail-icon-slot" id="railShapeIcon" aria-hidden="true"></span><span>形状</span>
+          </button>
+        </div>
+        <div class="rail-menu-wrap" id="railLineGroup">
+          <button class="rail-btn has-menu" id="railLineBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="箭头、线条与钢笔（点击展开）">
+            <span class="rail-icon-slot" id="railLineIcon" aria-hidden="true"></span><span id="railLineLabel">线条</span>
+          </button>
+        </div>
+        <div class="rail-menu-wrap" id="railTextGroup">
+          <button class="rail-btn has-menu" id="railText" type="button" aria-haspopup="menu" aria-expanded="false" title="文字工具：单行文本与段落文本（点击展开）">
+            <span class="rail-icon-slot" id="railTextIcon" aria-hidden="true"></span><span id="railTextLabel">文字</span>
+          </button>
+        </div>
+        <div class="rail-sep"></div>
+        <button type="button" class="rail-btn" id="railBucket" data-act="setTool" data-arg="bucket" title="颜料桶 (B)：点内部改填充、点边缘改描边；按住拖动连续上色，Shift 强制描边，Alt+点击吸色"><svg class="ic"><use href="#i-bucket"/></svg><span>填色</span></button>
+        <button type="button" class="rail-btn" id="railEyedropper" data-act="setTool" data-arg="eyedropper" title="吸管 (I)：画布内外任意位置取色，滚轮缩放 / 空格平移精确定位，悬停显示放大镜，点击吸取颜色；Esc 退出"><svg class="ic"><use href="#i-eyedropper"/></svg><span>吸管</span></button>
+        <div class="rail-sep"></div>
+        <div class="rail-menu-wrap" id="railDimGroup">
+          <button class="rail-btn has-menu" id="railDimBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="CAD 标注：线性 / 对齐 / 角度 / 半径 / 直径 / 引线，支持智能捕捉与关联绑定"><svg class="ic"><use href="#i-dimension"/></svg><span>标注</span></button>
+        </div>
+        <div class="rail-menu-wrap" id="railTableGroup">
+          <button class="rail-btn has-menu" id="railTableBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="原生表格：悬停 8×8 网格选择行列插入，支持 4 种风格与 Excel/CSV/Markdown 粘贴建表"><svg class="ic"><use href="#i-table"/></svg><span>表格</span></button>
+        </div>
+        <button type="button" class="rail-btn" data-act="openTemplateLibrary" title="模板库：71 套可编辑模板（成品海报 + 原生矢量），支持配色切换与导入"><svg class="ic"><use href="#i-template"/></svg><span>模板</span></button>
+        <button type="button" class="rail-btn" data-act="openIconLibrary" title="图标库：内置单色图标，插入后可用填充色换色"><svg class="ic"><use href="#i-library"/></svg><span>图标</span></button>
+        <button type="button" class="rail-btn" data-act="openQr" title="生成二维码（矢量插入，缩放不糊）"><svg class="ic"><use href="#i-qr"/></svg><span>二维码</span></button>
+        <button type="button" class="rail-btn" data-act="openOcr" title="OCR 识字：PP-OCRv6 离线三段式识别，可叠加可编辑文本或原地擦字替换"><svg class="ic"><use href="#i-ocr"/></svg><span>OCR 识字</span></button>
+        <div class="rail-sep"></div>
+        <div class="rail-menu-wrap" id="railEffectGroup">
+          <button class="rail-btn has-menu" id="railEffectBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="透明特效：水珠、流体、波浪、水花、气泡等海报装饰（点击展开）">
+            <span class="rail-icon-slot" aria-hidden="true"><svg class="ic"><use href="#i-sparkle"/></svg></span><span>特效</span>
+          </button>
+        </div>
+        <div class="rail-menu-wrap" id="railLightGroup">
+          <button class="rail-btn has-menu" id="railLightBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="光照效果：点光源、聚光灯、体积光、轮廓逆光、镜头炫光（点击展开）">
+            <span class="rail-icon-slot" aria-hidden="true"><svg class="ic"><use href="#i-sun"/></svg></span><span>光照</span>
+          </button>
+        </div>
+        <button type="button" class="rail-btn" id="railTransparency" data-act="setTool" data-arg="transparency" title="透明工具 (Y)：在物件上拖拽创建由实到透的渐变，可调整导线位置、角度与步长"><svg class="ic"><use href="#i-transparency"/></svg><span>透明</span></button>
+      </div>
+      <div class="rail-color-card" id="bucketColorCard">
+        <button type="button" class="rail-color-slot active" id="bucketFillSlot" title="填充：点此打开设置" aria-label="填充设置">
+          <span class="rail-color-chip" id="bucketFillChip" aria-hidden="true"></span><span>填充</span>
+        </button>
+        <button type="button" class="rail-color-slot" id="bucketStrokeSlot" title="描边：点此打开设置" aria-label="描边设置">
+          <span class="rail-color-chip" id="bucketStrokeChip" aria-hidden="true"></span><span>描边</span>
+        </button>
+        <input type="color" class="bucket-color-hidden" id="bucketColorInput" value="#4f6bff" tabindex="-1" aria-hidden="true">
+      </div>
+      <div class="rail-menu rail-menu-shapes" id="railShapeMenu" role="menu" aria-label="形状库" hidden></div>
+      <div class="rail-menu rail-menu-lines" id="railLineMenu" role="menu" aria-label="线条工具" hidden></div>
+      <div class="rail-menu rail-menu-lines" id="railTextMenu" role="menu" aria-label="文字工具" hidden></div>
+      <div class="rail-menu rail-menu-effects" id="railEffectMenu" role="menu" aria-label="透明特效图案" hidden></div>
+      <div class="rail-menu rail-menu-light" id="railLightMenu" role="menu" aria-label="光照效果" hidden></div>
+      <div class="rail-menu rail-menu-table" id="railTableMenu" role="menu" aria-label="插入表格" hidden></div>
+      <div class="rail-menu rail-menu-table" id="railDimMenu" role="menu" aria-label="CAD 标注工具" hidden></div>
+    </aside>
+
+    <!-- 画布舞台 -->
+    <main class="stage" id="stage">
+      <div class="ruler-corner" id="rulerCorner"></div>
+      <div class="ruler ruler-h" id="rulerH" title="按住向下拖出水平辅助线"><canvas id="rulerHCanvas"></canvas></div>
+      <div class="ruler ruler-v" id="rulerV" title="按住向右拖出垂直辅助线"><canvas id="rulerVCanvas"></canvas></div>
+      <div class="viewport" id="viewport">
+        <div class="grid-overlay" id="gridOverlay"></div>
+        <div class="canvas-transform-layer" id="transformLayer">
+          <div class="canvas" id="canvas"></div>
+        </div>
+        <div class="guide-layer" id="guideLayer"></div>
+        <div class="guides-layer" id="guidesLayer"></div>
+        <div class="anchors-layer" id="anchorsLayer"></div>
+        <div class="pen-layer" id="penLayer"></div>
+        <svg class="dimension-layer" id="dimensionLayer" aria-hidden="true"></svg>
+        <svg class="transparency-layer" id="transparencyLayer" aria-hidden="true"></svg>
+        <svg class="light-rig-layer" id="lightRigLayer" aria-hidden="true"></svg>
+        <div class="measure-layer" id="measureLayer"></div>
+        <div class="rotate-marks-layer" id="rotateMarksLayer" hidden></div>
+        <div class="selection-tools" id="selectionTools" role="toolbar" aria-label="选中物件快捷操作" hidden>
+          <button type="button" id="btnQuickConvert" title="转换形状：改为平行四边形、梯形、星形等"></button>
+          <button type="button" id="btnQuickIsolate" title="隐藏其它物件（隔离）"></button>
+          <span class="selection-tools-sep" id="quickToolsSep" hidden></span>
+          <button type="button" id="btnQuickStyle" title="样式刷：复制填充、描边与粗细"></button>
+        </div>
+        <button type="button" class="fit-float" id="fitFloatBtn" title="适应屏幕：画布全显" aria-label="适应屏幕" hidden>
+          <svg class="ic"><use href="#i-fit"/></svg><span>适应屏幕</span>
+        </button>
+        <div class="drop-hint" id="dropHint"><svg class="ic"><use href="#i-upload"/></svg><span>松开以导入图片 / 文本 / 项目文件</span></div>
+      </div>
+    </main>
+
+    <!-- 颜料桶悬停提示：显示当前会改填充还是描边，以及对应颜色 -->
+    <div class="bucket-hover" id="bucketHover" aria-hidden="true">
+      <span class="bucket-hover-chip" id="bucketHoverChip"></span>
+      <span id="bucketHoverText">填充</span>
+    </div>
+
+    <!-- 吸管放大镜：圆形放大指针周围的像素（十字准心 + 中心取样圈），下方跟随显示色值 -->
+    <div class="eyedropper-loupe" id="eyedropperLoupe" aria-hidden="true">
+      <div class="eyedropper-loupe-ring">
+        <canvas id="eyedropperLoupeCanvas" width="124" height="124"></canvas>
+      </div>
+      <div class="eyedropper-hover" id="eyedropperHover">
+        <span class="eyedropper-hover-chip" id="eyedropperHoverChip"></span>
+        <span id="eyedropperHoverText">#FFFFFF</span>
+      </div>
+    </div>
+
+    <!-- 样式刷：点击目标物件后出现 5 个应用选项 -->
+    <div class="style-brush-menu" id="styleBrushMenu" role="menu" aria-label="应用样式" hidden></div>
+
+    <!-- 形状转换：选中物件后从浮动工具条打开 -->
+    <div class="shape-convert-menu" id="shapeConvertMenu" role="menu" aria-label="转换为形状" hidden></div>
+
+    <!-- 填充/描边设置弹窗：点击左侧色槽打开 -->
+    <div class="paint-pop" id="paintPopover" role="dialog" aria-label="填充与描边设置" hidden>
+      <div class="paint-pop-head">
+        <span id="paintPopTitle">填充</span>
+        <button class="paint-pop-close" id="paintPopClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="paint-pop-current">
+        <span class="paint-pop-chip" id="paintPopChip" aria-hidden="true"></span>
+        <input type="text" class="paint-pop-hex" id="paintPopHex" value="#4F6BFF" maxlength="7" spellcheck="false" autocomplete="off" aria-label="十六进制颜色（支持 6 位 Hex）" placeholder="#RRGGBB">
+        <button class="paint-pop-pick" id="paintPopPick" type="button">选择颜色…</button>
+      </div>
+      <div class="paint-pop-swatches" id="paintPopSwatches"></div>
+      <button class="paint-pop-none" id="paintPopNone" type="button">无填充</button>
+      <div class="paint-pop-width" id="paintPopWidth">
+        <div class="paint-pop-align">
+          <span>描边对齐</span>
+          <div class="stroke-align-seg paint-pop-align-seg" role="radiogroup" aria-label="描边对齐">
+            <button type="button" class="seg-btn" id="paintPopAlignOutside" data-act="strokeAlign" data-arg="outside" title="居外：描边完整落在蓝色虚线（物件边界）之外；悬停即时在画布高亮试穿" aria-label="描边居外"><svg class="ic"><use href="#i-sa-outside"/></svg><span>外</span></button>
+            <button type="button" class="seg-btn" id="paintPopAlignCenter" data-act="strokeAlign" data-arg="center" title="居中：描边压在蓝色虚线（物件边界）上，内外各一半；悬停即时试穿" aria-label="描边居中"><svg class="ic"><use href="#i-sa-center"/></svg><span>中</span></button>
+            <button type="button" class="seg-btn" id="paintPopAlignInside" data-act="strokeAlign" data-arg="inside" title="居内：描边完整落在蓝色虚线（物件边界）之内；悬停即时在画布高亮试穿" aria-label="描边居内"><svg class="ic"><use href="#i-sa-inside"/></svg><span>内</span></button>
+          </div>
+        </div>
+        <div class="paint-pop-width-head">
+          <span>描边粗细</span>
+          <input type="number" id="paintPopWidthNum" class="num-mini" min="0" max="30" step="0.1" value="0" aria-label="描边粗细数值">
+          <span class="unit">px</span>
+        </div>
+        <input type="range" id="paintPopWidthRange" min="0" max="30" step="0.1" value="0" aria-label="描边粗细">
+        <div class="paint-pop-hint" id="paintPopWidthHint">选中物件后可调整</div>
+      </div>
+    </div>
+
+    <!-- 线条起点 / 终点样式选择 -->
+    <div class="cap-pop" id="lineCapPopover" role="dialog" aria-label="线条端点样式" hidden>
+      <div class="cap-pop-head">
+        <span id="lineCapPopTitle">起点样式</span>
+        <button class="paint-pop-close" id="lineCapPopClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="cap-pop-grid" id="lineCapPopGrid" role="radiogroup" aria-label="端点样式"></div>
+      <p class="cap-pop-hint">点击样式应用到所选线条</p>
+    </div>
+
+    <!-- 右侧检查器 -->
+    <aside class="inspector" id="inspector" aria-label="检查器">
+      <div class="inspector-body">
+
+        <!-- ========== 属性标签页 ========== -->
+        <div class="tab-panel active" data-panel="design">
+
+          <div class="panel-card" id="emptyHint">
+            <div class="empty-illustration"><svg class="ic"><use href="#i-move"/></svg></div>
+            <div class="empty-title">未选中元素</div>
+            <div class="empty-desc">从左侧工具架插入元素，或点击画布上的元素开始编辑</div>
+            <div class="empty-actions">
+              <button type="button" class="text-btn" data-act="addShape" data-arg="text" title="在画布中心插入一段可编辑文字"><svg class="ic"><use href="#i-font"/></svg>插入文字</button>
+              <button type="button" class="text-btn" data-act="openTemplateLibrary" title="打开模板库，从 71 套可编辑模板开始"><svg class="ic"><use href="#i-template"/></svg>模板库</button>
+              <button type="button" class="text-btn" data-act="placeImageLocalFile" title="从本机导入图片（PNG / JPEG / WebP / SVG / PSD）"><svg class="ic"><use href="#i-image"/></svg>导入图片</button>
+            </div>
+          </div>
+
+          <div id="selectionPanel" style="display:none;">
+            <section class="panel-card">
+              <div class="card-head">
+                <span>已选中 <span class="badge" id="selCountBadge">0</span></span>
+                <span class="card-sub" id="selTypeHint"></span>
+              </div>
+              <div class="action-bar">
+                <button type="button" class="action-btn" id="btnLockToggle" data-act="toggleLock" title="锁定/解锁"><svg class="ic"><use href="#i-unlock"/></svg></button>
+                <button type="button" class="action-btn" data-act="duplicateSelected" title="创建副本 (Ctrl+D)"><svg class="ic"><use href="#i-copy"/></svg></button>
+                <button type="button" class="action-btn" data-act="centerOnCanvas" title="在画布中居中"><svg class="ic"><use href="#i-center"/></svg></button>
+                <button type="button" class="action-btn" data-act="renameSelected" title="重命名图层"><svg class="ic"><use href="#i-tag"/></svg></button>
+                <button type="button" class="action-btn danger" data-act="deleteSelected" title="删除 (Del)"><svg class="ic"><use href="#i-trash"/></svg></button>
+              </div>
+
+              <div id="singlePropControls">
+                <div class="section-label">变换</div>
+                <div class="geo-row">
+                  <div class="prop-item"><div class="prop-icon">X</div><input type="number" id="geoX" class="prop-input" aria-label="X 坐标"></div>
+                  <div class="prop-item"><div class="prop-icon">Y</div><input type="number" id="geoY" class="prop-input" aria-label="Y 坐标"></div>
+                </div>
+                <div class="geo-row">
+                  <div class="prop-item"><div class="prop-icon">W</div><input type="number" id="geoW" class="prop-input" aria-label="宽度"></div>
+                  <button type="button" class="lock-btn-small" id="btnGeoLock" data-act="toggleSelectionLock" title="锁定宽高比" aria-label="锁定宽高比"><svg class="ic"><use href="#i-unlink"/></svg></button>
+                  <div class="prop-item"><div class="prop-icon">H</div><input type="number" id="geoH" class="prop-input" aria-label="高度"></div>
+                </div>
+                <div class="prop-item" style="margin-bottom:8px;">
+                  <div class="prop-icon"><svg class="ic"><use href="#i-rotate"/></svg></div>
+                  <input type="number" id="geoR" class="prop-input" placeholder="旋转角度" aria-label="旋转角度">
+                </div>
+                <div class="row-gap" style="margin-top:0; margin-bottom:8px;">
+                  <button type="button" class="text-btn" data-act="flipHorizontal" title="水平翻转内容（flipX）"><svg class="ic"><use href="#i-flip-h"/></svg> 水平翻转</button>
+                  <button type="button" class="text-btn" data-act="flipVertical" title="垂直翻转内容（flipY）"><svg class="ic"><use href="#i-flip-v"/></svg> 垂直翻转</button>
+                </div>
+                <div class="section-label pivot-label"><svg class="ic"><use href="#i-pivot"/></svg>旋转中心 (%)</div>
+                <div class="geo-row">
+                  <div class="prop-item" title="旋转中心横向位置（0=左缘 50=中心 100=右缘）"><div class="prop-icon">X</div><input type="number" id="pivotXInput" class="prop-input" step="5" aria-label="旋转中心 X 百分比"></div>
+                  <div class="prop-item" title="旋转中心纵向位置（0=上缘 50=中心 100=下缘）"><div class="prop-icon">Y</div><input type="number" id="pivotYInput" class="prop-input" step="5" aria-label="旋转中心 Y 百分比"></div>
+                  <button type="button" class="lock-btn-small" data-act="resetPivot" title="旋转中心复位到元素正中（也可双击画布上的琥珀色准星）" aria-label="复位旋转中心"><svg class="ic"><use href="#i-center"/></svg></button>
+                </div>
+                <label class="switch-row"><input type="checkbox" id="chkExportVisible"><span>参与导出</span></label>
+              </div>
+            </section>
+
+            <!-- 图片设置（仅图片） -->
+            <section class="panel-card" id="imageSpecific" style="display:none;">
+              <div class="card-head"><span><svg class="ic"><use href="#i-image"/></svg> 图片</span></div>
+              <div class="control-row">
+                <span class="control-label">填充方式</span>
+                <select id="imageFitSelect" aria-label="图片填充方式">
+                  <option value="fill">拉伸填充</option>
+                  <option value="contain">完整显示</option>
+                  <option value="cover">裁切填充</option>
+                </select>
+              </div>
+              <div class="row-gap">
+                <button type="button" class="text-btn" data-act="cropSelectedImage" title="打开图片裁剪弹窗"><svg class="ic"><use href="#i-scissors"/></svg> 裁剪图片</button>
+                <button type="button" class="text-btn" data-act="restoreImageRatio" title="保持当前宽度，按原图宽高比调整高度"><svg class="ic"><use href="#i-refresh"/></svg> 恢复原图比例</button>
+              </div>
+              <div class="row-gap">
+                <button type="button" class="text-btn" data-act="scanSelectedImageQr" title="打开二维码识码转矢量并自动载入当前图片"><svg class="ic"><use href="#i-qr"/></svg> 识码转矢量</button>
+                <button type="button" class="text-btn" data-act="ocrFromSelected" title="将当前选中图片（含 crop 区域）载入 PP-OCRv6 离线识别工作台"><svg class="ic"><use href="#i-ocr"/></svg> OCR 识别文字…</button>
+              </div>
+              <p class="hint-text">完整显示会保留原图比例，多余区域留空；裁切填充会等比放大并裁掉超出部分。双击图片可重新裁剪。</p>
+            </section>
+
+            <!-- 原生表格参数（随选中表格动态显示） -->
+            <section class="panel-card" id="tablePanelCard" style="display:none;">
+              <div class="card-head"><span><svg class="ic"><use href="#i-table"/></svg> 表格参数</span><span class="card-sub" id="tblSelHint">未选单元格</span></div>
+              <div class="card-body">
+                <div class="section-label">风格预设</div>
+                <div class="row-gap">
+                  <button type="button" class="text-btn" data-tbl-preset="grid">网格表</button>
+                  <button type="button" class="text-btn" data-tbl-preset="threeLine">三线表</button>
+                  <button type="button" class="text-btn" data-tbl-preset="card">斑马卡片</button>
+                  <button type="button" class="text-btn" data-tbl-preset="minimal">极简横线</button>
+                </div>
+                <div class="section-label">行列与合并</div>
+                <div class="shape-param-hint" id="tblSelInfo">点击单元格可选区；双击进入内联编辑（Tab 切格 / Esc 退出）</div>
+                <div class="row-gap">
+                  <button type="button" class="text-btn" data-tbl-act="insertRowBefore">前插行</button>
+                  <button type="button" class="text-btn" data-tbl-act="insertRowAfter">后插行</button>
+                  <button type="button" class="text-btn danger" data-tbl-act="deleteRow">删行</button>
+                </div>
+                <div class="row-gap">
+                  <button type="button" class="text-btn" data-tbl-act="insertColBefore">前插列</button>
+                  <button type="button" class="text-btn" data-tbl-act="insertColAfter">后插列</button>
+                  <button type="button" class="text-btn danger" data-tbl-act="deleteCol">删列</button>
+                </div>
+                <div class="row-gap">
+                  <button type="button" class="text-btn" data-tbl-act="merge">合并单元格</button>
+                  <button type="button" class="text-btn" data-tbl-act="split">拆分单元格</button>
+                </div>
+                <div class="section-label">样式与配色</div>
+                <div class="control-row"><span class="control-label">表头行 / 列</span>
+                  <input type="number" id="tblHeaderRows" min="0" max="100" class="num-mini" aria-label="表头行数">
+                  <input type="number" id="tblHeaderCols" min="0" max="30" class="num-mini" aria-label="表头列数">
+                </div>
+                <label class="switch-row"><input type="checkbox" id="tblZebra"><span>斑马纹</span></label>
+                <div class="control-row"><span class="control-label">表头底色</span><input type="color" id="tblHeaderBg" aria-label="表头底色"><span class="control-label">表头字色</span><input type="color" id="tblHeaderTextColor" aria-label="表头字色"></div>
+                <div class="control-row"><span class="control-label">偶数行底色</span><input type="color" id="tblEvenBg" aria-label="偶数行底色"><span class="control-label">奇数行底色</span><input type="color" id="tblOddBg" aria-label="奇数行底色"></div>
+                <div class="control-row"><span class="control-label">边框粗细</span><input type="number" id="tblBorderWidth" min="0" max="12" step="0.5" class="num-mini" aria-label="边框粗细">
+                  <input type="color" id="tblBorderColor" aria-label="边框颜色">
+                  <select id="tblBorderStyle" aria-label="边框样式"><option value="solid">实线</option><option value="dashed">虚线</option><option value="dotted">点线</option></select>
+                </div>
+                <div class="control-row"><span class="control-label">默认字体</span><input type="text" id="tblFontFamily" class="field-input" aria-label="默认字体"></div>
+                <div class="control-row"><span class="control-label">字号 / 内边距</span><input type="number" id="tblFontSize" min="6" max="120" class="num-mini" aria-label="默认字号"><input type="number" id="tblCellPadding" min="0" max="60" class="num-mini" aria-label="单元格内边距"></div>
+                <div class="section-label">所选单元格样式</div>
+                <div class="control-row"><span class="control-label">底色</span><input type="color" id="tblCellBg" aria-label="所选单元格底色"><button type="button" class="action-btn" data-tbl-act="clearCellBg" title="恢复默认底色"><svg class="ic"><use href="#i-close"/></svg></button>
+                  <span class="control-label">字色</span><input type="color" id="tblCellTextColor" aria-label="所选单元格字色"><button type="button" class="action-btn" data-tbl-act="clearCellColor" title="恢复默认字色"><svg class="ic"><use href="#i-close"/></svg></button>
+                </div>
+                <div class="control-row"><span class="control-label">水平</span><select id="tblCellAlign" aria-label="所选单元格水平对齐"><option value="">默认</option><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option></select>
+                  <span class="control-label">垂直</span><select id="tblCellVAlign" aria-label="所选单元格垂直对齐"><option value="">默认</option><option value="top">顶部</option><option value="middle">居中</option><option value="bottom">底部</option></select>
+                </div>
+                <label class="switch-row"><input type="checkbox" id="tblCellBold"><span>加粗所选单元格</span></label>
+                <div class="section-label">数据与转换</div>
+                <div class="row-gap">
+                  <button type="button" class="text-btn" data-tbl-act="import">导入/粘贴 CSV 或 Markdown</button>
+                  <button type="button" class="text-btn" data-tbl-act="exportCsv">导出 CSV</button>
+                  <button type="button" class="text-btn" data-tbl-act="explode">拆分为独立元素</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 形状特征参数（随选中形状动态生成） -->
+            <section class="panel-card collapsible collapsed" id="shapeParamCard" style="display:none;">
+              <div class="card-head" data-act="toggleCard" data-arg="shapeParamCard"><span><svg class="ic"><use href="#i-star"/></svg> 形状参数</span><svg class="ic ic-sm chev"><use href="#i-chevron"/></svg></div>
+              <div class="card-body">
+                <div class="shape-param-hint" id="shapeParamHint"></div>
+                <div id="shapeCornerControls" style="display:none;">
+                  <div class="shape-param-row" id="cornerModeRow">
+                    <span class="control-label">角点</span>
+                    <div class="line-style-seg seg-3" id="cornerModeSeg" style="flex:1; margin-bottom:0;">
+                      <button type="button" class="line-style-btn" data-corner-mode="0">直角</button>
+                      <button type="button" class="line-style-btn" data-corner-mode="1">圆角</button>
+                      <button type="button" class="line-style-btn" data-corner-mode="2">倒直角</button>
+                    </div>
+                  </div>
+                  <div class="shape-param-row" id="cornerSizeRow" style="display:none;">
+                    <span class="control-label">角点大小</span>
+                    <input type="range" id="cornerSizeRange" min="1" max="500" step="1" aria-label="角点大小">
+                    <input type="number" id="cornerSizeNum" min="1" max="500" step="1" class="num-mini shape-param-num" aria-label="角点大小数值">
+                    <span class="shape-param-unit">px</span>
+                  </div>
+                </div>
+                <div id="shapeParamRows"></div>
+              </div>
+            </section>
+
+            <!-- 光照参数（随选中光照物件动态显示） -->
+            <section class="panel-card collapsible collapsed" id="lightPanelCard" style="display:none;">
+              <div class="card-head" data-act="toggleCard" data-arg="lightPanelCard"><span><svg class="ic"><use href="#i-sun"/></svg> 光照参数</span><svg class="ic ic-sm chev"><use href="#i-chevron"/></svg></div>
+              <div class="card-body">
+                <div class="shape-param-hint">浅色背景可用「正常 / 柔光」保留光晕，深色背景推荐「滤色」；点击色板可自定义光晕色</div>
+                <div class="control-row"><span class="control-label">混合</span><div class="light-blend-seg" id="lightBlendRows"></div></div>
+                <div class="light-mood-grid" id="lightMoodRows"></div>
+                <div class="shape-param-row" style="margin-top:8px;">
+                  <span class="control-label">强度</span>
+                  <input type="range" id="lightIntensityInput" min="0" max="200" step="5" value="100" aria-label="光照强度">
+                  <span class="value-tag" id="lightIntensityVal">100%</span>
+                </div>
+                <div class="shape-param-row">
+                  <span class="control-label">羽化</span>
+                  <input type="range" id="lightFeatherInput" min="0" max="100" step="5" value="60" aria-label="光照羽化">
+                  <span class="value-tag" id="lightFeatherVal">60%</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- CAD 标注参数（随选中标注动态显示） -->
+            <section class="panel-card" id="dimensionPanelCard" style="display:none;">
+              <div class="card-head"><span><svg class="ic"><use href="#i-dimension"/></svg> 标注参数</span><span class="card-sub" id="dimBindHint">自由标注</span></div>
+              <div class="card-body">
+                <div class="section-label">类型与方向</div>
+                <div class="control-row">
+                  <span class="control-label">类型</span>
+                  <select id="dimKind" aria-label="标注类型"><option value="linear">线性</option><option value="aligned">对齐</option><option value="angle">角度</option><option value="radius">半径</option><option value="diameter">直径</option><option value="leader">引线</option></select>
+                  <span class="control-label">轴向</span>
+                  <select id="dimAxis" aria-label="线性标注轴向"><option value="auto">自动</option><option value="h">水平</option><option value="v">垂直</option></select>
+                </div>
+                <div class="section-label">单位与图纸比例尺</div>
+                <div class="control-row">
+                  <span class="control-label">单位</span>
+                  <select id="dimUnit" aria-label="标注单位"><option value="px">px</option><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">in</option><option value="pt">pt</option></select>
+                  <span class="control-label">px/单位</span>
+                  <input type="number" id="dimPxPerUnit" min="0.001" step="0.1" class="num-mini" aria-label="每单位像素">
+                </div>
+                <div class="control-row"><span class="control-label">比例</span>
+                  <button type="button" class="text-btn dim-scale-btn" data-dim-scale="1">1:1</button>
+                  <button type="button" class="text-btn dim-scale-btn" data-dim-scale="10">1:10</button>
+                  <button type="button" class="text-btn dim-scale-btn" data-dim-scale="50">1:50</button>
+                  <button type="button" class="text-btn dim-scale-btn" data-dim-scale="100">1:100</button>
+                </div>
+                <div class="control-row">
+                  <span class="control-label">比例分母</span><input type="number" id="dimScaleRatio" min="0.001" step="1" class="num-mini" aria-label="比例分母">
+                  <span class="control-label">小数位</span><select id="dimPrecision" aria-label="小数精度"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+                  <label class="switch-row compact"><input type="checkbox" id="dimShowUnit"><span>单位</span></label>
+                </div>
+                <div class="section-label">端符与文字</div>
+                <div class="control-row">
+                  <span class="control-label">端符</span>
+                  <select id="dimCap" aria-label="端符样式"><option value="arrow">实心箭头</option><option value="arrowOpen">开口箭头</option><option value="tick">45° 建筑斜线</option><option value="dot">圆点</option></select>
+                  <span class="control-label">文字</span>
+                  <select id="dimTextPos" aria-label="文字位置"><option value="break">居中打断</option><option value="above">线上</option><option value="outside">外置</option></select>
+                </div>
+                <div class="control-row"><span class="control-label">前缀</span><input type="text" id="dimPrefix" class="field-input" aria-label="前缀">
+                  <span class="control-label">后缀</span><input type="text" id="dimSuffix" class="field-input" aria-label="后缀"></div>
+                <div class="control-row"><span class="control-label">自定义文案</span><input type="text" id="dimCustomText" class="field-input" placeholder="{val} 或留空自动计算" aria-label="自定义文案"></div>
+                <div class="control-row">
+                  <span class="control-label">线宽</span><input type="number" id="dimLineWidth" min="0.2" max="20" step="0.5" class="num-mini" aria-label="线宽">
+                  <span class="control-label">颜色</span><input type="color" id="dimColor" aria-label="标注颜色">
+                  <span class="control-label">字号</span><input type="number" id="dimFontSize" min="6" max="120" class="num-mini" aria-label="字号">
+                </div>
+                <div class="control-row">
+                  <span class="control-label">空隙</span><input type="number" id="dimExtGap" min="0" max="200" class="num-mini" aria-label="延伸线空隙">
+                  <span class="control-label">超出</span><input type="number" id="dimExtOvershoot" min="0" max="200" class="num-mini" aria-label="延伸线超出">
+                  <label class="switch-row compact"><input type="checkbox" id="dimCenterMark"><span>圆心十字</span></label>
+                </div>
+                <div class="section-label">关联绑定与转换</div>
+                <div class="row-gap">
+                  <button type="button" class="text-btn" id="dimUnbindBtn">解除关联绑定</button>
+                  <button type="button" class="text-btn" id="dimExplodeBtn">拆分为线条与文字</button>
+                </div>
+                <div class="row-gap">
+                  <button type="button" class="text-btn" id="dimSetDefaultBtn">将当前单位/比例设为文档默认</button>
+                  <button type="button" class="text-btn" id="dimApplyAllBtn">应用到全部标注</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 外观：填充 -->
+            <section class="panel-card" id="appearanceBlock">
+              <div class="card-head"><span><svg class="ic"><use href="#i-palette"/></svg> 填充</span></div>
+              <div id="shapeFillControls">
+              <div class="control-row" id="elBgModeRow">
+                <select id="elBgType" aria-label="填充模式">
+                  <option value="solid">纯色填充</option>
+                  <option value="linear">线性渐变</option>
+                  <option value="radial">椭圆渐变</option>
+                  <option value="conic">圆锥渐变</option>
+                </select>
+              </div>
+              <div id="elBgSolidControls">
+                <div class="control-row" id="elFillColorRow">
+                  <span class="control-label">颜色</span>
+                  <div class="color-field">
+                    <input type="color" id="elColorInput" data-keepfocus="1" aria-label="填充颜色">
+                    <input type="text" id="elColorHex" class="hex-input" value="#CCCCCC" spellcheck="false" aria-label="十六进制颜色">
+                    <button type="button" class="icon-btn tiny" data-act="eyedropper" title="屏幕吸管"><svg class="ic"><use href="#i-eyedropper"/></svg></button>
+                  </div>
+                </div>
+                <div class="control-row" id="elFillAlphaRow" title="仅调整填充的不透明度，不影响描边、投影和整物件">
+                  <span class="control-label">填充透明度</span>
+                  <input type="range" id="elAlphaInput" min="0" max="100" value="100" aria-label="填充透明度">
+                  <span class="value-tag" id="elAlphaVal">100%</span>
+                </div>
+              </div>
+              <div id="elBgGradientControls" style="display:none;">
+                <div class="section-label">渐变色标</div>
+                <div class="grad-editor" id="elGradEditor"></div>
+                <div class="control-row" id="elAngleRow">
+                  <span class="control-label">角度</span>
+                  <input type="range" id="elGradAngle" min="0" max="360" value="90" aria-label="渐变角度">
+                  <input type="number" id="elGradAngleInput" value="90" min="0" max="360" class="num-mini" aria-label="渐变角度数值">
+                </div>
+                <div class="control-row" id="elPosRow">
+                  <span class="control-label">中心</span>
+                  <input type="number" id="elGradPosX" value="50" min="0" max="100" class="num-mini" title="X %" aria-label="渐变中心 X">
+                  <span class="unit">%</span>
+                  <input type="number" id="elGradPosY" value="50" min="0" max="100" class="num-mini" title="Y %" aria-label="渐变中心 Y">
+                  <span class="unit">%</span>
+                </div>
+              </div>
+              </div>
+              <div id="curveFillControls" style="display:none;">
+                <label class="switch-row"><input type="checkbox" id="curveFillEnabled"><span>填充闭合路径</span></label>
+                <div class="control-row">
+                  <span class="control-label">模式</span>
+                  <select id="curveFillMode" aria-label="曲线填充模式">
+                    <option value="solid">纯色填充</option>
+                    <option value="linear">线性渐变</option>
+                    <option value="radial">椭圆渐变</option>
+                    <option value="conic">圆锥渐变</option>
+                  </select>
+                </div>
+                <div class="control-row" id="curveFillSolidRow">
+                  <span class="control-label">颜色</span>
+                  <div class="color-field">
+                    <input type="color" id="curveFillColor" value="#CCCCCC" data-keepfocus="1" aria-label="曲线填充颜色">
+                    <input type="text" id="curveFillHex" class="hex-input" value="#CCCCCC" spellcheck="false" aria-label="曲线填充十六进制颜色">
+                    <button class="icon-btn tiny" type="button" data-act="eyedropper" title="屏幕吸管"><svg class="ic"><use href="#i-eyedropper"/></svg></button>
+                  </div>
+                </div>
+                <div id="curveFillGradControls" style="display:none;">
+                  <div class="section-label">渐变色标</div>
+                  <div class="grad-editor" id="curveGradEditor"></div>
+                  <div class="control-row"><span class="control-label">角度</span><input type="range" id="curveFillAngle" min="0" max="360" value="90" aria-label="曲线渐变角度"><span class="value-tag" id="curveFillAngleVal">90°</span></div>
+                  <div class="control-row" id="curveFillPosRow" style="display:none;">
+                    <span class="control-label">中心</span>
+                    <input type="number" id="curveFillPosX" min="0" max="100" class="num-mini" value="50" title="X %" aria-label="曲线渐变中心 X">
+                    <span class="unit">%</span>
+                    <input type="number" id="curveFillPosY" min="0" max="100" class="num-mini" value="50" title="Y %" aria-label="曲线渐变中心 Y">
+                    <span class="unit">%</span>
+                  </div>
+                </div>
+                <div class="control-row" title="仅调整曲线填充的不透明度，不影响描边、投影和整物件">
+                  <span class="control-label">填充透明度</span>
+                  <input type="range" id="curveFillAlpha" min="0" max="100" value="100" aria-label="曲线填充透明度">
+                  <span class="value-tag" id="curveFillAlphaVal">100%</span>
+                </div>
+                <div class="section-label" style="margin-top:10px;">描边</div>
+                <label class="switch-row"><input type="checkbox" id="curveStrokeEnabled"><span>显示描边</span></label>
+                <div class="control-row">
+                  <span class="control-label">颜色</span>
+                  <div class="color-field">
+                    <input type="color" id="curveStrokeColor" value="#1C2230" data-keepfocus="1" aria-label="曲线描边颜色">
+                    <input type="text" id="curveStrokeHex" class="hex-input" value="#1C2230" spellcheck="false" aria-label="曲线描边十六进制颜色">
+                    <button class="icon-btn tiny" type="button" data-act="eyedropper" title="屏幕吸管"><svg class="ic"><use href="#i-eyedropper"/></svg></button>
+                  </div>
+                </div>
+                <div class="control-row">
+                  <span class="control-label">描边类型</span>
+                  <select id="curveStrokePaintMode" aria-label="曲线描边类型">
+                    <option value="solid">纯色</option>
+                    <option value="linear">线性渐变</option>
+                    <option value="radial">椭圆渐变</option>
+                    <option value="conic">圆锥渐变</option>
+                  </select>
+                </div>
+                <div id="curveStrokeGradientControls" style="display:none;">
+                  <div class="section-label">描边渐变色标</div>
+                  <div class="grad-editor" id="curveStrokeGradEditor"></div>
+                  <div class="control-row">
+                    <span class="control-label">角度</span>
+                    <input type="range" id="curveStrokeGradAngle" min="0" max="360" value="45" aria-label="曲线描边渐变角度">
+                    <input type="number" id="curveStrokeGradAngleNum" min="0" max="360" class="num-mini" value="45" aria-label="曲线描边渐变角度数值">
+                  </div>
+                  <div class="control-row">
+                    <span class="control-label">中心</span>
+                    <input type="number" id="curveStrokeGradPosX" min="0" max="100" class="num-mini" value="50" title="X %" aria-label="曲线描边渐变中心 X">
+                    <span class="unit">%</span>
+                    <input type="number" id="curveStrokeGradPosY" min="0" max="100" class="num-mini" value="50" title="Y %" aria-label="曲线描边渐变中心 Y">
+                    <span class="unit">%</span>
+                  </div>
+                </div>
+                <p class="hint-text">填充与描边分别设置；描边支持纯色与渐变，粗细、实线 / 虚线 / 点线在下方「曲线样式」面板。颜料桶 (B)：点内部改填充、点边缘改描边，Shift 强制描边</p>
+              </div>
+              <div class="control-row" id="elementOpacityRow" style="margin-top:10px;" title="整个物件的不透明度：同时作用于填充、描边、图片与投影，与填充透明度叠加">
+                <span class="control-label">整体不透明度</span>
+                <input type="range" id="opacityInput" min="0" max="100" aria-label="元素不透明度">
+                <span class="value-tag" id="opacityVal">100%</span>
+              </div>
+            </section>
+
+            <!-- 透明渐变导线 -->
+            <section class="panel-card collapsible collapsed" id="transparencyBlock">
+              <div class="card-head" data-act="toggleCard" data-arg="transparencyBlock"><span><svg class="ic"><use href="#i-transparency"/></svg> 透明渐变</span><svg class="ic ic-sm chev"><use href="#i-chevron"/></svg></div>
+              <div class="card-body">
+                <div class="control-row">
+                  <span class="control-label">类型</span>
+                  <select id="transparencyMode" aria-label="透明渐变类型">
+                    <option value="">关闭</option>
+                    <option value="linear">线性透明</option>
+                    <option value="radial">椭圆透明</option>
+                  </select>
+                  <button type="button" class="mini-btn" id="btnTransparencyInvert" data-act="invertTransparency" title="交换起点与终点不透明度">反相</button>
+                  <button type="button" class="mini-btn" data-act="clearTransparency">清除</button>
+                </div>
+                <div id="transparencyControls">
+                  <div class="control-row">
+                    <span class="control-label">导线</span>
+                    <span class="unit">起</span><input type="number" id="transparencyStart" min="-200" max="300" class="num-mini" aria-label="透明导线起点位置">
+                    <span class="unit">%</span>
+                    <span class="unit">终</span><input type="number" id="transparencyEnd" min="-200" max="300" class="num-mini" aria-label="透明导线终点位置">
+                    <span class="unit">%</span>
+                  </div>
+                  <div class="control-row">
+                    <span class="control-label">步长</span>
+                    <input type="range" id="transparencyStepRange" min="1" max="50" aria-label="透明渐变步长滑块">
+                    <input type="number" id="transparencyStep" min="1" max="50" class="num-mini" aria-label="透明渐变步长">
+                    <span class="unit">%</span>
+                  </div>
+                  <div class="control-row" id="transparencyAngleRow">
+                    <span class="control-label">角度</span>
+                    <input type="range" id="transparencyAngle" min="0" max="360" aria-label="透明渐变角度">
+                    <input type="number" id="transparencyAngleNum" min="0" max="360" class="num-mini" aria-label="透明渐变角度数值">
+                  </div>
+                  <div class="control-row" id="transparencyPosRow" style="display:none;">
+                    <span class="control-label">中心</span>
+                    <span class="unit">X</span><input type="number" id="transparencyPosX" min="0" max="100" class="num-mini" aria-label="椭圆透明中心 X">
+                    <span class="unit">%</span>
+                    <span class="unit">Y</span><input type="number" id="transparencyPosY" min="0" max="100" class="num-mini" aria-label="椭圆透明中心 Y">
+                    <span class="unit">%</span>
+                  </div>
+                  <div class="control-row">
+                    <span class="control-label">起点</span>
+                    <input type="range" id="transparencyStartAlphaRange" min="0" max="100" aria-label="起点不透明度滑块">
+                    <input type="number" id="transparencyStartAlpha" min="0" max="100" class="num-mini" aria-label="起点不透明度">
+                    <span class="unit">%</span>
+                  </div>
+                  <div class="control-row">
+                    <span class="control-label">终点</span>
+                    <input type="range" id="transparencyEndAlphaRange" min="0" max="100" aria-label="终点不透明度滑块">
+                    <input type="number" id="transparencyEndAlpha" min="0" max="100" class="num-mini" aria-label="终点不透明度">
+                    <span class="unit">%</span>
+                  </div>
+                  <p class="hint-text">透明以蒙版作用于填充、图片与描边，保留原渐变。线性模式拖动圆端点调起止、方形手柄调方向（Shift 按 15° 吸附）；椭圆模式拖动圆心手柄调位置、外圈手柄调扩散范围。支持多选同步与一键反相。</p>
+                </div>
+              </div>
+            </section>
+
+            <!-- 外观：描边 / 阴影 / 混合 (N5) -->
+            <section class="panel-card collapsible collapsed" id="styleBlock">
+              <div class="card-head" data-act="toggleCard" data-arg="styleBlock"><span><svg class="ic"><use href="#i-stroke"/></svg> 描边与效果</span><svg class="ic ic-sm chev"><use href="#i-chevron"/></svg></div>
+              <div class="card-body">
+                <div id="styleStrokeControls">
+                <div class="control-row">
+                  <span class="control-label">描边色</span>
+                  <div class="color-field">
+                    <input type="color" id="strokeColor" value="#1f2937" aria-label="描边颜色">
+                    <input type="text" id="strokeColorHex" class="hex-input" value="#1F2937" spellcheck="false" aria-label="描边十六进制颜色">
+                    <button class="icon-btn tiny" type="button" data-act="eyedropper" title="屏幕吸管"><svg class="ic"><use href="#i-eyedropper"/></svg></button>
+                  </div>
+                </div>
+                <div class="control-row">
+                  <span class="control-label">粗细</span>
+                  <input type="range" id="strokeWidth" min="0" max="30" step="0.1" value="0" aria-label="描边宽度">
+                  <input type="number" id="strokeWidthInput" min="0" max="30" step="0.1" value="0" class="num-mini" aria-label="描边宽度数值" title="输入描边粗细（0–30，支持一位小数），也可拖动左侧滑块">
+                </div>
+                <div class="control-row stroke-align-row">
+                  <span class="control-label">对齐</span>
+                  <div class="stroke-align-seg" role="radiogroup" aria-label="描边对齐">
+                    <button type="button" class="seg-btn" id="btnStrokeOutside" data-act="strokeAlign" data-arg="outside" title="居外：描边完整落在蓝色虚线（物件边界）之外；悬停即时在画布高亮试穿" aria-label="描边居外"><svg class="ic"><use href="#i-sa-outside"/></svg><span>居外</span></button>
+                    <button type="button" class="seg-btn" id="btnStrokeCenter" data-act="strokeAlign" data-arg="center" title="居中：描边压在蓝色虚线（物件边界）上，内外各一半（默认）；悬停即时试穿" aria-label="描边居中"><svg class="ic"><use href="#i-sa-center"/></svg><span>居中</span></button>
+                    <button type="button" class="seg-btn" id="btnStrokeInside" data-act="strokeAlign" data-arg="inside" title="居内：描边完整落在蓝色虚线（物件边界）之内；悬停即时在画布高亮试穿" aria-label="描边居内"><svg class="ic"><use href="#i-sa-inside"/></svg><span>居内</span></button>
+                  </div>
+                  <button type="button" class="icon-btn tiny align-boundary-toggle" id="btnBoundaryGuide" data-act="toggleBoundaryGuide" title="边界虚线常显：开启后选中物件始终高亮蓝色虚线边界与描边落点色带" aria-label="边界虚线常显" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button>
+                </div>
+                <p class="hint-text align-hint"><span class="align-hint-key">蓝色虚线 = 物件边界</span>；悬停三个按钮可在画布高亮试穿，点击应用后仍会短暂显示</p>
+                <div class="control-row">
+                  <span class="control-label">描边类型</span>
+                  <select id="strokePaintMode" aria-label="描边类型">
+                    <option value="solid">纯色</option>
+                    <option value="linear">线性渐变</option>
+                    <option value="radial">椭圆渐变</option>
+                    <option value="conic">圆锥渐变</option>
+                  </select>
+                </div>
+                <div id="strokeGradientControls" style="display:none;">
+                  <div class="section-label">描边渐变色标</div>
+                  <div class="grad-editor" id="strokeGradEditor"></div>
+                  <div class="control-row" id="strokeGradAngleRow">
+                    <span class="control-label">角度</span>
+                    <input type="range" id="strokeGradAngle" min="0" max="360" value="45" aria-label="描边渐变角度">
+                    <input type="number" id="strokeGradAngleNum" min="0" max="360" class="num-mini" value="45" aria-label="描边渐变角度数值">
+                  </div>
+                  <div class="control-row" id="strokeGradPosRow">
+                    <span class="control-label">中心</span>
+                    <input type="number" id="strokeGradPosX" min="0" max="100" class="num-mini" value="50" title="X %" aria-label="描边渐变中心 X">
+                    <span class="unit">%</span>
+                    <input type="number" id="strokeGradPosY" min="0" max="100" class="num-mini" value="50" title="Y %" aria-label="描边渐变中心 Y">
+                    <span class="unit">%</span>
+                  </div>
+                </div>
+                <div class="control-row">
+                  <span class="control-label">描边样式</span>
+                  <select id="strokeStyle" aria-label="描边样式">
+                    <option value="solid">实线</option>
+                    <option value="dashed">虚线</option>
+                    <option value="dotted">点线</option>
+                  </select>
+                </div>
+                </div>
+                <div class="control-row">
+                  <span class="control-label">混合模式</span>
+                  <select id="blendMode" aria-label="混合模式">
+                    <option value="normal">正常</option>
+                    <option value="multiply">正片叠底</option>
+                    <option value="screen">滤色</option>
+                    <option value="soft-light">柔光</option>
+                    <option value="overlay">叠加</option>
+                    <option value="darken">变暗</option>
+                    <option value="lighten">变亮</option>
+                    <option value="difference">差值</option>
+                  </select>
+                </div>
+                <div id="styleShadowControls">
+                <label class="switch-row"><input type="checkbox" id="shadowEnabled"><span>启用投影</span></label>
+                <div class="control-row"><span class="control-label">类型</span><select id="shadowType" aria-label="投影类型"><option value="drop">外投影</option><option value="glow">发光</option></select></div>
+                <div class="control-row"><span class="control-label">投影色</span>
+                  <div class="color-field">
+                    <input type="color" id="shadowColor" value="#000000" aria-label="投影颜色">
+                    <input type="text" id="shadowColorHex" class="hex-input" value="#000000" spellcheck="false" aria-label="投影十六进制颜色">
+                    <button class="icon-btn tiny" type="button" data-act="eyedropper" title="屏幕吸管"><svg class="ic"><use href="#i-eyedropper"/></svg></button>
+                  </div>
+                </div>
+                <div id="shadowOffsetRows">
+                  <div class="control-row"><span class="control-label">偏移 X</span><input type="range" id="shadowX" min="-100" max="100" value="8" aria-label="投影 X 偏移"><span class="value-tag" id="shadowXVal">8</span></div>
+                  <div class="control-row"><span class="control-label">偏移 Y</span><input type="range" id="shadowY" min="-100" max="100" value="8" aria-label="投影 Y 偏移"><span class="value-tag" id="shadowYVal">8</span></div>
+                  <div class="control-row"><span class="control-label">角度</span><input type="range" id="shadowAngle" min="0" max="360" value="45" aria-label="投影角度"><span class="value-tag" id="shadowAngleVal">45°</span></div>
+                  <div class="control-row"><span class="control-label">距离</span><input type="range" id="shadowDistance" min="0" max="140" value="11" aria-label="投影距离"><span class="value-tag" id="shadowDistanceVal">11</span></div>
+                </div>
+                <div class="control-row"><span class="control-label">模糊</span><input type="range" id="shadowBlur" min="0" max="80" value="16" aria-label="投影模糊"><span class="value-tag" id="shadowBlurVal">16</span></div>
+                <div class="control-row"><span class="control-label">不透明度</span><input type="range" id="shadowOpacity" min="0" max="100" value="72" aria-label="投影不透明度"><span class="value-tag" id="shadowOpacityVal">72%</span></div>
+                <div class="shadow-presets">
+                  <button type="button" class="mini-btn" data-act="shadowPreset" data-arg="soft" data-keepfocus title="柔和悬浮投影">柔和悬浮</button>
+                  <button type="button" class="mini-btn" data-act="shadowPreset" data-arg="hard" data-keepfocus title="硬边投影">硬边</button>
+                  <button type="button" class="mini-btn" data-act="shadowPreset" data-arg="long" data-keepfocus title="长阴影">长阴影</button>
+                  <button type="button" class="mini-btn" data-act="shadowPreset" data-arg="neon" data-keepfocus title="霓虹发光">霓虹发光</button>
+                </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 线条 / 曲线 -->
+            <section class="panel-card" id="lineSpecific" style="display:none;">
+              <div class="card-head"><span><svg class="ic"><use href="#i-line"/></svg> <span id="linePanelTitle">线条样式</span></span></div>
+              <div class="line-style-seg" id="lineStyleSeg" role="radiogroup" aria-label="线条样式">
+                <button type="button" class="line-style-btn" data-act="setLineStyle" data-arg="solid" role="radio" aria-checked="false" title="实线"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6h40"/></svg><span>实线</span></button>
+                <button type="button" class="line-style-btn" data-act="setLineStyle" data-arg="dashed" role="radio" aria-checked="false" title="虚线"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6h40" stroke-dasharray="7 5"/></svg><span>虚线</span></button>
+                <button type="button" class="line-style-btn" data-act="setLineStyle" data-arg="dotted" role="radio" aria-checked="false" title="圆点虚线"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6h40" stroke-dasharray="0.5 7" stroke-linecap="round"/></svg><span>点线</span></button>
+                <button type="button" class="line-style-btn" data-act="setLineStyle" data-arg="wavy" role="radio" aria-checked="false" title="波浪线"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6Q7 1 12 6T22 6T32 6T42 6"/></svg><span>波浪</span></button>
+              </div>
+              <div class="control-row">
+                <span class="control-label">粗细</span>
+                <input type="range" id="lineWidthRange" min="1" max="50" step="0.1" value="4" aria-label="线条粗细">
+                <input type="number" id="lineWidthInput" value="4" min="1" max="50" step="0.1" class="num-mini" aria-label="线条粗细数值">
+              </div>
+              <div class="control-row" id="lineCapModeRow">
+                <span class="control-label">线端</span>
+                <div class="line-style-seg seg-2" id="lineCapModeSeg" role="radiogroup" aria-label="线端形状">
+                  <button type="button" class="line-style-btn" data-act="setLineCapMode" data-arg="round" role="radio" aria-checked="true" title="圆头"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M4 6h36" stroke-linecap="round"/></svg><span>圆头</span></button>
+                  <button type="button" class="line-style-btn" data-act="setLineCapMode" data-arg="butt" role="radio" aria-checked="false" title="平头"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M4 6h36" stroke-linecap="butt"/></svg><span>平头</span></button>
+                </div>
+              </div>
+              <div class="control-row" id="wavyControlRow" style="display:none;">
+                <span class="control-label">波浪度</span>
+                <input type="range" id="wavyAmpRange" min="1" max="20" value="5" aria-label="波浪度">
+                <input type="number" id="wavyAmpInput" value="5" min="1" max="20" class="num-mini" aria-label="波浪度数值">
+              </div>
+              <div class="control-row" id="wavyFreqRow" style="display:none;">
+                <span class="control-label">波长</span>
+                <input type="range" id="wavyFreqRange" min="0.5" max="3" step="0.1" value="1" aria-label="波浪疏密">
+                <input type="number" id="wavyFreqInput" value="1" min="0.5" max="3" step="0.1" class="num-mini" aria-label="波浪疏密数值">
+              </div>
+              <div class="control-row" id="wavyDashRow" style="display:none;">
+                <span class="control-label">描边样式</span>
+                <div class="line-style-seg seg-3" id="wavyDashSeg" role="radiogroup" aria-label="波浪线描边样式">
+                  <button type="button" class="line-style-btn" data-act="setWavyDash" data-arg="solid" role="radio" aria-checked="true" title="实线波浪"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6Q7 1 12 6T22 6T32 6T42 6"/></svg><span>实线</span></button>
+                  <button type="button" class="line-style-btn" data-act="setWavyDash" data-arg="dashed" role="radio" aria-checked="false" title="虚线波浪"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6Q7 1 12 6T22 6T32 6T42 6" stroke-dasharray="6 4"/></svg><span>虚线</span></button>
+                  <button type="button" class="line-style-btn" data-act="setWavyDash" data-arg="dotted" role="radio" aria-checked="false" title="点线波浪"><svg class="ls-preview" viewBox="0 0 44 12" aria-hidden="true"><path d="M2 6Q7 1 12 6T22 6T32 6T42 6" stroke-dasharray="0.5 6" stroke-linecap="round"/></svg><span>点线</span></button>
+                </div>
+              </div>
+              <div class="line-cap-row" id="lineCapRow">
+                <span class="control-label">端点</span>
+                <div class="line-cap-fields">
+                  <div class="line-cap-field">
+                    <span>起点</span>
+                    <button type="button" class="line-cap-btn" id="lineCapStartBtn" aria-haspopup="dialog" aria-expanded="false" title="选择线条起点样式"></button>
+                  </div>
+                  <button type="button" class="line-cap-swap" id="lineCapSwapBtn" data-act="swapLineCap" title="交换起终点方向（⇄）" aria-label="交换起终点方向">⇄</button>
+                  <div class="line-cap-field">
+                    <span>终点</span>
+                    <button type="button" class="line-cap-btn" id="lineCapEndBtn" aria-haspopup="dialog" aria-expanded="false" title="选择线条终点样式"></button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 节点编辑（仅曲线） -->
+              <div class="curve-node-block" id="curveNodeBlock" style="display:none;">
+                <div class="section-label">节点编辑 <span class="card-sub" id="curveNodeInfo"></span></div>
+                <div class="node-ops">
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="add" title="在当前节点之后插入一个节点（也可双击线段）">插入节点</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="del" title="删除当前选中节点；双击节点可单独删除">删除节点</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="smooth" title="把当前节点转为平滑节点，两侧控制柄保持共线">平滑</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="cusp" title="把当前节点转为尖角节点，两侧控制柄可独立变化">尖角</button>
+                  <button class="text-btn" id="curveCornerToggle" data-act="curveOp" data-arg="corner-toggle" type="button" title="切换当前节点的直角 / 圆角">圆角开关</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="corner-fillet" title="以圆弧平滑外角">圆角</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="corner-scallop" title="以反向圆弧形成凹角">凹圆角</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="corner-chamfer" title="以直线切去角点">直线倒角</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="reverse" title="反转路径方向">反转</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="scissor" title="在当前节点处剪开闭合路径（剪刀）">剪刀</button>
+                  <button type="button" class="text-btn" data-act="curveOp" data-arg="fit" title="把元素边框收紧到路径实际范围">适配边框</button>
+                </div>
+                <div class="curve-corner-radius" id="curveCornerRadiusRow">
+                  <label for="curveCornerRadiusRange">半径 / 距离</label>
+                  <input id="curveCornerRadiusRange" type="range" min="0" max="10000" step="1" value="0" aria-label="圆角半径滑块">
+                  <input id="curveCornerRadius" type="number" min="0" max="10000" step="1" value="0" aria-label="圆角半径数值">
+                  <span>px</span>
+                </div>
+                <div class="row-gap">
+                  <button type="button" class="text-btn" id="btnCurveClose" data-act="curveOp" data-arg="close" title="首尾相连形成闭合路径">闭合路径</button>
+                  <button type="button" class="text-btn" id="btnCurveOpen" data-act="curveOp" data-arg="open" title="断开首尾连接">断开路径</button>
+                </div>
+                <p class="hint-text" id="curveNodeHint">Shift + 点击可多选节点；拖动已选节点可一起移动。双击线段加点，双击节点单独删除。</p>
+              </div>
+            </section>
+
+            <!-- 排版 -->
+            <section class="panel-card" id="textSpecific" style="display:none;">
+              <div class="card-head"><span><svg class="ic"><use href="#i-font"/></svg> 排版</span></div>
+              <select id="fontFamilyInput" class="full-width" aria-label="字体">
+                <optgroup label="系统字体">
+                  <option value="sans-serif|400" selected>默认 (Sans-Serif)</option>
+                  <option value="'Microsoft YaHei', sans-serif|400">微软雅黑</option>
+                  <option value="'SimHei', sans-serif|400">黑体</option>
+                  <option value="'PingFang SC', sans-serif|400">苹方</option>
+                  <option value="'SimSun', serif|400">宋体</option>
+                  <option value="'KaiTi', serif|400">楷体</option>
+                </optgroup>
+                <optgroup label="思源字体（内置 · 离线可用）">
+                  <option value="'Noto Sans SC Variable', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif|400">思源黑体</option>
+                  <option value="'Noto Serif SC Variable', 'Source Han Serif SC', 'SimSun', serif|400">思源宋体</option>
+                </optgroup>
+                <optgroup label="设计字体 · 中文（内置 · 离线可用）">
+                  <option value="'LXGW WenKai', 'Noto Serif SC Variable', 'KaiTi', serif|400">霞鹜文楷 · 书卷楷体</option>
+                  <option value="'Smiley Sans', 'Noto Sans SC Variable', sans-serif|400">得意黑 · 倾斜标题黑</option>
+                  <option value="'ZCOOL XiaoWei', 'Noto Serif SC Variable', 'SimSun', serif|400">站酷小薇体 · 文艺衬线</option>
+                </optgroup>
+                <optgroup label="设计字体 · 英文（内置 · 离线可用）">
+                  <option value="'Playfair Display Variable', 'Noto Serif SC Variable', Georgia, serif|400">Playfair Display · 编辑衬线</option>
+                  <option value="'Space Grotesk Variable', 'Noto Sans SC Variable', sans-serif|400">Space Grotesk · 几何无衬线</option>
+                  <option value="'Fraunces Variable', 'Noto Serif SC Variable', Georgia, serif|400">Fraunces · 复古软衬线</option>
+                  <option value="'Syne Variable', 'Noto Sans SC Variable', sans-serif|400">Syne · 实验展示</option>
+                </optgroup>
+                <optgroup label="西文字体">
+                  <option value="'Segoe UI', sans-serif|400">Segoe UI</option>
+                  <option value="'Arial', sans-serif|400">Arial</option>
+                  <option value="'Times New Roman', serif|400">Times New Roman</option>
+                  <option value="Georgia, serif|400">Georgia</option>
+                  <option value="Impact, sans-serif|400">Impact</option>
+                </optgroup>
+              </select>
+              <button type="button" class="text-btn font-manage-btn" data-act="openFontManager" title="导入本机字体（仅保存在本机浏览器，不随项目包同步）"><svg class="ic"><use href="#i-font"/></svg> 管理自定义字体</button>
+              <div class="text-duo">
+                <select id="textSizeMode" class="mini-select" aria-label="尺寸模式" title="尺寸模式：自动模式下文本框随内容增长">
+                  <option value="fixed">固定尺寸</option>
+                  <option value="autoH">自动高度</option>
+                  <option value="autoWH">自动宽高</option>
+                </select>
+                <select id="fontWeightInput" class="mini-select" aria-label="字重" title="字重：可变字体（思源黑体/宋体等）支持 100–900 无级调节；静态字体（霞鹜文楷/得意黑/站酷小薇体）仅 400，粗体 700/900 由浏览器合成">
+                  <option value="100">细体 100</option>
+                  <option value="300">轻体 300</option>
+                  <option value="400">常规 400</option>
+                  <option value="500">中等 500</option>
+                  <option value="700">粗体 700</option>
+                  <option value="900">特粗 900</option>
+                </select>
+              </div>
+              <div class="geo-row" style="margin-top:8px;">
+                <div class="prop-item" title="字号"><div class="prop-icon">T</div><input type="number" id="fontSizeInput" class="prop-input" aria-label="字号"></div>
+                <div class="prop-item" title="行高"><div class="prop-icon"><svg class="ic"><use href="#i-text-height"/></svg></div><input type="number" id="lineHeightInput" class="prop-input" step="0.1" aria-label="行高"></div>
+              </div>
+              <div class="geo-row" style="margin-top:8px;">
+                <div class="prop-item" title="行间距：每行之间额外增加的像素（段落文本多行时生效）"><div class="prop-icon">↕</div><input type="number" id="lineSpacingInput" class="prop-input" min="0" max="100" aria-label="行间距"></div>
+                <div class="prop-item" title="字间距"><div class="prop-icon"><svg class="ic"><use href="#i-text-width"/></svg></div><input type="number" id="letterSpacingInput" class="prop-input" aria-label="字间距"></div>
+              </div>
+              <div class="geo-row" style="margin-top:8px;">
+                <div class="prop-item" title="段落间距：每个段落之后的额外留白"><div class="prop-icon"><svg class="ic"><use href="#i-paragraph"/></svg></div><input type="number" id="paraSpacingInput" class="prop-input" min="0" max="300" aria-label="段落间距"></div>
+                <div class="prop-item" title="首行缩进：每个段落第一行的缩进量"><div class="prop-icon"><svg class="ic"><use href="#i-indent"/></svg></div><input type="number" id="textIndentInput" class="prop-input" min="0" max="600" aria-label="首行缩进"></div>
+              </div>
+              <div class="style-toggles" style="margin-top:8px;">
+                <button type="button" class="toggle-btn" id="btnBold" data-keepfocus="1" data-act="textStyle" data-arg="bold" title="加粗"><svg class="ic"><use href="#i-bold"/></svg></button>
+                <button type="button" class="toggle-btn" id="btnItalic" data-keepfocus="1" data-act="textStyle" data-arg="italic" title="斜体"><svg class="ic"><use href="#i-italic"/></svg></button>
+                <button type="button" class="toggle-btn" id="btnUnderline" data-keepfocus="1" data-act="textStyle" data-arg="underline" title="下划线"><svg class="ic"><use href="#i-underline"/></svg></button>
+              </div>
+              <div class="style-toggles" style="margin-top:6px;">
+                <button type="button" class="toggle-btn" id="btnAlignLeft" data-keepfocus="1" data-act="textAlign" data-arg="left" title="左对齐"><svg class="ic"><use href="#i-align-left"/></svg></button>
+                <button type="button" class="toggle-btn" id="btnAlignCenter" data-keepfocus="1" data-act="textAlign" data-arg="center" title="居中"><svg class="ic"><use href="#i-align-center"/></svg></button>
+                <button type="button" class="toggle-btn" id="btnAlignRight" data-keepfocus="1" data-act="textAlign" data-arg="right" title="右对齐"><svg class="ic"><use href="#i-align-right"/></svg></button>
+                <button type="button" class="toggle-btn" id="btnAlignJustify" data-keepfocus="1" data-act="textAlign" data-arg="justify" title="两端对齐"><svg class="ic"><use href="#i-align-justify"/></svg></button>
+              </div>
+              <div class="text-stats" id="textStats"></div>
+            </section>
+
+            <!-- 排列 -->
+            <section class="panel-card">
+              <div class="card-head"><span><svg class="ic"><use href="#i-layers"/></svg> 排列</span></div>
+              <div class="style-toggles">
+                <button type="button" class="toggle-btn" data-act="layer" data-arg="top" title="置顶"><svg class="ic"><use href="#i-layer-top"/></svg></button>
+                <button type="button" class="toggle-btn" data-act="layer" data-arg="up" title="上移"><svg class="ic"><use href="#i-layer-up"/></svg></button>
+                <button type="button" class="toggle-btn" data-act="layer" data-arg="down" title="下移"><svg class="ic"><use href="#i-layer-down"/></svg></button>
+                <button type="button" class="toggle-btn" data-act="layer" data-arg="bottom" title="置底"><svg class="ic"><use href="#i-layer-bottom"/></svg></button>
+              </div>
+              <div class="row-gap">
+                <button type="button" class="text-btn" id="btnRelUnder" data-act="relLayer" data-arg="under">放在…下</button>
+                <button type="button" class="text-btn" id="btnRelAbove" data-act="relLayer" data-arg="above">放在…上</button>
+              </div>
+              <div id="relLayerMsg" class="hint-danger">请点击目标元素…</div>
+            </section>
+          </div>
+
+          <!-- 画布背景 -->
+          <section class="panel-card collapsible collapsed" id="canvasBgBlock">
+            <div class="card-head" data-act="toggleCard" data-arg="canvasBgBlock"><span><svg class="ic"><use href="#i-canvas-align"/></svg> 画布背景</span><svg class="ic ic-sm chev"><use href="#i-chevron"/></svg></div>
+            <div class="card-body">
+              <div class="control-row">
+                <select id="bgType" aria-label="画布背景模式">
+                  <option value="solid">纯色填充</option><option value="linear">线性渐变</option>
+                  <option value="radial">椭圆渐变</option><option value="conic">圆锥渐变</option>
+                </select>
+              </div>
+              <div id="bgSolidControls" class="control-row">
+                <input type="color" id="bgColorPicker" value="#ffffff" class="wide-color" aria-label="画布背景色">
+                <input type="text" id="bgColorHex" class="hex-input" value="#FFFFFF" spellcheck="false" aria-label="画布背景十六进制">
+              </div>
+              <div id="bgGradientControls" style="display:none;">
+                <div class="control-row"><span class="control-label">起点</span><input type="color" id="gradStart" value="#ffffff" aria-label="渐变起点"></div>
+                <div class="control-row"><span class="control-label">终点</span><input type="color" id="gradEnd" value="#dddddd" aria-label="渐变终点"></div>
+                <div class="control-row" id="bgAngleRow">
+                  <span class="control-label">角度</span>
+                  <input type="range" id="gradAngle" min="0" max="360" value="90" aria-label="渐变角度">
+                  <input type="number" id="gradAngleInput" value="90" min="0" max="360" class="num-mini" aria-label="渐变角度数值">
+                </div>
+                <div class="control-row" id="bgPosRow">
+                  <span class="control-label">中心</span>
+                  <input type="number" id="gradPosX" value="50" min="0" max="100" class="num-mini" title="X %" aria-label="中心 X">
+                  <span class="unit">%</span>
+                  <input type="number" id="gradPosY" value="50" min="0" max="100" class="num-mini" title="Y %" aria-label="中心 Y">
+                  <span class="unit">%</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 数据 & 导出 -->
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-save"/></svg> 数据与导出</span></div>
+            <div class="row-gap">
+              <button type="button" class="btn-secondary" data-act="exportConfig"><svg class="ic"><use href="#i-save"/></svg> 保存项目</button>
+              <button type="button" class="btn-secondary" data-act="exportPackage"><svg class="ic"><use href="#i-download"/></svg> 项目包</button>
+              <button type="button" class="btn-secondary" data-act="importConfig"><svg class="ic"><use href="#i-upload"/></svg> 载入</button>
+            </div>
+            <button type="button" class="btn-primary" data-act="showExportModal" style="margin-top:8px;"><svg class="ic"><use href="#i-download"/></svg> 导出</button>
+          </section>
+        </div>
+
+        <!-- ========== 图层标签页 (N1) ========== -->
+        <div class="tab-panel" data-panel="layers">
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-layers"/></svg> 图层</span><span class="badge" id="layerCountBadge">0</span></div>
+            <div class="search-field"><svg class="ic"><use href="#i-search"/></svg><input type="text" id="layerSearch" placeholder="搜索图层名称 / 类型" aria-label="搜索图层"></div>
+            <div class="control-row" style="margin-top:8px;">
+              <span class="control-label">类型</span>
+              <select id="layerTypeFilter" aria-label="按类型筛选图层">
+                <option value="">全部类型</option>
+                <option value="image">图片</option>
+                <option value="text">文字</option>
+                <option value="shape">形状</option>
+                <option value="line">线条</option>
+                <option value="curve">曲线</option>
+                <option value="group">组合</option>
+                <option value="component">组件</option>
+              </select>
+            </div>
+            <p class="hint-text">点击选中，Ctrl / ⌘ 点击多选，Shift 点击连续范围。</p>
+            <div class="row-gap" style="margin-top:8px;">
+              <button type="button" class="text-btn" data-act="groupSelected"><svg class="ic"><use href="#i-group"/></svg> 组合</button>
+              <button type="button" class="text-btn" data-act="ungroupSelected"><svg class="ic"><use href="#i-ungroup"/></svg> 解组</button>
+              <button type="button" class="text-btn" data-act="expandAllGroups"><svg class="ic"><use href="#i-list"/></svg> 全部展开</button>
+            </div>
+          </section>
+          <section class="panel-card layer-card">
+            <div class="layer-list" id="layerList" role="listbox" aria-label="图层列表"></div>
+          </section>
+          <section class="panel-card">
+            <div class="section-label">图层操作</div>
+            <div class="row-gap">
+              <button type="button" class="text-btn" data-act="layer" data-arg="top">置顶</button>
+              <button type="button" class="text-btn" data-act="layer" data-arg="up">上移</button>
+              <button type="button" class="text-btn" data-act="layer" data-arg="down">下移</button>
+              <button type="button" class="text-btn" data-act="layer" data-arg="bottom">置底</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- ========== 素材标签页 (N6) ========== -->
+        <div class="tab-panel" data-panel="assets">
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-palette"/></svg> 颜色</span></div>
+            <div class="section-label">最近使用</div>
+            <div class="swatch-grid" id="recentColors"></div>
+            <div class="section-label" style="margin-top:12px;">预设色板</div>
+            <div class="swatch-grid" id="presetColors"></div>
+            <div class="control-row" style="margin-top:12px;">
+              <span class="control-label">自定义</span>
+              <input type="color" id="customSwatch" value="#4f6bff" aria-label="自定义颜色">
+              <button type="button" class="text-btn" data-act="addSwatch">加入色板</button>
+            </div>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-sparkle"/></svg> 形状预设</span></div>
+            <div class="asset-grid" id="shapePresets"></div>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-square"/></svg> 更多矢量形状</span></div>
+            <div class="asset-grid" id="vectorShapePresets"></div>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-font"/></svg> 文字样式预设</span></div>
+            <div class="preset-list" id="textPresets"></div>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-group"/></svg> 组件库</span><span class="badge" id="componentCountBadge">0</span></div>
+            <button type="button" class="btn-secondary" id="btnCreateComponentPanel" data-act="createComponent"><svg class="ic"><use href="#i-plus"/></svg> 将选区创建为组件</button>
+            <p class="hint-text">修改主组件后自动同步实例；实例可单独改属性或脱离</p>
+            <div class="component-list" id="componentList"></div>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-image"/></svg> 本地图片</span></div>
+            <button type="button" class="btn-secondary" data-act="addImage"><svg class="ic"><use href="#i-upload"/></svg> 从文件插入图片</button>
+            <p class="hint-text">也可直接把图片文件拖放到画布中</p>
+          </section>
+        </div>
+
+        <!-- ========== 项目标签页 (N8) ========== -->
+        <div class="tab-panel" data-panel="projects">
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-folder"/></svg> 项目</span></div>
+            <button type="button" class="btn-primary" data-act="newProject"><svg class="ic"><use href="#i-plus"/></svg> 新建项目</button>
+            <div class="project-list" id="projectList"></div>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-history"/></svg> 版本快照</span></div>
+            <div class="row-gap">
+              <button type="button" class="text-btn" data-act="createVersion"><svg class="ic"><use href="#i-snapshot"/></svg> 保存当前版本</button>
+            </div>
+            <div class="version-list" id="versionList"></div>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-save"/></svg> 文件</span></div>
+            <div class="row-gap">
+              <button type="button" class="btn-secondary" data-act="exportConfig">保存项目</button>
+              <button type="button" class="btn-secondary" data-act="importConfig">载入项目</button>
+            </div>
+            <button type="button" class="text-btn danger-text" style="width:100%; margin-top:8px;" data-act="resetToDefault">恢复默认设置</button>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-save"/></svg> 存储空间管理</span></div>
+            <p class="hint-text" id="storageUsage">正在统计本地存储占用…</p>
+            <div class="storage-actions">
+              <button type="button" class="btn-secondary" data-act="storageGc">清理未使用的僵尸图片资源（GC）</button>
+              <button type="button" class="btn-secondary" data-act="storageCleanDup" id="btnStorageCleanDup" style="display:none;">清理历史重复项目记录</button>
+              <button type="button" class="btn-secondary" data-act="storageClearPoster">清理模板高清大图离线缓存</button>
+              <div class="storage-ocr-btns">
+                <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="tiny">释放 Tiny OCR 缓存</button>
+                <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="small">释放 Small OCR 缓存</button>
+                <button type="button" class="text-btn" data-act="storageClearOcr" data-arg="medium">释放 Medium OCR 缓存</button>
+              </div>
+              <button type="button" class="text-btn" data-act="storagePersist" id="btnStoragePersist" style="display:none;">申请浏览器持久存储保护</button>
+              <button type="button" class="text-btn" data-act="storageRefresh">刷新存储统计</button>
+            </div>
+            <p class="hint-text">自动保存与项目列表存于 IndexedDB，撤销历史仅保留在内存；GC 会保护当前工作区与撤销栈中的资源，清理缓存不影响已画内容。</p>
+          </section>
+          <section class="panel-card">
+            <div class="card-head"><span><svg class="ic"><use href="#i-bug"/></svg> 诊断</span></div>
+            <button type="button" class="btn-secondary" data-act="runSelfTest"><svg class="ic"><use href="#i-bug"/></svg> 运行内置自检</button>
+            <p class="hint-text">检查模型、渲染、序列化与导出链路是否正常</p>
+          </section>
+        </div>
+
+      </div>
+
+      <div class="inspector-tabs" role="tablist" aria-orientation="vertical">
+        <button type="button" class="tab active" data-tab="design" role="tab" aria-selected="true" title="属性：点击收起/展开面板"><svg class="ic"><use href="#i-sparkle"/></svg><span class="tab-label">属性</span></button>
+        <button type="button" class="tab" data-tab="layers" role="tab" aria-selected="false" title="图层：点击收起/展开面板"><svg class="ic"><use href="#i-layers"/></svg><span class="tab-label">图层</span></button>
+        <button type="button" class="tab" data-tab="assets" role="tab" aria-selected="false" title="素材：点击收起/展开面板"><svg class="ic"><use href="#i-palette"/></svg><span class="tab-label">素材</span></button>
+        <button type="button" class="tab" data-tab="projects" role="tab" aria-selected="false" title="项目：点击收起/展开面板"><svg class="ic"><use href="#i-folder"/></svg><span class="tab-label">项目</span></button>
+        <button type="button" class="inspector-fold" id="btnInspectorFold" aria-expanded="true" title="收起面板"><svg class="ic"><use href="#i-chevron"/></svg></button>
+        <button type="button" class="inspector-drawer-close" id="btnInspectorClose" data-act="closeInspector" aria-label="关闭检查器" title="关闭检查器"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+    </aside>
+    <button type="button" class="inspector-backdrop" id="inspectorBackdrop" data-act="closeInspector" aria-label="关闭检查器遮罩" tabindex="-1" hidden></button>
+  </div>
+
+  <!-- ============ 状态栏 ============ -->
+  <footer class="statusbar">
+    <span class="status-item"><svg class="ic"><use href="#i-folder"/></svg><span id="statusProject">未命名设计</span></span>
+    <span class="status-sep"></span>
+    <span class="status-item"><svg class="ic"><use href="#i-layers"/></svg><span id="statusCount">0 个元素</span></span>
+    <span class="status-item" id="statusSelection">未选中</span>
+    <span class="status-sep"></span>
+    <span class="status-item"><svg class="ic"><use href="#i-move"/></svg><span id="statusCoord">X 0 · Y 0</span></span>
+    <span class="status-item"><span id="statusZoom">100%</span></span>
+    <span class="statusbar-spacer"></span>
+    <button type="button" class="status-item status-flag" id="statusHudMode" data-act="toggleHudMode" aria-pressed="false" title="标注档位：简洁（仅显示尺寸与边距；间距/对齐差在近处或按住 Alt 时展开）· 点击切换为精准">简洁</button>
+    <span class="measure-toggles" role="group" aria-label="标注显示开关">
+      <button type="button" class="status-flag measure-flag on" id="statusMeasureSize" data-act="toggleMeasure" data-arg="size" aria-pressed="true" title="自身尺寸与角度（W / H / ∠）：点击开关，快捷键 1"><span class="measure-dot size" aria-hidden="true"></span>尺寸<span class="measure-hot">1</span></button>
+      <button type="button" class="status-flag measure-flag on" id="statusMeasureCanvas" data-act="toggleMeasure" data-arg="canvas" aria-pressed="true" title="物件到画布四边的边距：点击开关，快捷键 2"><span class="measure-dot canvas" aria-hidden="true"></span>边距<span class="measure-hot">2</span></button>
+      <button type="button" class="status-flag measure-flag on" id="statusMeasureGap" data-act="toggleMeasure" data-arg="gap" aria-pressed="true" title="与最近邻物件的间距：点击开关，快捷键 3"><span class="measure-dot gap" aria-hidden="true"></span>间距<span class="measure-hot">3</span></button>
+      <button type="button" class="status-flag measure-flag on" id="statusMeasureAlign" data-act="toggleMeasure" data-arg="align" aria-pressed="true" title="与邻近物件的边缘对齐差：点击开关，快捷键 4"><span class="measure-dot align" aria-hidden="true"></span>对齐<span class="measure-hot">4</span></button>
+      <button type="button" class="status-flag measure-flag on" id="statusMeasureGuide" data-act="toggleMeasure" data-arg="guide" aria-pressed="true" title="物件与辅助线的距离：点击开关，快捷键 5"><span class="measure-dot guide" aria-hidden="true"></span>辅助线<span class="measure-hot">5</span></button>
+    </span>
+    <button type="button" class="status-item status-flag on" id="statusSnap" data-act="toggleSnap" title="智能捕捉：端点 / 中心 / 黄金分割 / 圆心 / 象限点，以及边缘、辅助线与网格（快捷键 6）" aria-pressed="true">捕捉<span class="measure-hot">6</span></button>
+    <button type="button" class="status-item status-flag" id="statusGrid" data-act="toggleGrid" aria-pressed="false" title="显示网格（Ctrl+'）">网格<span class="measure-hot">Ctrl+'</span></button>
+    <span class="status-item status-flag on" id="statusSaved" title="离线自动保存">已自动保存</span>
+    <span class="status-item status-flag offline" title="无外部网络请求"><svg class="ic"><use href="#i-check"/></svg> 完全离线</span>
+  </footer>
+</div>
+
+<div id="sizeTooltip">W: 100 H: 100</div>
+<input type="file" id="imageInput" accept="image/*,.psd,.psb" style="display:none;">
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- 图片裁剪 -->
+<div id="cropModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="cropModalTitle">
+  <div class="modal-content crop-content">
+    <div class="modal-head"><h3 id="cropModalTitle"><svg class="ic"><use href="#i-image"/></svg> 图片编辑</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="cropModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div id="cropStage" class="crop-stage">
+      <img id="cropImg" alt="裁剪预览">
+      <div id="cropShade" class="crop-shade"></div>
+      <div id="cropFrame" class="crop-frame">
+        <svg id="cropShape" class="crop-shape" aria-hidden="true" preserveAspectRatio="none"></svg>
+        <span class="crop-handle" data-h="nw"></span><span class="crop-handle" data-h="n"></span><span class="crop-handle" data-h="ne"></span>
+        <span class="crop-handle" data-h="w"></span><span class="crop-handle" data-h="e"></span>
+        <span class="crop-handle" data-h="sw"></span><span class="crop-handle" data-h="s"></span><span class="crop-handle" data-h="se"></span>
+      </div>
+    </div>
+    <div class="crop-ratio-row">
+      <span class="control-label">比例</span>
+      <div class="crop-ratio-btns">
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="free" title="不限制比例，按住 Shift 也可临时自由裁剪">自由</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="orig" title="使用原图比例">原始</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="1:1">1:1</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="4:3">4:3</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="3:2">3:2</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="16:9">16:9</button>
+        <button type="button" class="mini-btn" data-act="cropRatio" data-arg="9:16">9:16</button>
+      </div>
+    </div>
+    <div class="modal-btns">
+      <button type="button" class="text-btn" data-act="replaceImage"><svg class="ic"><use href="#i-image"/></svg> 替换图片</button>
+      <input type="file" id="cropFileInput" accept="image/*" style="display:none;">
+      <div class="btn-cluster">
+        <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="cropModal">取消</button>
+        <button type="button" class="btn-primary pill" data-act="cropConfirm"><svg class="ic"><use href="#i-check"/></svg> 确认</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 置入图片：从画布已有图片或本地文件置入形状 / 闭合路径 -->
+<div id="placeImageModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="placeImageModalTitle">
+  <div class="modal-content">
+    <div class="modal-head"><h3 id="placeImageModalTitle"><svg class="ic"><use href="#i-image"/></svg> 置入图片</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="placeImageModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="control-row">
+      <span class="control-label">方式</span>
+      <div class="qr-seg-btn" id="placeImageModeSeg">
+        <button type="button" class="qr-seg-btn active" data-place-mode="fill" title="图片按轮廓裁切填充到当前形状 / 闭合路径">填充到轮廓</button>
+        <button type="button" class="qr-seg-btn" data-place-mode="clip" title="图片作为独立元素，当前闭合路径作为剪切蒙版轮廓">剪切蒙版组合</button>
+      </div>
+    </div>
+    <div class="section-label">画布上已有的图片</div>
+    <div class="place-image-grid" id="placeImageGrid"></div>
+    <p class="hint-text" id="placeImageHint">点击缩略图即可置入；也可从本地文件选择。填充到轮廓支持形状与闭合路径，剪切蒙版组合适用于闭合路径。</p>
+    <div class="modal-btns">
+      <button type="button" class="text-btn" data-act="placeImageLocalFile"><svg class="ic"><use href="#i-image"/></svg> 从本地文件选择</button>
+      <input type="file" id="placeImageFileInput" accept="image/*" style="display:none;">
+      <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="placeImageModal">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导出设置 (N4) -->
+<div id="exportModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+  <div class="modal-content">
+    <div class="modal-head"><h3 id="exportModalTitle"><svg class="ic"><use href="#i-download"/></svg> 导出图片</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="exportModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="control-row"><label class="control-label wide">文件名</label><input type="text" id="exportName" value="design" class="field-input" spellcheck="false"></div>
+    <div class="control-row"><label class="control-label wide">宽度 (px)</label>
+      <input type="number" id="exportW" value="1920" min="16" max="16000" class="field-input">
+      <span style="display:inline-flex; gap:4px;">
+        <button type="button" class="mini-btn" data-act="exportScale" data-arg="1" title="按内容 1 倍尺寸导出">1x</button>
+        <button type="button" class="mini-btn" data-act="exportScale" data-arg="2" title="按内容 2 倍尺寸导出">2x</button>
+        <button type="button" class="mini-btn" data-act="exportScale" data-arg="3" title="按内容 3 倍尺寸导出">3x</button>
+      </span>
+    </div>
+    <div class="control-row"><label class="control-label wide">格式</label>
+      <select id="exportFormat" class="field-input" aria-label="导出格式">
+        <option value="png">PNG（无损 / 支持透明）</option>
+        <option value="jpeg">JPEG（体积小）</option>
+        <option value="webp">WebP（现代格式）</option>
+        <option value="svg">SVG（矢量）</option>
+        <option value="pdf">PDF</option>
+      </select>
+    </div>
+    <div class="control-row"><label class="control-label wide">范围</label>
+      <select id="exportScope" class="field-input" aria-label="导出范围">
+        <option value="canvas">整个画布</option>
+        <option value="document">PDF：所有页面</option>
+        <option value="selection">仅选中元素</option>
+        <option value="batch">按图层批量导出</option>
+      </select>
+    </div>
+    <div class="control-row" id="exportQualityRow" style="display:none;"><label class="control-label wide">质量</label><input type="range" id="exportQuality" min="10" max="100" value="92" class="field-input"><span class="value-tag" id="exportQualityVal">92</span></div>
+    <label class="switch-row"><input type="checkbox" id="exportTransparent"><span>透明背景（仅 PNG / WebP / SVG）</span></label>
+    <label class="switch-row" id="exportZipRow" style="display:none;"><input type="checkbox" id="exportZip" checked><span>打包为 ZIP（推荐，避免多文件下载被浏览器拦截）</span></label>
+    <div class="export-summary" id="exportSummary"></div>
+    <div class="modal-btns">
+      <span class="hint-text" id="exportHint"></span>
+      <div class="btn-cluster">
+        <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="exportModal">取消</button>
+        <button type="button" class="btn-primary pill" data-act="doExport"><svg class="ic"><use href="#i-download"/></svg> 导出</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 应用内确认 / 输入 -->
+<div id="appDialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle">
+  <div class="modal-content dialog-content">
+    <div class="modal-head"><h3 id="appDialogTitle">请确认</h3></div>
+    <p id="appDialogText" class="dialog-text"></p>
+    <input type="text" id="appDialogInput" class="field-input" style="display:none;" spellcheck="false">
+    <div class="modal-btns">
+      <button type="button" class="btn-secondary pill" id="dialogCancel" data-act="dialogCancel">取消</button>
+      <button type="button" class="btn-primary pill" id="dialogOk" data-act="dialogOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 快捷键说明 -->
+<div id="shortcutsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcutsModalTitle">
+  <div class="modal-content tpl-studio-modal shortcut-studio">
+    <div class="modal-head">
+      <h3 id="shortcutsModalTitle"><svg class="ic"><use href="#i-keyboard"/></svg> 快捷键 <span class="tpl-head-sub">切换使用习惯，点击键位可自定义</span></h3>
+      <button type="button" class="icon-btn" data-act="closeModal" data-arg="shortcutsModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="hk-toolbar">
+      <div class="tpl-tabs" id="hkProfileBar"></div>
+      <div class="btn-cluster" style="margin-left:auto;">
+        <button type="button" class="btn-secondary pill" data-act="hkResetAll">恢复本习惯默认</button>
+      </div>
+    </div>
+    <div class="hk-body">
+      <div class="hk-main">
+        <div class="hk-hint" id="hkRecordHint">点击右侧键位即可录制新快捷键（按 Esc 取消录制、清为空则禁用该命令）</div>
+        <div class="hk-sections" id="shortcutGrid"></div>
+      </div>
+      <div class="hk-fixed">
+        <div class="hk-fixed-title">固定交互操作</div>
+        <div class="shortcut-grid" id="shortcutFixedGrid"></div>
+      </div>
+    </div>
+    <div class="modal-btns">
+      <span class="hint-text" id="hkStatusText">自定义保存在本机浏览器，切换习惯时自定义优先；按住 Ctrl/⌘ 相当于 Ctrl。</span>
+      <button type="button" class="btn-primary pill" data-act="closeModal" data-arg="shortcutsModal">知道了</button>
+    </div>
+  </div>
+</div>
+
+<!-- 项目文字汇总 -->
+<div id="textInventoryModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="textInventoryModalTitle">
+  <div class="modal-content wide-content">
+    <div class="modal-head"><h3 id="textInventoryModalTitle"><svg class="ic"><use href="#i-list"/></svg> 项目文字内容</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="textInventoryModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="text-inventory-bar">
+      <input type="text" id="textFindInput" class="field-input" placeholder="查找文字…" aria-label="查找文字" spellcheck="false">
+      <input type="text" id="textReplaceInput" class="field-input" placeholder="替换为…" aria-label="替换文字" spellcheck="false">
+      <div class="btn-cluster" style="margin-left:0;">
+        <button type="button" class="mini-btn" data-act="findProjectText">查找</button>
+        <button type="button" class="mini-btn" data-act="replaceProjectText">全部替换</button>
+      </div>
+    </div>
+    <div class="text-inventory-bar">
+      <span class="text-inventory-summary" id="textInventoryCount"></span>
+      <div class="btn-cluster">
+        <button type="button" class="mini-btn" data-act="copySelectedProjectText">复制选中</button>
+        <button type="button" class="mini-btn" data-act="copyAllProjectText">一键复制全部</button>
+      </div>
+    </div>
+    <div class="text-inventory-list" id="textInventoryList"></div>
+    <div class="modal-btns">
+      <span class="hint-text">查找会实时过滤列表；全部替换作用于画布与组件模板中的文字。勾选后可批量复制。</span>
+      <button type="button" class="btn-primary pill" data-act="closeModal" data-arg="textInventoryModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 阵列复制 -->
+<div id="arrayModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="arrayModalTitle">
+  <div class="modal-content">
+    <div class="modal-head"><h3 id="arrayModalTitle"><svg class="ic"><use href="#i-array"/></svg> 阵列复制</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="arrayModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="control-row"><label class="control-label wide">行数</label><input type="number" id="arrayRows" value="2" min="1" max="50" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">列数</label><input type="number" id="arrayCols" value="2" min="1" max="50" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">水平间距 (px)</label><input type="number" id="arrayGapX" value="20" min="-10000" max="10000" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">垂直间距 (px)</label><input type="number" id="arrayGapY" value="20" min="-10000" max="10000" class="field-input"></div>
+    <p class="hint-text">以当前选区的整体宽高为单元复制，负间距可让副本相互重叠；单次最多生成 400 个副本。</p>
+    <div class="modal-btns">
+      <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="arrayModal">取消</button>
+      <button type="button" class="btn-primary pill" data-act="applyArray"><svg class="ic"><use href="#i-array"/></svg> 生成阵列</button>
+    </div>
+  </div>
+</div>
+
+<!-- 等分参考线 -->
+<div id="divideModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="divideModalTitle">
+  <div class="modal-content">
+    <div class="modal-head"><h3 id="divideModalTitle"><svg class="ic"><use href="#i-ruler"/></svg> 等分参考线</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="divideModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="control-row"><label class="control-label wide">方向</label>
+      <select id="divideAxis" class="field-input">
+        <option value="v">竖向参考线（分栏）</option>
+        <option value="h">横向参考线（分行）</option>
+      </select>
+    </div>
+    <div class="control-row"><label class="control-label wide">等份数</label><input type="number" id="divideParts" value="3" min="2" max="50" class="field-input"></div>
+    <div class="control-row"><label class="control-label wide">两端边距 (px)</label><input type="number" id="divideInset" value="0" min="0" class="field-input"></div>
+    <p class="hint-text" id="divideScopeHint"></p>
+    <div class="modal-btns">
+      <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="divideModal">取消</button>
+      <button type="button" class="btn-primary pill" data-act="applyDivideGuides"><svg class="ic"><use href="#i-ruler"/></svg> 生成参考线</button>
+    </div>
+  </div>
+</div>
+
+<!-- 原生表格：从 Excel / CSV / Markdown 粘贴建表 -->
+<div id="tableImportModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="tableImportTitle">
+  <div class="modal-content">
+    <div class="modal-head"><h3 id="tableImportTitle"><svg class="ic"><use href="#i-table"/></svg> 粘贴表格数据</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="tableImportModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="hint-text">支持 Excel 直接复制（TSV）、带引号的 CSV 以及 Markdown 表格；首行自动作为表头。</p>
+    <textarea id="tableImportText" class="field-input" rows="9" placeholder="姓名, 部门, 分数&#10;张三, 设计, 95&#10;李四, 研发, 92" style="width:100%;resize:vertical;font-size:12px;line-height:1.5;"></textarea>
+    <div class="modal-btns">
+      <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="tableImportModal">取消</button>
+      <button type="button" class="btn-primary pill" id="btnTableImportApply"><svg class="ic"><use href="#i-table"/></svg> 创建表格</button>
+    </div>
+  </div>
+</div>
+
+<!-- 二维码：生成 + 图片识码转矢量 -->
+<div id="qrModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+  <div class="modal-content qr-studio-modal" role="dialog" aria-label="二维码工具">
+    <div class="modal-head qr-head">
+      <h3 id="qrModalTitle"><svg class="ic"><use href="#i-qr"/></svg> 二维码工具 <span class="qr-head-sub">原生可解组矢量 · 本地离线识别</span></h3>
+      <div class="qr-head-actions">
+        <button type="button" class="icon-btn" data-act="closeModal" data-arg="qrModal" aria-label="关闭" title="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+
+    <div class="qr-tabs" role="tablist" aria-label="二维码模式">
+      <button type="button" id="qrTabGen" class="qr-tab active" role="tab" aria-selected="true" data-act="switchQrTab" data-arg="gen"><svg class="ic"><use href="#i-qr"/></svg> 生成二维码</button>
+      <button type="button" id="qrTabScan" class="qr-tab" role="tab" aria-selected="false" data-act="switchQrTab" data-arg="scan"><svg class="ic"><use href="#i-snapshot"/></svg> 图片识码转矢量</button>
+    </div>
+
+    <div class="qr-body">
+      <!-- 左栏：参数 -->
+      <div class="qr-side">
+        <!-- 生成类型分段：二维码 | 条形码 -->
+        <div class="qr-seg qr-gen-kind-seg" id="qrGenKindSeg">
+          <button type="button" class="qr-seg-btn active" data-kind="qr" data-act="setQrGenKind" data-arg="qr">二维码</button>
+          <button type="button" class="qr-seg-btn" data-kind="barcode" data-act="setQrGenKind" data-arg="barcode">条形码</button>
+        </div>
+        <!-- 标签一：生成二维码 -->
+        <section id="qrGenPanel" class="qr-panel">
+          <div class="control-row"><label class="control-label wide" for="qrText">内容 / 链接</label></div>
+          <textarea id="qrText" class="field-input qr-textarea" rows="3" placeholder="https://peteliao.github.io/canvas-studio/ 或任意文字" spellcheck="false">https://peteliao.github.io/canvas-studio/</textarea>
+
+          <div class="control-row"><label class="control-label wide">码点样式</label></div>
+          <div class="qr-seg" id="qrGenStyleSeg">
+            <button type="button" class="qr-seg-btn active" data-style="blocks" data-act="setQrGenStyle" data-arg="blocks">标准连通块</button>
+            <button type="button" class="qr-seg-btn" data-style="rounded" data-act="setQrGenStyle" data-arg="rounded">圆角方块</button>
+            <button type="button" class="qr-seg-btn" data-style="dots" data-act="setQrGenStyle" data-arg="dots">圆点矩阵</button>
+          </div>
+          <p class="hint-text">「标准连通块」按 4-连通域拆为独立矢量块（含孔洞），解组后每块可单独编辑换色。</p>
+
+          <div class="control-row" id="qrGenDotScaleRow">
+            <label class="control-label" title="圆角方块 / 圆点的占格比例">占格比例</label>
+            <input type="range" id="qrGenDotScale" value="0.82" min="0.5" max="1" step="0.01" class="qr-range"/>
+            <span class="qr-range-val" id="qrGenDotScaleVal">0.82</span>
+          </div>
+          <div class="control-row" id="qrGenRoundedRadiusRow">
+            <label class="control-label" title="圆角方块的圆角占边长比例">圆角半径</label>
+            <input type="range" id="qrGenRoundedRadius" value="0.3" min="0" max="0.5" step="0.01" class="qr-range"/>
+            <span class="qr-range-val" id="qrGenRoundedRadiusVal">0.30</span>
+          </div>
+          <div class="control-row"><label class="control-label">定位框样式</label>
+            <select id="qrGenFinderStyle" class="field-input">
+              <option value="auto" selected>跟随码点样式</option>
+              <option value="blocks">标准回字</option>
+              <option value="rounded">圆角回字</option>
+              <option value="dots">圆点回字</option>
+            </select>
+          </div>
+
+          <div class="qr-grid-2">
+            <div class="control-row"><label class="control-label">纠错级别</label>
+              <select id="qrEc" class="field-input">
+                <option value="L">L（7%）</option>
+                <option value="M" selected>M（15%）</option>
+                <option value="Q">Q（25%）</option>
+                <option value="H">H（30%）</option>
+              </select>
+            </div>
+            <div class="control-row"><label class="control-label">留白边距</label><input type="number" id="qrGenMargin" class="field-input" value="24" min="0" max="128"></div>
+          </div>
+
+          <div class="control-row"><label class="control-label">前景色</label>
+            <input type="color" id="qrGenColor" value="#1c2230" class="qr-color-input" aria-label="前景色"/>
+            <input type="text" id="qrGenColorHex" class="field-input qr-hex-input" value="#1C2230" maxlength="7" spellcheck="false"/>
+          </div>
+          <div class="control-row" id="qrGenBgColorRow"><label class="control-label">背景色</label><input type="color" id="qrGenBgColor" value="#ffffff" class="qr-color-input" aria-label="背景色"/></div>
+          <div class="qr-check-grid">
+            <label class="switch-row"><input type="checkbox" id="qrGenTransparent"/> 透明背景（不生成底板）</label>
+            <label class="switch-row"><input type="checkbox" id="qrGenRedrawFinders" checked/> 独立重绘定位框</label>
+          </div>
+
+          <div class="control-row"><label class="control-label">插入尺寸 (px)</label><input type="number" id="qrSize" value="240" min="64" max="2000" class="field-input"></div>
+          <p class="hint-text">插入后为原生 Group：背景底板 + 各独立矢量块。选中整组移动缩放，按 Ctrl+Shift+G 解组。</p>
+        </section>
+
+        <!-- 标签一：生成条形码 -->
+        <section id="qrBarcodePanel" class="qr-panel" style="display:none">
+          <div class="control-row"><label class="control-label wide" for="qrBarcodeText">条码内容</label></div>
+          <textarea id="qrBarcodeText" class="field-input qr-textarea" rows="2" placeholder="如 590123412345" spellcheck="false">590123412345</textarea>
+          <div class="control-row"><label class="control-label">制式</label>
+            <select id="qrBarcodeFormat" class="field-input">
+              <option value="EAN-13" selected>EAN-13（零售商品）</option>
+              <option value="EAN-8">EAN-8（小包装）</option>
+              <option value="UPC-A">UPC-A（北美商品）</option>
+              <option value="CODE-128">Code 128（Auto A/B/C）</option>
+              <option value="CODE-39">Code 39（字母数字）</option>
+              <option value="ITF-14">ITF-14（交叉二五码）</option>
+              <option value="CODABAR">Codabar（图书馆 / 血库）</option>
+            </select>
+          </div>
+          <div class="hint-text qr-tight-hint" id="qrBarcodeCheckHint">EAN-13 自动补全 Mod-10 校验位。</div>
+          <div class="control-row">
+            <label class="control-label" title="油墨扩墨补偿：黑条居中内缩，抵消印刷扩墨">BWR 扩墨补偿</label>
+            <input type="range" id="qrBarcodeBwr" value="0" min="0" max="0.15" step="0.005" class="qr-range"/>
+            <span class="qr-range-val" id="qrBarcodeBwrVal">0.000X</span>
+          </div>
+          <div class="control-row"><label class="control-label">条高 (px)</label><input type="number" id="qrBarcodeHeight" value="150" min="30" max="500" class="field-input"></div>
+          <div class="control-row"><label class="control-label">静区 (X)</label><input type="number" id="qrBarcodeQuiet" value="10" min="0" max="30" class="field-input"></div>
+          <div class="control-row">
+            <label class="control-label" title="装饰圆角竖条会降低扫码成功率，建议保持 0">竖条圆角</label>
+            <input type="range" id="qrBarcodeRadius" value="0" min="0" max="4" step="0.25" class="qr-range"/>
+            <span class="qr-range-val" id="qrBarcodeRadiusVal">0</span>
+          </div>
+          <div class="qr-check-grid">
+            <label class="switch-row"><input type="checkbox" id="qrBarcodeShowText" checked/> 显示 HRI 数字</label>
+            <label class="switch-row"><input type="checkbox" id="qrBarcodeFrame"/> ITF-14 保护框</label>
+          </div>
+          <p class="hint-text">提示：圆角竖条仅用于装饰，可能影响扫码识别；商用印刷建议 BWR 0.02–0.05X。</p>
+          <div class="control-row"><label class="control-label">前景色</label>
+            <input type="color" id="qrBarcodeColor" value="#1c2230" class="qr-color-input" aria-label="条码前景色"/>
+          </div>
+          <div class="control-row"><label class="control-label">插入尺寸 (px)</label><input type="number" id="qrBarcodeSize" value="240" min="64" max="2000" class="field-input"></div>
+          <p class="hint-text">插入后为原生 Group：背景底板 + 合并后的无描边黑条 + 可编辑 HRI 文本，支持下载纯净 SVG / 复制 / 高清 PNG。</p>
+        </section>
+
+        <!-- 标签二：图片识码转矢量 -->
+        <section id="qrScanPanel" class="qr-panel" style="display:none">
+          <div id="qrDropZone" class="qr-dropzone">
+            <svg class="ic qr-drop-ic"><use href="#i-upload"/></svg>
+            <div class="qr-drop-title">拖拽图片到这里，或 <button type="button" class="qr-link-btn" data-act="qrPickImage">点击选择图片</button></div>
+            <div class="qr-drop-sub">支持 Ctrl+V 粘贴剪贴板截图 · 全程本地离线处理</div>
+          </div>
+          <input type="file" id="qrFileInput" accept="image/*" style="display:none"/>
+
+          <div class="qr-btn-row">
+            <button type="button" id="qrLoadSelectedBtn" class="btn-secondary qr-flex-btn" data-act="qrLoadSelected" title="载入画布图片识别二维码（已单选图片则直接读取，否则弹出图片列表）"><svg class="ic"><use href="#i-image"/></svg> 载入画布图片</button>
+          </div>
+          <p class="hint-text qr-tight-hint" id="qrSelectedHint">在画布选中一张图片后点此可直接载入</p>
+          <div class="qr-btn-row">
+            <button type="button" class="btn-secondary qr-flex-btn" data-act="qrRescan" title="重新检测整张原图中的所有二维码区域"><svg class="ic"><use href="#i-refresh"/></svg> 重新扫描多码</button>
+            <button type="button" class="btn-secondary qr-flex-btn" data-act="qrUseFullImage" title="忽略自动定位，直接识别整张图片"><svg class="ic"><use href="#i-image"/></svg> 使用整张原图</button>
+          </div>
+          <div class="qr-sample-row">
+            <span>试试示例：</span>
+            <button type="button" data-act="qrUseSample" data-arg="tiny">太阳码（小圆点）</button>
+            <button type="button" data-act="qrUseSample" data-arg="qr">常规二维码</button>
+            <button type="button" data-act="qrUseSample" data-arg="poster">双码海报示例（太阳码 + 常规码）</button>
+          </div>
+          <div id="qrDetectedCard" class="qr-detected-card" style="display:none">
+            <div class="qr-detected-head">已识别码区域（<span id="qrDetectedCount">0</span>）<span class="qr-detected-tip">点击切换目标 · 也可在原图上拖拽框选</span></div>
+            <div id="qrDetectedList" class="qr-detected-list"></div>
+          </div>
+
+          <div class="control-row"><label class="control-label wide">识别引擎</label></div>
+          <div class="qr-seg qr-seg-5" id="qrEngineSeg">
+            <button type="button" class="qr-seg-btn active" data-engine="auto" data-act="setQrEngine" data-arg="auto">自动</button>
+            <button type="button" class="qr-seg-btn" data-engine="parametric" data-act="setQrEngine" data-arg="parametric">太阳码</button>
+            <button type="button" class="qr-seg-btn" data-engine="qr" data-act="setQrEngine" data-arg="qr">二维码</button>
+            <button type="button" class="qr-seg-btn" data-engine="barcode" data-act="setQrEngine" data-arg="barcode">条形码</button>
+            <button type="button" class="qr-seg-btn" data-engine="contour" data-act="setQrEngine" data-arg="contour">纯曲线</button>
+          </div>
+          <div class="hint-text qr-engine-actual" id="qrEngineActualLabel">自动识别太阳码或常规二维码</div>
+
+          <!-- 常规 QR 专属参数 -->
+          <div id="qrScanQrOpts" class="qr-sub-box" style="display:none">
+            <div class="control-row"><label class="control-label">码点样式</label>
+              <select id="qrScanQrStyle" class="field-input">
+                <option value="auto" selected>自动识别（推荐）</option>
+                <option value="square">标准连通块</option>
+                <option value="rounded">圆角方块</option>
+                <option value="dots">圆点矩阵</option>
+              </select>
+            </div>
+            <div class="control-row"><label class="control-label">手动阶数</label><input type="number" id="qrOrderOverride" class="field-input" value="0" min="0" max="177" title="0 = 自动估算；也可填 21~177 的奇数模块数"/></div>
+            <div class="hint-text qr-tight-hint">当前矩阵：<strong id="qrOrderDetected">—</strong>（0 为按 1:1:3:1:1 自动吸附阶数）</div>
+            <label class="switch-row"><input type="checkbox" id="qrQrRedrawFinders" checked/> 重绘标准回字定位框</label>
+          </div>
+
+          <!-- 太阳码专属参数 -->
+          <div id="qrScanWxaOpts" class="qr-sub-box" style="display:none">
+            <div class="qr-check-grid">
+              <label class="switch-row"><input type="checkbox" id="qrDetectLocators" checked/> 识别同心圆定位点</label>
+              <label class="switch-row"><input type="checkbox" id="qrPreserveEmblem" checked/> 专属标志曲线保真</label>
+              <label class="switch-row"><input type="checkbox" id="qrPreserveBadgeColor" checked/> 保留徽章原色</label>
+            </div>
+            <div class="control-row"><label class="control-label">胶囊形式</label>
+              <select id="qrPrimitiveType" class="field-input">
+                <option value="rect" selected>圆角矩形（推荐）</option>
+                <option value="line">圆头线条</option>
+              </select>
+            </div>
+            <div class="control-row"><label class="control-label">圆点倍率</label><input type="number" id="qrUnitScale" class="field-input" value="1" min="0.5" max="2" step="0.05"></div>
+            <div class="control-row">
+              <label class="control-label" title="4:30 方向圆形徽章内 S 曲线镂空的粗细倍率">S 线粗细</label>
+              <input type="range" id="qrBadgeStroke" value="1" min="0.5" max="1.6" step="0.01" class="qr-range"/>
+              <span class="qr-range-val" id="qrBadgeStrokeVal">1.00×</span>
+            </div>
+          </div>
+
+          <div class="control-row"><label class="control-label wide">中心 Logo 处理</label></div>
+          <div class="qr-seg qr-logo-seg" id="qrLogoModeSeg">
+            <button type="button" class="qr-seg-btn active" data-logo="vector" data-act="setQrLogoMode" data-arg="vector" title="自动提取主色圆底 + 对比色圆点 + 弯曲 C 弧胶囊（纯矢量）">纯矢量标志</button>
+            <button type="button" class="qr-seg-btn" data-logo="original" data-act="setQrLogoMode" data-arg="original">保留原图</button>
+            <button type="button" class="qr-seg-btn" data-logo="custom" data-act="setQrLogoMode" data-arg="custom">自定义</button>
+            <button type="button" class="qr-seg-btn" data-logo="blank" data-act="setQrLogoMode" data-arg="blank">留白</button>
+            <button type="button" class="qr-seg-btn" data-logo="none" data-act="setQrLogoMode" data-arg="none">无Logo</button>
+          </div>
+          <div id="qrLogoRadiusRow" class="control-row">
+            <label class="control-label" title="太阳码默认 21%、常规码默认 11%，切换引擎分别记忆">保护区半径</label>
+            <input type="range" id="qrLogoRadius" value="21" min="10" max="35" step="0.5" class="qr-range"/>
+            <span class="qr-range-val" id="qrLogoRadiusVal">21%</span>
+          </div>
+          <div id="qrPhotoHint" class="qr-photo-hint" style="display:none">检测到复杂照片 / 3D 头像标徽，建议在「中心 Logo 处理」切换为「保留原图」以获得高清圆形裁切。</div>
+          <div id="qrCustomLogoRow" class="qr-custom-logo-row" style="display:none">
+            <button type="button" class="btn-secondary" data-act="qrPickCustomLogo"><svg class="ic"><use href="#i-upload"/></svg> 上传 Logo</button>
+            <span id="qrCustomLogoName" class="hint-text">未选择文件</span>
+            <input type="file" id="qrCustomLogoInput" accept="image/*" style="display:none"/>
+          </div>
+
+          <div class="control-row"><label class="control-label">二值阈值</label>
+            <input type="range" id="qrThreshold" value="50" min="15" max="85" class="qr-range"/>
+            <span class="qr-range-val" id="qrThresholdVal">50</span>
+          </div>
+          <div class="control-row"><label class="control-label">前景色</label>
+            <input type="color" id="qrScanColor" value="#1c2230" class="qr-color-input" aria-label="前景色"/>
+            <input type="text" id="qrScanColorHex" class="field-input qr-hex-input" value="#1C2230" maxlength="7" spellcheck="false"/>
+            <button type="button" class="icon-btn" data-act="qrAutoColor" title="吸取原图主色"><svg class="ic"><use href="#i-palette"/></svg></button>
+          </div>
+          <div class="control-row" id="qrScanBgColorRow"><label class="control-label">背景色</label><input type="color" id="qrScanBgColor" value="#ffffff" class="qr-color-input" aria-label="背景色"/></div>
+          <label class="switch-row"><input type="checkbox" id="qrScanTransparent"/> 透明背景（不生成底板与定位点衬底）</label>
+          <div class="qr-grid-2">
+            <div class="control-row"><label class="control-label">留白</label><input type="number" id="qrScanPadding" class="field-input" value="24" min="0" max="128"></div>
+            <label class="switch-row"><input type="checkbox" id="qrInvert"/> 反相识别</label>
+          </div>
+
+          <div class="qr-sub-box qr-insert-box">
+            <div class="control-row"><label class="control-label">导入方式</label>
+              <select id="qrImportMode" class="field-input">
+                <option value="insert" selected>新建插入</option>
+                <option value="replace">替换原图</option>
+              </select>
+            </div>
+            <div class="control-row"><label class="control-label">目标尺寸 (px)</label><input type="number" id="qrScanSize" class="field-input" value="300" min="64" max="2000"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 右栏：实时预览 + 指标 + 双出口 -->
+      <div class="qr-main">
+        <div class="qr-preview-bar">
+          <div class="qr-seg qr-view-seg" id="qrViewSeg">
+            <button type="button" class="qr-seg-btn active" id="qrViewBtnVector" data-view="vector" data-act="setQrView" data-arg="vector"><svg class="ic"><use href="#i-eye"/></svg> 矢量预览</button>
+            <button type="button" class="qr-seg-btn" id="qrViewBtnCrop" data-view="crop" data-act="setQrView" data-arg="crop" style="display:none"><svg class="ic"><use href="#i-group"/></svg> 原图/框选</button>
+            <button type="button" class="qr-seg-btn" id="qrViewBtnCompare" data-view="compare" data-act="setQrView" data-arg="compare" style="display:none"><svg class="ic"><use href="#i-layers"/></svg> 滑块对比</button>
+            <button type="button" class="qr-seg-btn" id="qrViewBtnCode" data-view="code" data-act="setQrView" data-arg="code">&lt;/&gt; SVG 源码</button>
+          </div>
+          <span class="hint-text">原图/框选可点击切换目标码，拖拽可手动框选 ROI</span>
+        </div>
+
+        <div class="qr-stage" id="qrStage">
+          <div class="qr-checker">
+            <div id="qrViewVector" class="qr-stage-layer">
+              <div id="qrVectorHolder" class="qr-svg-holder"></div>
+            </div>
+            <div id="qrViewCompare" class="qr-stage-layer qr-compare" style="display:none">
+              <div class="qr-svg-holder qr-compare-base" id="qrCompareVectorHolder"></div>
+              <div class="qr-compare-top" id="qrCompareOrigTop"><svg id="qrCompareOrigSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 560" preserveAspectRatio="xMidYMid meet"><image id="qrCompareOrigImg" href="" x="0" y="0" width="560" height="560" preserveAspectRatio="none"/></svg></div>
+              <div class="qr-split-line" id="qrSplitLine"></div>
+            </div>
+          </div>
+          <div id="qrViewCrop" class="qr-stage-layer qr-crop-view" style="display:none">
+            <div id="qrCropStage" class="qr-crop-stage">
+              <img id="qrCropImg" alt="原图"/>
+              <div id="qrCropBoxes" class="qr-crop-boxes"></div>
+              <div id="qrCropRoi" class="qr-crop-roi" style="display:none"></div>
+            </div>
+          </div>
+          <div id="qrViewCode" class="qr-code-layer" style="display:none">
+            <textarea id="qrSvgCodeArea" readonly spellcheck="false" aria-label="SVG 源代码"></textarea>
+            <button type="button" class="btn-secondary qr-code-copy" data-act="qrCopySvg"><svg class="ic"><use href="#i-copy"/></svg> 复制代码</button>
+          </div>
+          <div id="qrScanEmpty" class="qr-empty-hint" style="display:none">
+            <svg class="ic"><use href="#i-qr"/></svg>
+            <p>上传、拖拽或 Ctrl+V 粘贴一张二维码 / 太阳码图片<br/>或点击左侧「载入画布图片」</p>
+          </div>
+        </div>
+
+        <!-- 指标区 -->
+        <div id="qrGenStats" class="qr-stats">
+          <span>矩阵：<strong id="qrGenStatMatrix">-</strong></span>
+          <span>独立矢量块：<strong id="qrGenStatCount">-</strong></span>
+          <span>SVG 体积：<strong id="qrGenStatBytes">-</strong></span>
+          <div class="qr-stat-detail" id="qrGenStatDetail">—</div>
+        </div>
+        <div id="qrScanStats" class="qr-stats" style="display:none">
+          <span>原图：<strong id="qrOrigDimLabel">-</strong></span>
+          <span>矩阵：<strong id="qrScanStatMatrix">-</strong></span>
+          <span>识别图元：<strong id="qrScanStatCount">-</strong></span>
+          <span>SVG：<strong id="qrScanStatBytes">-</strong></span>
+          <div class="qr-stat-detail" id="qrScanStatDetail">等待载入图片…</div>
+        </div>
+
+        <div id="qrHeavyWarn" class="qr-heavy-warn" style="display:none">
+          <span id="qrHeavyText"></span>
+          <div class="qr-heavy-btns">
+            <button type="button" class="btn-secondary" id="qrSwitchBlocksBtn" data-act="qrSwitchToBlocks">切换为 4-连通块</button>
+            <button type="button" class="btn-secondary" data-act="qrInsertActive">直接确认插入</button>
+          </div>
+        </div>
+
+        <!-- 双出口操作栏 -->
+        <div class="qr-export-bar">
+          <button type="button" class="btn-primary qr-insert-main" data-act="qrInsertActive"><svg class="ic"><use href="#i-group"/></svg> <span id="qrInsertBtnLabel">矢量插入画布</span></button>
+          <button type="button" class="btn-secondary" data-act="qrDownloadSvg" title="下载纯净 SVG 矢量文件"><svg class="ic"><use href="#i-download"/></svg> 下载 SVG</button>
+          <button type="button" class="btn-secondary" data-act="qrCopySvg" title="复制 SVG 源代码"><svg class="ic"><use href="#i-copy"/></svg> 复制 SVG 代码</button>
+          <div class="qr-png-group">
+            <button type="button" class="btn-secondary" data-act="qrDownloadPng" title="导出高清位图 PNG"><svg class="ic"><use href="#i-image"/></svg> 导出高清 PNG</button>
+            <select id="qrPngSize" class="field-input qr-png-select" aria-label="PNG 导出尺寸">
+              <option value="1024">1024px</option>
+              <option value="2048" selected>2048px</option>
+              <option value="4096">4096px</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 图标库 -->
+<div id="iconLibraryModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="iconLibraryModalTitle">
+  <div class="modal-content wide-content">
+    <div class="modal-head"><h3 id="iconLibraryModalTitle"><svg class="ic"><use href="#i-library"/></svg> 图标库</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="iconLibraryModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="text-inventory-bar">
+      <input type="text" id="iconSearchInput" class="field-input" placeholder="搜索图标名称 / 关键词…" aria-label="搜索图标" spellcheck="false">
+      <span class="text-inventory-summary" id="iconLibraryCount"></span>
+    </div>
+    <div class="library-grid" id="iconLibraryGrid"></div>
+    <p class="hint-text" id="iconLibraryEmpty" style="display:none;">没有匹配的图标，换个关键词试试。</p>
+    <div class="modal-btns">
+      <span class="hint-text">插入后为单色 SVG，可随填充色换色；尺寸可在检查器中调整。</span>
+      <button type="button" class="btn-primary pill" data-act="closeModal" data-arg="iconLibraryModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 模板工作台 -->
+<div id="templateLibraryModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="templateLibraryModalTitle">
+  <div class="modal-content tpl-studio-modal">
+    <div class="modal-head">
+      <h3 id="templateLibraryModalTitle"><svg class="ic"><use href="#i-template"/></svg> 模板库 <span class="tpl-head-sub" id="tplGalleryCount"></span></h3>
+      <button type="button" class="icon-btn" data-act="closeModal" data-arg="templateLibraryModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="tpl-toolbar">
+      <div class="tpl-tabs" id="tplTabs"></div>
+      <div class="tpl-search"><input type="text" id="tplSearchInput" class="field-input" placeholder="搜索版式 / 产品 / 配色 / 标签…" aria-label="搜索模板" spellcheck="false"></div>
+    </div>
+    <div class="tpl-body">
+      <div class="tpl-list">
+        <div class="tpl-list-head"><span id="tplGridSummary"></span><span class="tpl-list-head-right"><button type="button" class="tpl-chip tpl-clear-fav" id="tplClearFavBtn" data-act="tplGalleryClearFav" style="display:none;" title="清空「我的收藏」里的全部模板">清空收藏</button><span class="hint-text">选择模板 → 选配色 → 按比例导入</span></span></div>
+        <div class="tpl-grid" id="templateLibraryGrid"></div>
+        <p class="hint-text" id="tplGridEmpty" style="display:none;">没有匹配的模板，换个关键词试试。</p>
+      </div>
+      <div class="tpl-side">
+        <div class="tpl-side-scroll">
+        <div class="tpl-preview-wrap" id="tplPreviewWrap">
+          <img id="tplPreviewImg" class="tpl-preview-img" alt="模板预览">
+          <a id="tplOpenFull" class="tpl-open-full" target="_blank" rel="noopener" title="在新标签查看原图">查看大图 ↗</a>
+        </div>
+        <div class="tpl-detail">
+          <div class="tpl-detail-title"><span class="tpl-detail-no" id="tplDetailNo"></span><strong id="tplDetailName"></strong><em id="tplDetailEn"></em></div>
+          <div class="tpl-detail-spec" id="tplDetailSpec"></div>
+          <p class="tpl-detail-desc" id="tplDetailDesc"></p>
+          <div class="tpl-tags" id="tplDetailTags"></div>
+        </div>
+        <div class="tpl-options">
+          <div class="tpl-opt-row" id="tplKindRow"><span class="tpl-opt-label">方式</span><div class="tpl-chips" id="tplKindBar"></div></div>
+          <div class="tpl-opt-row"><span class="tpl-opt-label">产品</span><div class="tpl-chips" id="tplProductBar"></div></div>
+          <div class="tpl-opt-row"><span class="tpl-opt-label">配色</span><div class="tpl-palettes" id="tplPaletteBar"></div></div>
+          <div class="tpl-opt-row"><span class="tpl-opt-label">比例</span><div class="tpl-modes" id="tplModeBar"></div></div>
+          <div class="tpl-scale-row" id="tplScaleRow" style="display:none;">
+            <span class="tpl-opt-label" id="tplScaleLabel"></span>
+            <input type="number" id="tplScaleValue" class="field-input tpl-scale-input" value="50">
+            <input type="range" id="tplScaleRange" class="tpl-scale-range" min="5" max="300" value="50">
+          </div>
+          <div class="tpl-opt-row"><span class="tpl-opt-label">位置</span><div class="tpl-chips" id="tplPlaceBar"></div></div>
+          <div class="tpl-opt-row"><span class="tpl-opt-label">二维码</span><input type="text" id="tplQrInput" class="field-input tpl-qr-input" placeholder="替换二维码内容（可选）" aria-label="替换二维码内容" spellcheck="false"></div>
+          <label class="tpl-check"><input type="checkbox" id="tplMatchCanvas"> <span id="tplMatchCanvasLabel">同步将画布改为模板尺寸</span></label>
+          <label class="tpl-check"><input type="checkbox" id="tplGroupAfter"> 导入后整体打组（Ctrl+Shift+G 可立即解组编辑）</label>
+          <div class="tpl-import-summary" id="tplImportSummary"></div>
+        </div>
+        </div>
+        <div class="tpl-import-bar">
+          <button type="button" class="btn-primary pill" data-act="tplGalleryImport"><svg class="ic"><use href="#i-template"/></svg> <span class="tpl-import-label">按比例导入到工作区</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-btns">
+      <span class="hint-text" id="tplImportHint">默认「可编辑模板」会把文字、色块、图片拆成独立元素，双击文字即可改文案；全程严格保持原始宽高比。</span>
+      <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="templateLibraryModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 自定义字体管理 -->
+<div id="fontManagerModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="fontManagerModalTitle">
+  <div class="modal-content">
+    <div class="modal-head"><h3 id="fontManagerModalTitle"><svg class="ic"><use href="#i-font"/></svg> 自定义字体</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="fontManagerModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="hint-text">导入的字体只保存在本机浏览器（IndexedDB），不会写入项目包，也不会随文件分享给他人。</p>
+    <div class="font-list" id="fontList"></div>
+    <input type="file" id="fontFileInput" accept=".ttf,.otf,.woff,.woff2" style="display:none;">
+    <div class="modal-btns">
+      <button type="button" class="btn-secondary pill" data-act="pickFontFile"><svg class="ic"><use href="#i-upload"/></svg> 导入字体文件</button>
+      <button type="button" class="btn-primary pill" data-act="closeModal" data-arg="fontManagerModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 内置自检结果 -->
+<div id="selftestModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="selftestModalTitle">
+  <div class="modal-content wide-content">
+    <div class="modal-head"><h3 id="selftestModalTitle"><svg class="ic"><use href="#i-bug"/></svg> 内置自检</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="selftestModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="selftest-summary" id="selftestSummary"></div>
+    <div class="selftest-list" id="selftestList"></div>
+    <div class="modal-btns"><button type="button" class="btn-primary pill" data-act="closeModal" data-arg="selftestModal">关闭</button></div>
+  </div>
+</div>
+
+<!-- 关于 -->
+<div id="aboutModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="aboutModalTitle">
+  <div class="modal-content dialog-content">
+    <div class="modal-head"><h3 id="aboutModalTitle"><svg class="ic"><use href="#i-info"/></svg> 关于</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="aboutModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="dialog-text">Canvas Studio 是一款纯前端画布设计编辑器（4 个运行时依赖，PSD 解码与 ONNX 推理均按需加载）。图标、字体、裁剪、压缩、导出与 PP-OCRv6 文字识别全部在本地完成，不上传图片或文档；OCR 模型首次使用时从同源静态资源分片下载并校验，下载后可离线使用。数据保存在浏览器本地，可随时导出为 .canvas 或 .cstudio 项目包备份。</p>
+    <p class="dialog-text"><a href="./" target="_blank" rel="noopener" style="color:var(--primary);font-weight:600;">访问官网 →</a> 查看完整功能、常见问题与使用说明。</p>
+    <div class="modal-btns"><button type="button" class="btn-primary pill" data-act="closeModal" data-arg="aboutModal">关闭</button></div>
+  </div>
+</div>
+
+<!-- PP-OCRv6 三段式离线识别工作台 -->
+<div class="modal" id="ocrModal" role="dialog" aria-modal="true" aria-label="OCR 识字工作台">
+  <div class="modal-content ocr-studio-modal">
+    <div class="modal-head">
+      <h3><svg class="ic"><use href="#i-ocr"/></svg> PP-OCRv6 离线 OCR 工作台 <span class="ocr-tier-badge" id="ocrTierBadge">智能 · Small 7.7M</span></h3>
+      <div class="ocr-head-actions">
+        <span class="ocr-model-status" id="ocrModelStatus">未加载模型</span>
+        <span class="ocr-backend-badge" id="ocrBackendBadge" title="当前 ONNX Runtime 实际推理后端">后端待探测</span>
+        <button type="button" class="text-btn" id="ocrForceWasmBtn" title="调试/兼容场景：强制使用纯 WASM 后端，关闭 WebGPU 加速">强制 WASM</button>
+        <button type="button" class="text-btn" id="ocrMountBtn" title="可选：挂载本地 det.onnx / rec.onnx / 字典，持久化保存到 IndexedDB/OPFS；内置 Tiny / Small 模型打开网页即自动后台下载"><svg class="ic"><use href="#i-image"/></svg> 挂载本地模型</button>
+        <input type="file" id="ocrMountInput" accept=".onnx,.txt" multiple hidden>
+        <button type="button" class="text-btn" id="ocrReleaseBtn" title="释放当前 ONNX 会话，回收 WASM 内存">释放内存</button>
+        <button type="button" class="icon-btn" data-act="closeOcr" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+
+    <div class="ocr-toolbar">
+      <div class="ocr-tier-seg" role="group" aria-label="模型档位">
+        <button type="button" class="ocr-tier-btn active" data-tier="auto" title="按图像复杂度在 Tiny / Small 间自动选择以兼顾速度与精度；Medium 需手动选择">智能</button>
+        <button type="button" class="ocr-tier-btn" data-tier="tiny" title="Tiny 1.5M · 49 语言（不含日文）· 原版 FP32 权重">Tiny 1.5M</button>
+        <button type="button" class="ocr-tier-btn" data-tier="small" title="Small 7.7M · 50 语言 · FP16 权重优化版（FP32 IO，体积减半）">Small 7.7M</button>
+        <button type="button" class="ocr-tier-btn" data-tier="medium" title="Medium 34.5M · 50 语言 · FP16 权重优化版（FP32 IO，体积减半）">Medium 34.5M</button>
+      </div>
+      <div class="ocr-sample-bar">
+        <button type="button" class="ocr-sample-btn active" data-sample="receipt">商业发票</button>
+        <button type="button" class="ocr-sample-btn" data-sample="twocol">双栏论文</button>
+        <button type="button" class="ocr-sample-btn" data-sample="skew">倾斜名片</button>
+        <button type="button" class="ocr-sample-btn" data-sample="pcb">工业 PCB</button>
+        <button type="button" class="ocr-sample-btn" data-sample="table">表格报表</button>
+        <button type="button" class="ocr-sample-btn" data-sample="cad">CAD工程图纸</button>
+      </div>
+      <div class="ocr-source-actions">
+        <button type="button" class="text-btn btn-primary" id="ocrUploadBtn" title="上传任意图片即自动识别：文字 · 表格 · 混合版面 · 竖排 · 倾斜 · 长图（无需手动分类）"><svg class="ic"><use href="#i-image"/></svg> 上传任意图片</button>
+        <input type="file" id="ocrFileInput" accept="image/*" hidden>
+        <button type="button" class="text-btn" id="ocrFromCanvasBtn" title="从画布图片元素中选择送入 OCR（支持 crop；若已选中图片则直接识别）">画布选中图片</button>
+        <button type="button" class="text-btn" id="ocrRegionBtn" title="在画布上拖框局部区域截图识别">拖框选区</button>
+        <button type="button" class="btn-primary pill" id="ocrRunBtn"><svg class="ic"><use href="#i-refresh"/></svg> 重新识别</button>
+      </div>
+    </div>
+    <div class="ocr-progress"><div class="ocr-progress-bar" id="ocrProgressBar"></div><span id="ocrProgressText">就绪 · WebGPU 优先 + WASM 兜底</span></div>
+    <div class="ocr-scene-badge" id="ocrSceneBadge" role="status"><span>混合版面: —</span><span class="ocr-scene-conf">自动解析</span></div>
+    <div class="ocr-scene-switch" id="ocrSceneSwitch" role="group" aria-label="场景手动切换">
+      <span class="ocr-scene-switch-label">场景</span>
+      <button type="button" class="ocr-scene-chip" data-scene="receipt">商业发票</button>
+      <button type="button" class="ocr-scene-chip" data-scene="twocol">双栏论文</button>
+      <button type="button" class="ocr-scene-chip" data-scene="skew">倾斜名片</button>
+      <button type="button" class="ocr-scene-chip" data-scene="industrial">工业 PCB</button>
+      <button type="button" class="ocr-scene-chip" data-scene="table">表格报表</button>
+      <button type="button" class="ocr-scene-chip" data-scene="cad">CAD工程图纸</button>
+      <button type="button" class="ocr-scene-chip" data-scene="longpage">超长详情/海报</button>
+      <button type="button" class="ocr-scene-chip" data-scene="general">通用文档</button>
+      <button type="button" class="ocr-scene-chip" data-scene="auto">智能</button>
+    </div>
+
+    <div class="ocr-body">
+      <div class="ocr-left">
+        <div class="ocr-left-bar">
+          <div class="ocr-layer-seg">
+            <button type="button" class="ocr-layer-btn active" data-layer="raw">原图</button>
+            <button type="button" class="ocr-layer-btn" data-layer="prob">概率图</button>
+            <button type="button" class="ocr-layer-btn" data-layer="binary">二值图</button>
+          </div>
+          <div class="ocr-zoom-seg">
+            <button type="button" class="icon-btn" id="ocrZoomOut" title="缩小">−</button>
+            <button type="button" class="icon-btn" id="ocrZoomIn" title="放大">+</button>
+          </div>
+          <span class="ocr-meta" id="ocrCanvasMeta"></span>
+        </div>
+        <div class="ocr-viewport" id="ocrViewport"><canvas id="ocrMainCanvas"></canvas></div>
+        <div class="ocr-overlay-opts">
+          <label><input type="checkbox" id="chkOcrPoly"> 原始检测框</label>
+          <label><input type="checkbox" id="chkOcrUnclip" checked> 外扩框</label>
+          <label><input type="checkbox" id="chkOcrOrder" checked> 阅读顺序</label>
+          <label><input type="checkbox" id="chkOcrCols" checked> 分栏线</label>
+          <label><input type="checkbox" id="chkOcrTable" checked> 表格网格</label>
+          <label><input type="checkbox" id="chkOcrCad" checked> CAD 矢量</label>
+        </div>
+      </div>
+
+      <div class="ocr-right">
+        <div class="ocr-quick-head">
+          <span>识别内容快速定位 <b id="ocrQuickCount">0 行</b></span>
+          <div class="ocr-quick-mode-seg">
+            <button type="button" class="ocr-quick-mode active" data-mode="list">条目</button>
+            <button type="button" class="ocr-quick-mode" data-mode="full">全文</button>
+          </div>
+          <input type="search" id="ocrSearch" placeholder="搜索识别文本…" aria-label="搜索识别文本">
+        </div>
+        <div class="ocr-quick-scroll">
+          <div class="ocr-quick-list" id="ocrQuickList"></div>
+          <div class="ocr-quick-full hidden" id="ocrQuickFull"></div>
+        </div>
+
+        <div class="ocr-stage-tabs">
+          <button type="button" class="ocr-stage-tab" data-stage="1">01 检测 <b id="ocrDetStat">0 框</b></button>
+          <button type="button" class="ocr-stage-tab" data-stage="2">02 识别 <b id="ocrRecStat">0/0</b></button>
+          <button type="button" class="ocr-stage-tab" data-stage="3">03 后处理 <b id="ocrPostStat">0 段</b></button>
+        </div>
+        <div class="ocr-stage-panels hidden" id="ocrStagePanels">
+          <div class="ocr-stage-panel" data-stage="1">
+            <div class="ocr-params-grid">
+              <label>长边限制 <b id="ocrValLimit">960</b><input type="range" id="ocrParamLimit" min="320" max="1600" step="32" value="960"></label>
+              <label>二值阈值 <b id="ocrValThresh">0.30</b><input type="range" id="ocrParamThresh" min="0.10" max="0.60" step="0.02" value="0.30"></label>
+              <label>框分数阈值 <b id="ocrValBoxThresh">0.60</b><input type="range" id="ocrParamBoxThresh" min="0.20" max="0.90" step="0.02" value="0.60"></label>
+              <label>外扩系数 <b id="ocrValUnclip">1.50</b><input type="range" id="ocrParamUnclip" min="1.00" max="2.20" step="0.05" value="1.50"></label>
+              <label>NMS IoU <b id="ocrValNms">0.45</b><input type="range" id="ocrParamNms" min="0.10" max="0.90" step="0.05" value="0.45"></label>
+            </div>
+            <label class="ocr-check"><input type="checkbox" id="ocrParamDilation" checked> 3×3 膨胀连通域</label>
+            <label class="ocr-check"><input type="checkbox" id="ocrParamTinyBoost" checked> 小字与底部边缘 2× 增强重检</label>
+            <label class="ocr-check"><input type="checkbox" id="ocrRecursive" checked> 智能自迭代（复用首轮 probMap，零冗余重算）</label>
+          </div>
+          <div class="ocr-stage-panel hidden" data-stage="2">
+            <div class="ocr-inspector">
+              <div class="ocr-inspector-head"><span id="ocrSelBadge">点击画布或列表中的文本框</span><button type="button" id="ocrFlipBoxBtn" class="ocr-flip-btn hidden" title="对竖排或倒置文本框翻转 180° 并重新识别">↻ 翻转重识</button><span id="ocrSelScores"></span></div>
+              <canvas id="ocrSelCrop" class="ocr-sel-crop"></canvas>
+              <div class="ocr-sel-text" id="ocrSelText">—</div>
+              <div class="ocr-char-strip" id="ocrSelChars"></div>
+            </div>
+            <div class="ocr-params-grid">
+              <label>舍弃阈值 <b id="ocrValDrop">0.50</b><input type="range" id="ocrParamDrop" min="0.10" max="0.95" step="0.05" value="0.50"></label>
+              <label>竖排比例 <b id="ocrValVert">1.50</b><input type="range" id="ocrParamVert" min="1.00" max="2.50" step="0.10" value="1.50"></label>
+              <label>CTC 解码 <select id="ocrParamDecoder"><option value="greedy">Greedy</option><option value="beam3">Prefix Beam 3</option><option value="beam5">Prefix Beam 5</option></select></label>
+            </div>
+          </div>
+          <div class="ocr-stage-panel hidden" data-stage="3">
+            <div class="ocr-params-grid ocr-params-2">
+              <label><input type="checkbox" id="ocrOptDeskew" checked> 中位倾斜估算 Deskew</label>
+              <label><input type="checkbox" id="ocrOptXycut" checked> XY-Cut 分栏</label>
+              <label><input type="checkbox" id="ocrOptHyphen" checked> 跨行连字符合并</label>
+              <label><input type="checkbox" id="ocrOptHalfwidth" checked> 全角转半角</label>
+            </div>
+            <div class="ocr-entity-row"><span class="ocr-mini-label">实体抽取</span><div class="ocr-entity-chips" id="ocrEntityChips"></div></div>
+            <div class="ocr-out-tabs">
+              <button type="button" class="ocr-out-tab active" data-out="text">TXT</button>
+              <button type="button" class="ocr-out-tab" data-out="md">Markdown</button>
+              <button type="button" class="ocr-out-tab" data-out="redact">脱敏</button>
+              <button type="button" class="ocr-out-tab" data-out="table">表格</button>
+              <button type="button" class="ocr-out-tab" data-out="csv">CSV</button>
+              <button type="button" class="ocr-out-tab" data-out="json">JSON</button>
+              <button type="button" class="ocr-out-tab" data-out="cad">CAD</button>
+            </div>
+            <div class="ocr-cad-wrap hidden" id="ocrCadWrap"></div>
+            <div class="ocr-table-wrap hidden" id="ocrTableWrap"></div>
+            <pre class="ocr-output" id="ocrOutputPre">(无文本)</pre>
+            <pre class="ocr-log" id="ocrLogBox"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ocr-footer">
+      <label class="ocr-check"><input type="checkbox" id="ocrMergeParas"> 按段落合并为自动换行文本框</label>
+      <div class="ocr-footer-btns">
+        <button type="button" class="text-btn" id="ocrCopyBtn"><svg class="ic"><use href="#i-copy"/></svg> 复制文本</button>
+        <button type="button" class="text-btn" id="ocrDownloadBtn"><svg class="ic"><use href="#i-image"/></svg> 导出 TXT/MD/CSV/JSON</button>
+        <button type="button" class="btn-primary pill" id="ocrOverlayImportBtn" disabled>叠加原生文本图层到画布</button>
+        <button type="button" class="btn-primary pill" id="ocrTableImportBtn" disabled title="将识别出的表格转为原生可编辑表格，并一并导入标题、日期、备注等表格外文字"><svg class="ic"><use href="#i-table"/></svg> 导入表格与外围文字</button>
+        <button type="button" class="btn-primary pill" id="ocrEraseImportBtn" disabled>原图擦字并替换文本</button>
+        <button type="button" class="btn-primary pill" id="ocrCadImportBtn" disabled title="将识别出的 CAD 线 / 虚线 / 斜线 / 矩形 / 圆 / 标注文字完整导入为原生可编辑矢量元素，Ctrl+Shift+G 解组后逐个编辑"><svg class="ic"><use href="#i-dimension"/></svg> 导入 CAD 矢量到画布</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 从画布图片元素中选择（OCR / 二维码等工具共用） -->
+<div id="canvasImagePickerModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="canvasImagePickerModalTitle">
+  <div class="modal-content">
+    <div class="modal-head"><h3 id="canvasImagePickerModalTitle"><svg class="ic"><use href="#i-image"/></svg> 选择画布图片</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="canvasImagePickerModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <p class="hint-text">点击缩略图选择画布图片（若已裁剪则按 crop 区域读取）。</p>
+    <div class="place-image-grid" id="canvasImagePickerGrid"></div>
+    <div class="modal-btns"><button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="canvasImagePickerModal">取消</button></div>
+  </div>
+</div>
+
+<div id="updateBanner" class="update-banner" style="display:none;" role="status">
+  <span>发现新版本，当前编辑不受影响</span>
+  <button type="button" class="btn-primary pill" data-act="applyUpdate">立即更新</button>
+  <button type="button" class="text-btn" data-act="dismissUpdate">稍后</button>
+</div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

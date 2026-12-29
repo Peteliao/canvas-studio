@@ -5,7 +5,7 @@ const read = (path: string): string => readFileSync(new URL(path, import.meta.ur
 
 describe('段落文字工具', () => {
     it('文本工具展开单行与段落两个子工具', () => {
-        const html = read('../index.html');
+        const html = read('../app.html');
         const rail = read('../src/rail.ts');
         expect(html).toContain('id="railTextMenu"');
         expect(rail).toContain("label: '单行文字'");
@@ -14,7 +14,7 @@ describe('段落文字工具', () => {
     });
 
     it('文字工具按钮使用与线条菜单一致的简洁样式', () => {
-        const html = read('../index.html');
+        const html = read('../app.html');
         const rail = read('../src/rail.ts');
         const css = read('../style.css');
         expect(html).toContain('class="rail-menu rail-menu-lines" id="railTextMenu"');

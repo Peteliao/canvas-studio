@@ -30,7 +30,7 @@ describe('选择工具：Alt+拖动复制', () => {
 describe('移动工具已移除', () => {
     it('工具类型 / 工具架 / 快捷键 / 样式中均无移动工具', () => {
         expect(read('../src/types.ts')).not.toContain("'select' | 'pan' | 'move'");
-        const html = read('../index.html');
+        const html = read('../app.html');
         expect(html).not.toContain('railMove');
         expect(html).not.toContain('i-move4');
         const tools = read('../src/tools.ts');
