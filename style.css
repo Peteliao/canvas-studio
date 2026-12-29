@@ -1189,6 +1189,8 @@ select:focus { border-color: var(--primary); }
 /* ==================== 二维码工具工作台（生成 + 图片识码转矢量） ==================== */
 /* 识码弹窗需盖过画布选中浮动工具条（z-index 20001/20002），toast 仍保持在弹窗之上 */
 #qrModal.modal { z-index: 30010; }
+/* 选择画布图片弹窗由二维码工具/OCR 内再唤起，需叠在二维码工具（30010）之上、toast（30020）之下 */
+#canvasImagePickerModal.modal { z-index: 30015; }
 .toast { z-index: 30020; }
 .modal-content.qr-studio-modal { width: 1080px; max-width: 96vw; max-height: 92vh; padding: 16px 18px; gap: 12px; overflow: hidden; }
 .qr-studio-modal .field-input, .qr-studio-modal select, .qr-studio-modal textarea { color: var(--text); font-family: inherit; background: var(--bg-surface-2); }

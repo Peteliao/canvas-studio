@@ -647,6 +647,69 @@ describe('新版算法：圆弧转三次贝塞尔 / S 曲线 / 真镂空徽章 /
         expect(svg).not.toContain('stroke-dasharray');
     });
 
+    it('模糊绿色 4:30 徽章：局部自归一化后外圆不缩水、S 胶囊不顶上限变粗', () => {
+        const size = 120, cx = 60, cy = 60, r = 43, trueStR = r * 0.088;
+        const alpha = new Float32Array(size * size);
+        const sNodes = buildWeChatSNodes(cx, cy, r * 0.28, r * 0.25, 0, 240, false);
+        const segs: [number, number, number, number][] = [];
+        for (let i = 1; i < sNodes.length; i++) {
+            let prev = cubicAt(sNodes[i - 1], sNodes[i], 0);
+            for (let s = 1; s <= 12; s++) {
+                const cur = cubicAt(sNodes[i - 1], sNodes[i], s / 12);
+                segs.push([prev[0], prev[1], cur[0], cur[1]]);
+                prev = cur;
+            }
+        }
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+            const ac = Math.max(0, Math.min(1, r + 0.5 - Math.hypot(x - cx, y - cy)));
+            if (ac <= 0) continue;
+            let minD = Infinity;
+            for (const [x1, y1, x2, y2] of segs) {
+                const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
+                const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / l2)) : 0;
+                minD = Math.min(minD, Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy)));
+            }
+            alpha[y * size + x] = ac * (1 - Math.max(0, Math.min(1, trueStR + 0.5 - minD)));
+        }
+        // 简易高斯模糊（模拟截图模糊）
+        let cur = alpha;
+        for (let pass = 0; pass < 3; pass++) {
+            const tmp = new Float32Array(size * size), nxt = new Float32Array(size * size);
+            for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+                let s = 0, c = 0;
+                for (let dx = -2; dx <= 2; dx++) {
+                    const nx = x + dx; if (nx < 0 || nx >= size) continue;
+                    s += cur[y * size + nx]; c++;
+                }
+                tmp[y * size + x] = s / c;
+            }
+            for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+                let s = 0, c = 0;
+                for (let dy = -2; dy <= 2; dy++) {
+                    const ny = y + dy; if (ny < 0 || ny >= size) continue;
+                    s += tmp[ny * size + x]; c++;
+                }
+                nxt[y * size + x] = s / c;
+            }
+            cur = nxt;
+        }
+        // 按微信绿 #07c160 对白底的相对 RGB 距离构造 field（平台峰值 ≈ 0.682）
+        const greenFieldPeak = Math.hypot(7 - 255, 193 - 255, 96 - 255) / Math.sqrt(3 * 255 * 255);
+        const field = new Float32Array(size * size);
+        const pixels: [number, number][] = [];
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+            const v = cur[y * size + x] * greenFieldPeak;
+            field[y * size + x] = v;
+            if (v >= 0.5) pixels.push([x, y]);
+        }
+        const res = fitMiniProgramOuterBadge(field, size, size, pixels, 0.5, 1, 0, 0, '#07c160', 1);
+        expect(res).not.toBeNull();
+        expect(Math.abs(res!.r - r)).toBeLessThan(1.0);
+        const estStRRatio = (res!.strokeWidth / 2) / res!.r;
+        expect(estStRRatio).toBeGreaterThan(0.075);
+        expect(estStRRatio).toBeLessThan(0.100);
+    });
+
     it('小圆点大间隙太阳码识别：3 个圆定位环 + 弯曲胶囊标志 + v8 超采样纯矢量中心 Logo（圆底/圆点/内图标 path）', () => {
         const px = createTinyDotWxacodePixels('classic');
         const info = analyzePixels(px.data, px.width, px.height);

@@ -151,8 +151,16 @@ export function commitActiveInput(): void {
 }
 export function visibleModalId(): string | null {
     if (dialogState) return 'appDialog';
-    const open = Array.from(document.querySelectorAll<HTMLElement>('.modal')).find(el => el.style.display === 'flex');
-    return open?.id || null;
+    const open = Array.from(document.querySelectorAll<HTMLElement>('.modal')).filter(el => el.style.display === 'flex');
+    if (!open.length) return null;
+    // 叠加弹窗（如二维码工具上再弹出画布图片选择器）按实际层级取最上层，同级取 DOM 靠后者，保证 Esc 关闭的是最上层弹窗
+    const zOf = (el: HTMLElement): number => typeof getComputedStyle === 'function' ? (parseFloat(getComputedStyle(el).zIndex) || 0) : 0;
+    let top = open[0], topZ = zOf(top);
+    for (let i = 1; i < open.length; i++) {
+        const z = zOf(open[i]);
+        if (z >= topZ) { top = open[i]; topZ = z; }
+    }
+    return top.id || null;
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

@@ -3034,6 +3034,66 @@ export interface BadgeFitResult {
     iou: number;
 }
 
+/** 从外圆 72 条射线的 80%→20% 过渡带宽度中位数反推图像模糊标准差 σ（抗邻近黑点离群射线） */
+function estimateBadgeBlurSigma(
+    field: Float32Array, w: number, h: number,
+    cx: number, cy: number, r: number, bgField: number, peakField: number
+): number {
+    const span = peakField - bgField;
+    if (span <= 0.08) return 0;
+    const lvl80 = bgField + 0.80 * span;
+    const lvl20 = bgField + 0.20 * span;
+    const maxOff = Math.max(4, Math.min(10, r * 0.22));
+    const r0 = Math.max(r * 0.72, r - maxOff);
+    const deltas: number[] = [];
+    for (let k = 0; k < 72; k++) {
+        const ang = (k / 72) * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+        let r80 = -1, r20 = -1;
+        let prevR = r0, prevV = sampleBilinear(field, w, h, cx + ca * r0, cy + sa * r0);
+        for (let rr = r0 + 0.2; rr <= r + maxOff; rr += 0.2) {
+            const v = sampleBilinear(field, w, h, cx + ca * rr, cy + sa * rr);
+            if (r80 < 0 && prevV >= lvl80 && v < lvl80) {
+                r80 = prevR + 0.2 * (prevV - lvl80) / Math.max(1e-6, prevV - v);
+            }
+            if (r80 >= 0 && r20 < 0 && prevV >= lvl20 && v < lvl20) {
+                r20 = prevR + 0.2 * (prevV - lvl20) / Math.max(1e-6, prevV - v);
+                break;
+            }
+            prevR = rr; prevV = v;
+        }
+        if (r80 >= 0 && r20 > r80) deltas.push(r20 - r80);
+    }
+    if (deltas.length < 24) return 0;
+    deltas.sort((a, b) => a - b);
+    // 2 * sqrt(2) * erfinv(0.6) ≈ 1.6832
+    return deltas[deltas.length >> 1] / 1.6832;
+}
+
+/** 可分离高斯模糊（零填充，适合徽章内部 S 曲线软掩码） */
+function blurMaskSeparable(
+    src: Float32Array, tmp: Float32Array, dst: Float32Array,
+    bw: number, bh: number, kernel: Float32Array, kRad: number
+): void {
+    for (let y = 0; y < bh; y++) {
+        const row = y * bw;
+        for (let x = 0; x < bw; x++) {
+            let s = 0;
+            const k0 = Math.max(-kRad, -x), k1 = Math.min(kRad, bw - 1 - x);
+            for (let k = k0; k <= k1; k++) s += src[row + x + k] * kernel[k + kRad];
+            tmp[row + x] = s;
+        }
+    }
+    for (let y = 0; y < bh; y++) {
+        const k0 = Math.max(-kRad, -y), k1 = Math.min(kRad, bh - 1 - y);
+        const row = y * bw;
+        for (let x = 0; x < bw; x++) {
+            let s = 0;
+            for (let k = k0; k <= k1; k++) s += tmp[(y + k) * bw + x] * kernel[k + kRad];
+            dst[row + x] = s;
+        }
+    }
+}
+
 /**
  * 小程序 4:30 方向圆形徽章拟合：
  * 72 射线由外向内 Kåsa 圆拟合完美外圆 → 内部白色 S 镂空泛洪隔离 → 两阶段坐标下降搜索最优 C¹ 双圆弧 S 曲线 →
@@ -3079,27 +3139,102 @@ export function fitMiniProgramOuterBadge(
     const holeRatio = holeArea / Math.max(1, filledArea);
     if (holeArea < 12 || holeRatio < 0.06 || holeRatio > 0.62) return null;
 
+    // 局部自归一化：彩色徽章（如微信绿 #07c160）的全局 field 峰值仅约 0.67–0.69，
+    // 直接用全局 thresh=0.50 会实际切在 72%–75% 处，导致外圆缩小、白洞 S 胶囊显著变粗
+    const badgeVals: number[] = [];
+    for (const [px, py] of pixels) {
+        if (px >= 0 && px < w && py >= 0 && py < h) badgeVals.push(field[py * w + px]);
+    }
+    badgeVals.sort((a, b) => a - b);
+    const peakField = badgeVals.length ? badgeVals[Math.min(badgeVals.length - 1, Math.floor(badgeVals.length * 0.90))] : 1;
+    const bgVals: number[] = [];
+    const bgPad = 4;
+    for (let y = Math.max(0, y0 - bgPad); y <= Math.min(h - 1, y1 + bgPad); y++) {
+        for (let x = Math.max(0, x0 - bgPad); x <= Math.min(w - 1, x1 + bgPad); x++) {
+            const lx = x - x0 + pad, ly = y - y0 + pad;
+            const inPad = lx >= 0 && lx < pw && ly >= 0 && ly < ph;
+            if ((!inPad || ext[ly * pw + lx]) && field[y * w + x] < thresh) bgVals.push(field[y * w + x]);
+        }
+    }
+    bgVals.sort((a, b) => a - b);
+    const bgField = bgVals.length >= 16
+        ? Math.min(peakField * 0.25, bgVals[Math.floor(bgVals.length * 0.20)])
+        : 0;
+    const localThresh = Math.max(bgField + 0.08, Math.min(thresh, bgField + (peakField - bgField) * thresh));
+    const renorm = peakField > bgField + 0.08 && localThresh < thresh - 0.02;
+
+    if (renorm) {
+        // 严格在已封闭的 !ext 内重切孔洞，避免与外部黑色码点连通泄漏
+        const refinedHole = new Uint8Array(bw * bh);
+        let rArea = 0, rHx = 0, rHy = 0;
+        for (let y = 0; y < bh; y++) {
+            const fy = y0 + y;
+            for (let x = 0; x < bw; x++) {
+                if (!ext[(y + pad) * pw + (x + pad)] && field[fy * w + (x0 + x)] < localThresh) {
+                    refinedHole[y * bw + x] = 1;
+                    rArea++; rHx += x; rHy += y;
+                }
+            }
+        }
+        if (rArea >= 12 && rArea / Math.max(1, filledArea) <= 0.65) {
+            holeBin.set(refinedHole);
+            holeArea = rArea; hxSum = rHx; hySum = rHy;
+        }
+    }
+
     const cx0 = x0 + bw * 0.5, cy0 = y0 + bh * 0.5;
     const rOuterSearch = Math.max(bw, bh) * 0.58, rInnerStop = Math.min(bw, bh) * 0.28;
+    const maxGrow = Math.max(3.5, Math.max(bw, bh) * 0.08);
     const edgePts: { x: number; y: number }[] = [];
     const N = 72;
     for (let k = 0; k < N; k++) {
         const ang = (k / N) * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+        let rHit = -1;
         for (let r = rOuterSearch; r >= rInnerStop; r -= 0.3) {
-            const rx = cx0 + ca * r, ry = cy0 + sa * r;
-            if (sampleBilinear(field, w, h, rx, ry) >= thresh) { edgePts.push({ x: rx, y: ry }); break; }
+            if (sampleBilinear(field, w, h, cx0 + ca * r, cy0 + sa * r) >= thresh) { rHit = r; break; }
         }
+        if (rHit < 0) continue;
+        if (renorm) {
+            // 从全局阈值边沿继续向外步进至 localThresh，遇邻近更暗黑码点时立即停止
+            let rg = rHit;
+            let prevV = sampleBilinear(field, w, h, cx0 + ca * rg, cy0 + sa * rg);
+            while (rg + 0.25 <= rHit + maxGrow) {
+                const v = sampleBilinear(field, w, h, cx0 + ca * (rg + 0.25), cy0 + sa * (rg + 0.25));
+                if (v < localThresh) {
+                    const frac = (prevV - localThresh) / Math.max(1e-6, prevV - v);
+                    rg += 0.25 * Math.max(0, Math.min(1, frac));
+                    break;
+                }
+                if (v > peakField * 1.12 && v > prevV + 0.02) break;
+                prevV = v;
+                rg += 0.25;
+            }
+            rHit = rg;
+        }
+        edgePts.push({ x: cx0 + ca * rHit, y: cy0 + sa * rHit });
     }
     if (edgePts.length < 36) return null;
-    const fit = fitCircleLeastSquares(edgePts);
-    if (!fit) return null;
+    const fit0 = fitCircleLeastSquares(edgePts);
+    if (!fit0) return null;
+    let fit = fit0;
+    let checkPts = edgePts;
+    if (renorm) {
+        const radii = edgePts.map(p => Math.hypot(p.x - fit0.cx, p.y - fit0.cy));
+        const medR = median(radii, fit0.r);
+        const tol = Math.max(1.5, medR * 0.06);
+        const inliers = edgePts.filter((_, i) => Math.abs(radii[i] - medR) <= tol);
+        if (inliers.length >= 36) {
+            fit = fitCircleLeastSquares(inliers) || fit0;
+            checkPts = inliers;
+        }
+    }
     let err2 = 0, rMin = Infinity, rMax = 0;
-    for (const p of edgePts) {
+    for (const p of checkPts) {
         const rr = Math.hypot(p.x - fit.cx, p.y - fit.cy), dr = rr - fit.r;
         err2 += dr * dr;
         if (rr < rMin) rMin = rr; if (rr > rMax) rMax = rr;
     }
-    const rmsRel = Math.sqrt(err2 / edgePts.length) / Math.max(1, fit.r);
+    const rmsRel = Math.sqrt(err2 / checkPts.length) / Math.max(1, fit.r);
     if (rmsRel > 0.068 || rMax / Math.max(1, rMin) > 1.28) return null;
 
     const lcx = hxSum / holeArea, lcy = hySum / holeArea;
@@ -3158,7 +3293,7 @@ export function fitMiniProgramOuterBadge(
     const bAng = best.ang, bR = best.rA, bHs = best.hs, bMir = best.mirrorX;
     for (const dDeg of [-8, -4, 0, 4, 8]) {
         const ang = bAng + (dDeg * Math.PI) / 180;
-        for (const rA of [bR * 0.88, bR * 0.95, bR * 1.02, bR * 1.09]) {
+        for (const rA of [bR * 0.88, bR * 0.94, bR, bR * 1.06, bR * 1.12]) {
             for (const hs of [bHs * 0.82, bHs * 0.92, bHs, bHs * 1.12, bHs * 1.22]) {
                 for (const sw of [205, 220, 232, 242, 252, 265]) {
                     const ious = scoreWeChatSMaskBatch(holeBin, bw, bh, fitCx, fitCy, rA, hs, stCands, ang, sw, bMir, 1);
@@ -3206,6 +3341,132 @@ export function fitMiniProgramOuterBadge(
             const sw = clampSw(best.sw + d);
             const iou = scoreWeChatSMask(holeBin, bw, bh, fitCx, fitCy, best.rA, best.hs, best.stR, best.ang, sw, bMir, 1);
             if (iou > best.iou) best = { ...best, iou, sw };
+        }
+    }
+
+    // 阶段 4：模糊感知连续场精修，消除二维高斯模糊造成的圆头端点回缩（清晰图 σ < 0.70 自动跳过）
+    if (best.iou >= 0.62) {
+        const sigmaEst = estimateBadgeBlurSigma(field, w, h, fit.cx, fit.cy, fit.r, bgField, peakField);
+        const fieldSpan = peakField - bgField;
+        if (sigmaEst >= 0.70 && fieldSpan > 0.08) {
+            const sig = Math.min(4.0, sigmaEst);
+            const kRad = Math.max(1, Math.ceil(sig * 2.4));
+            const kernel = new Float32Array(kRad * 2 + 1);
+            let kSum = 0;
+            for (let i = -kRad; i <= kRad; i++) {
+                const kv = Math.exp(-(i * i) / (2 * sig * sig));
+                kernel[i + kRad] = kv; kSum += kv;
+            }
+            for (let i = 0; i < kernel.length; i++) kernel[i] /= kSum;
+
+            const nPix = bw * bh;
+            const normWhite = new Float32Array(nPix);
+            const maskIdx: number[] = [];
+            const rLim = fit.r * 0.85;
+            for (let y = 0; y < bh; y++) {
+                const fy = y0 + y;
+                for (let x = 0; x < bw; x++) {
+                    const idx = y * bw + x;
+                    const v = 1 - (field[fy * w + (x0 + x)] - bgField) / fieldSpan;
+                    normWhite[idx] = v < 0 ? 0 : v > 1 ? 1 : v;
+                    if (Math.hypot(x - fitCx, y - fitCy) < rLim) maskIdx.push(idx);
+                }
+            }
+            if (maskIdx.length >= 16) {
+                const pred = new Float32Array(nPix);
+                const tmp = new Float32Array(nPix);
+                const blurred = new Float32Array(nPix);
+                const evalMse = (rA: number, hs: number, stR: number, ang: number, sw: number): number => {
+                    const ca = Math.cos(ang), sa = Math.sin(ang);
+                    const sxSign = bMir ? -1 : 1;
+                    const rad = sw * Math.PI / 180;
+                    const cRad = Math.cos(rad), sRad = Math.sin(rad), wideSweep = rad >= Math.PI;
+                    const endUx = rA * Math.cos(Math.PI + rad), endUy = rA * Math.sin(Math.PI + rad);
+                    const endLx = rA * Math.cos(rad), endLy = rA * Math.sin(rad);
+                    for (let y = 0; y < bh; y++) {
+                        const dy = y - fitCy, row = y * bw;
+                        for (let x = 0; x < bw; x++) {
+                            const dx = x - fitCx;
+                            const lx = (dx * ca + dy * sa) * sxSign;
+                            const ly = -dx * sa + dy * ca;
+                            const cly = Math.max(-hs, Math.min(hs, ly));
+                            let minD2 = lx * lx + (ly - cly) * (ly - cly);
+
+                            const udx = lx - rA, udy = ly + hs;
+                            const uIn = wideSweep ? (udy <= 0 || -cRad * udy + sRad * udx < 0) : (udy <= 0 && -cRad * udy + sRad * udx <= 0);
+                            if (uIn) {
+                                const d = Math.hypot(udx, udy) - rA;
+                                if (d * d < minD2) minD2 = d * d;
+                            } else {
+                                const e1 = (udx + rA) * (udx + rA) + udy * udy;
+                                const eu = udx - endUx, ev = udy - endUy;
+                                const d2 = Math.min(e1, eu * eu + ev * ev);
+                                if (d2 < minD2) minD2 = d2;
+                            }
+
+                            const ldx = lx + rA, ldy = ly - hs;
+                            const lIn = wideSweep ? (ldy >= 0 || cRad * ldy - sRad * ldx < 0) : (ldy >= 0 && cRad * ldy - sRad * ldx <= 0);
+                            if (lIn) {
+                                const d = Math.hypot(ldx, ldy) - rA;
+                                if (d * d < minD2) minD2 = d * d;
+                            } else {
+                                const e1 = (ldx - rA) * (ldx - rA) + ldy * ldy;
+                                const elx = ldx - endLx, ely = ldy - endLy;
+                                const d2 = Math.min(e1, elx * elx + ely * ely);
+                                if (d2 < minD2) minD2 = d2;
+                            }
+
+                            const a = 0.5 + (stR - Math.sqrt(minD2));
+                            pred[row + x] = a < 0 ? 0 : a > 1 ? 1 : a;
+                        }
+                    }
+                    blurMaskSeparable(pred, tmp, blurred, bw, bh, kernel, kRad);
+                    let sse = 0;
+                    for (let i = 0; i < maskIdx.length; i++) {
+                        const idx = maskIdx[i];
+                        const diff = blurred[idx] - normWhite[idx];
+                        sse += diff * diff;
+                    }
+                    return sse / maskIdx.length;
+                };
+
+                let { ang, rA, hs, sw, stR } = best;
+                const initE = evalMse(rA, hs, stR, ang, sw);
+                let bestE = initE;
+                for (const frac of [1, 0.5, 0.25]) {
+                    const swSteps = frac === 1
+                        ? [-12, -8, -4, 4, 8, 12, 16, 20, 24]
+                        : [-6 * frac, -3 * frac, 3 * frac, 6 * frac];
+                    for (const ds of swSteps) {
+                        const v = clampSw(sw + ds);
+                        const e = evalMse(rA, hs, stR, ang, v);
+                        if (e < bestE) { bestE = e; sw = v; }
+                    }
+                    for (const da of [-3 * frac, -1.5 * frac, 1.5 * frac, 3 * frac]) {
+                        const v = ang + (da * Math.PI) / 180;
+                        const e = evalMse(rA, hs, stR, v, sw);
+                        if (e < bestE) { bestE = e; ang = v; }
+                    }
+                    for (const dr of [-fit.r * 0.02 * frac, fit.r * 0.02 * frac]) {
+                        const v = clampR(rA + dr);
+                        const e = evalMse(v, hs, stR, ang, sw);
+                        if (e < bestE) { bestE = e; rA = v; }
+                    }
+                    for (const dh of [-fit.r * 0.02 * frac, fit.r * 0.02 * frac]) {
+                        const v = clampHs(hs + dh);
+                        const e = evalMse(rA, v, stR, ang, sw);
+                        if (e < bestE) { bestE = e; hs = v; }
+                    }
+                    for (const dt of [-fit.r * 0.008 * frac, fit.r * 0.008 * frac]) {
+                        const v = clampSt(stR + dt);
+                        const e = evalMse(rA, hs, v, ang, sw);
+                        if (e < bestE) { bestE = e; stR = v; }
+                    }
+                }
+                if (bestE < initE * 0.99) {
+                    best = { ...best, ang, rA, hs, sw, stR };
+                }
+            }
         }
     }
     }
