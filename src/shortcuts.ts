@@ -11,6 +11,7 @@ import { groupSelected, ungroupSelected, expandGroupIds } from './layerlist';
 import { toggleSetting, toggleMeasureType } from './theme';
 import { newProject } from './projects';
 import { showShortcuts } from './actions';
+import { openPrintModal } from './print';
 import { setTool, togglePreview } from './tools';
 import { finishPen, cancelPen, renderPenDraft } from './interaction';
 import { cancelDimensionDraw, commitDimensionDraft, dimensionRequiredPoints } from './dimension';
@@ -120,12 +121,20 @@ function runCommand(id: string, e: KeyboardEvent): boolean {
         case 'toolTransparency': setTool('transparency'); return true;
         case 'insertRect': addShape('rect'); return true;
         case 'showShortcuts': showShortcuts(); return true;
+        case 'print': openPrintModal(); return true;
         default: return false;
     }
 }
 
 export function bindHotkeys(): void {
     document.addEventListener('keydown', e => {
+        // 打印：阻止浏览器直接打印整个编辑器壳层，改为打开打印设置与预览弹窗
+        const modKey = e.ctrlKey || e.metaKey;
+        if (modKey && !e.altKey && (e.code === 'KeyP' || e.key.toLowerCase() === 'p')) {
+            e.preventDefault();
+            if (!e.repeat) openPrintModal();
+            return;
+        }
         const modalId = visibleModalId();
         if (modalId) {
             if (e.key === 'Escape') {

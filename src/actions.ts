@@ -23,7 +23,7 @@ import { initNumberWheel } from './number-wheel';
 import { addShape, toggleLock, duplicateSelected, centerOnCanvas, deleteSelected, resetPivot, resizeCanvasSize, setCanvasSizePx, updateGeo, updatePivotInput, toggleExportVisibility, convertSelectedToCurve } from './elements';
 import { updateTextStyle, updateTextAlign, updateTextSizeMode } from './richtext';
 import { exportConfig, exportProjectPackage, importConfig, resetToDefault } from './project';
-import { showExportModal, doExport, exportBoundsFor, renderModelToCanvas, canvasToBlob } from './exporter';
+import { showExportModal, doExport, exportBoundsFor, renderModelToCanvas, canvasToBlob, renderVectorPdf } from './exporter';
 import { buildSVG, buildPDF } from './vector-export';
 import { exportInkPadding, padExportBounds, rasterExportScale } from './export-bounds';
 import { closeModal, cropConfirm, replaceImage, handleCropFile, setCropRatio } from './cropper';
@@ -77,6 +77,7 @@ import {
     setGalleryMatchCanvas, setGalleryGroupAfter, setGalleryQrText, importGalleryTemplate
 } from './templates';
 import { openFontManager, importCustomFont, removeCustomFont } from './fonts';
+import { openPrintModal, doPrint, schedulePreview } from './print';
 
 type ActionFn = (arg?: string, node?: HTMLElement, e?: Event) => void;
 
@@ -167,6 +168,8 @@ export const ACTIONS: Record<string, ActionFn> = {
     importConfig: () => importConfig(),
     showExportModal: () => showExportModal(),
     doExport: () => { void doExport(); },
+    showPrintModal: () => openPrintModal(),
+    doPrint: () => { void doPrint(); },
     resetToDefault: () => { void resetToDefault(); },
     closeModal: arg => closeModal(arg!),
     cropConfirm: () => cropConfirm(),
@@ -352,6 +355,10 @@ export async function batchExport(name: string, format: string, transparent: boo
             if (format === 'svg') {
                 const svg = buildSVG({ bounds, elements: [el], transparent });
                 await emit(`${base}.svg`, new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+            } else if (format === 'pdf' && ($opt<HTMLSelectElement>('exportPdfTextMode')?.value || 'text') !== 'image') {
+                const mode = $opt<HTMLSelectElement>('exportPdfTextMode')?.value === 'outline' ? 'outline' : 'text';
+                const { blob } = await renderVectorPdf([{ bounds, elements: [el], background: null }], { textMode: mode, title: base });
+                await emit(`${base}.pdf`, blob);
             } else {
                 const c = await renderModelToCanvas(rasterExportScale(bounds, exportScaleMult), {
                     transparent: transparent && format !== 'jpeg' && format !== 'pdf',
@@ -402,12 +409,16 @@ export function updateExportSummary(): void {
     if(documentOption) documentOption.disabled = fmt !== 'pdf';
     if(fmt!=='pdf'&&scope==='document') { $<HTMLSelectElement>('exportScope').value='canvas'; scope='canvas'; }
     const scopeLabel = ({ canvas: '整个画布', selection: '仅选中元素', batch: '按图层批量', document: `全部 ${state.model.pages?.length || 1} 个页面` } as Record<string, string>)[scope];
+    const pdfMode = $opt<HTMLSelectElement>('exportPdfTextMode')?.value || 'text';
+    const pdfModeRow = $opt('exportPdfModeRow');
+    if (pdfModeRow) pdfModeRow.style.display = (fmt === 'pdf' && scope !== 'batch') ? 'flex' : 'none';
+    const pdfModeLabel = pdfMode === 'outline' ? '纯矢量轮廓（文字转曲）' : pdfMode === 'image' ? '高清图像' : '矢量文字（可复制）';
     if (scope === 'document' && fmt==='pdf') {
-        s.textContent=`将导出 PDF · ${scopeLabel} · 每页按页面尺寸输出`;
+        s.textContent=`将导出 PDF · ${scopeLabel} · 每页按页面尺寸输出${pdfMode === 'image' ? '' : ` · ${pdfModeLabel}`}`;
     } else if (scope === 'batch') {
         s.textContent = `将按图层批量导出 ${fmtLabel}${zipEnabled() ? '（ZIP 打包）' : ''} · 每图层 ${exportScaleMult}x`;
     } else {
-        s.textContent = b ? `将导出 ${fmtLabel} · ${scopeLabel} · 内容尺寸 ${Math.round(b.w)}×${Math.round(b.h)}` : '请先选中要导出的元素';
+        s.textContent = b ? `将导出 ${fmtLabel} · ${scopeLabel} · 内容尺寸 ${Math.round(b.w)}×${Math.round(b.h)}${fmt === 'pdf' && pdfMode !== 'image' ? ` · ${pdfModeLabel}` : ''}` : '请先选中要导出的元素';
     }
     if (hint) hint.textContent = scope === 'batch'
         ? (zipEnabled() ? '所有图层将打包为一个 ZIP 下载' : '未打包时将依次下载多个文件，请允许浏览器多文件下载')
@@ -419,6 +430,7 @@ export function updateExportSummary(): void {
     $<HTMLInputElement>('exportTransparent').disabled = (fmt === 'jpeg' || fmt === 'pdf');
     const wInput = $<HTMLInputElement>('exportW');
     if (fmt === 'svg') { wInput.disabled = true; s.textContent += '（矢量，宽度固定为内容尺寸）'; }
+    else if (fmt === 'pdf' && pdfMode !== 'image' && scope !== 'batch') { wInput.disabled = true; s.textContent += '（矢量页面按内容尺寸 1:1 输出，宽度不生效）'; }
     else if (scope === 'batch') { wInput.disabled = true; }
     else wInput.disabled = false;
 }
@@ -628,6 +640,16 @@ export function bindDelegates(): void {
         curveStrokeGradPosX: () => updateCurveStroke(),
         curveStrokeGradPosY: () => updateCurveStroke(),
         exportFormat: () => updateExportSummary(),
+        exportPdfTextMode: () => updateExportSummary(),
+        printRange: () => schedulePreview(),
+        printPaper: () => schedulePreview(),
+        printOrientation: () => schedulePreview(),
+        printFit: () => schedulePreview(),
+        printNup: () => schedulePreview(),
+        printMargin: () => schedulePreview(),
+        printCropMarks: () => schedulePreview(),
+        printBackground: () => schedulePreview(),
+        printGrayscale: () => schedulePreview(),
         exportScope: () => updateExportSummary(),
         exportQuality: () => { $('exportQualityVal').textContent = $<HTMLInputElement>('exportQuality').value; updateExportSummary(); },
         exportTransparent: () => updateExportSummary(),
@@ -689,7 +711,7 @@ export function bindDelegates(): void {
     $('appDialogInput').addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); dialogOk(); }
     });
-    ['cropModal', 'placeImageModal', 'exportModal', 'appDialog', 'shortcutsModal', 'selftestModal', 'aboutModal', 'textInventoryModal',
+    ['cropModal', 'placeImageModal', 'exportModal', 'printModal', 'appDialog', 'shortcutsModal', 'selftestModal', 'aboutModal', 'textInventoryModal',
         'arrayModal', 'divideModal', 'qrModal', 'iconLibraryModal', 'templateLibraryModal', 'fontManagerModal', 'ocrModal'].forEach(id => {
         $(id).addEventListener('pointerdown', e => {
             if ((e.target as Element).id === id) {

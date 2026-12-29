@@ -60,7 +60,7 @@ describe('官网落地页（index.html）：SEO 与 GEO', () => {
         const app = graph.find(node => node['@type'] === 'WebApplication')!;
         expect(app.name).toBe('Canvas Studio');
         expect(app.url).toBe(`${SITE}app.html`);
-        expect(app.softwareVersion).toBe('2.6.0');
+        expect(app.softwareVersion).toBe('2.8.0');
         expect(app.applicationCategory).toBe('DesignApplication');
         expect((app.offers as { price: string }).price).toBe('0');
         expect(app.isAccessibleForFree).toBe(true);
@@ -89,7 +89,7 @@ describe('官网落地页（index.html）：SEO 与 GEO', () => {
         expect(html).toContain('PRODUCT SNAPSHOT');
         expect(html).toContain('Canvas Studio 是什么？');
         expect(html).toContain('GPL-3.0-only');
-        expect(html).toContain('v2.6.0');
+        expect(html).toContain('v2.8.0');
         expect(html).toContain('PP-OCRv6');
         expect(html).toContain('71 套可编辑模板');
         expect(html).toContain('500 个图层');

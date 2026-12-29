@@ -4,7 +4,7 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Canvas Studio — 免费开源的离线设计编辑器｜浏览器矢量绘图 · PSD · OCR</title>
-<meta name="description" content="Canvas Studio 是一款免费开源的离线设计编辑器，在浏览器里完成矢量绘图、PSD/PSB 导入、原生表格、CAD 尺寸标注、矢量二维码与 PP-OCRv6 离线文字识别，支持导出 PNG / JPEG / WebP / SVG / PDF。无需安装、无需注册，作品只保存在本机。"/>
+<meta name="description" content="Canvas Studio 是一款免费开源的离线设计编辑器，在浏览器里完成矢量绘图、PSD/PSB 导入、原生表格、CAD 尺寸标注、矢量二维码与 PP-OCRv6 离线文字识别，支持导出 PNG / JPEG / WebP / SVG / 真矢量 PDF 与 Ctrl+P 打印。无需安装、无需注册，作品只保存在本机。"/>
 <meta name="keywords" content="Canvas Studio,离线设计编辑器,浏览器设计工具,在线PS,矢量绘图,PSD在线打开,PSD导入,OCR离线识别,PP-OCRv6,二维码生成,CAD尺寸标注,免费开源,海报制作,SVG编辑器,PDF导出"/>
 <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1"/>
 <meta name="author" content="Peteliao"/>
@@ -25,7 +25,7 @@
 <meta property="og:site_name" content="Canvas Studio"/>
 <meta property="og:locale" content="zh_CN"/>
 <meta property="og:title" content="Canvas Studio — 免费开源的离线设计编辑器"/>
-<meta property="og:description" content="浏览器里的离线设计编辑器：矢量绘图、PSD 导入、CAD 标注、矢量二维码与 PP-OCRv6 离线 OCR，支持导出 PNG / SVG / PDF。免费开源，数据只保存在本机。"/>
+<meta property="og:description" content="浏览器里的离线设计编辑器：矢量绘图、PSD 导入、CAD 标注、矢量二维码与 PP-OCRv6 离线 OCR，支持导出 PNG / SVG / 可复制文字的真矢量 PDF 与打印。免费开源，数据只保存在本机。"/>
 <meta property="og:url" content="https://peteliao.github.io/canvas-studio/"/>
 <meta property="og:image" content="https://peteliao.github.io/canvas-studio/og-image.png"/>
 <meta property="og:image:type" content="image/png"/>
@@ -58,12 +58,12 @@
       "@id": "https://peteliao.github.io/canvas-studio/#app",
       "name": "Canvas Studio",
       "url": "https://peteliao.github.io/canvas-studio/app.html",
-      "description": "Canvas Studio 是一款运行在浏览器里的离线设计编辑器，集成矢量绘图、钢笔节点编辑、文字排版、PSD/PSB 导入、原生表格、CAD 尺寸标注、矢量二维码与条码、模板库及 PP-OCRv6 离线 OCR 工作台，可导出 PNG、JPEG、WebP、SVG 与 PDF。",
+      "description": "Canvas Studio 是一款运行在浏览器里的离线设计编辑器，集成矢量绘图、钢笔节点编辑、文字排版、PSD/PSB 导入、原生表格、CAD 尺寸标注、矢量二维码与条码、模板库及 PP-OCRv6 离线 OCR 工作台，可导出 PNG、JPEG、WebP、SVG 与可复制文字的真矢量 PDF，并支持 Ctrl+P 专业打印。",
       "applicationCategory": "DesignApplication",
       "applicationSubCategory": "矢量图形与图像编辑器",
       "operatingSystem": "Web（现代浏览器）",
       "browserRequirements": "需要支持 ES2020、WebAssembly、IndexedDB 与 Canvas 2D 的现代浏览器，推荐最新版 Chrome 或 Edge",
-      "softwareVersion": "2.6.0",
+      "softwareVersion": "2.8.0",
       "dateModified": "2026-12-29",
       "inLanguage": "zh-CN",
       "isAccessibleForFree": true,
@@ -80,7 +80,7 @@
         "71 套可编辑模板与 40 个内置图标",
         "PP-OCRv6 离线 OCR：50 种语言、表格识别、CAD 矢量化与原地擦字替换",
         "多页面项目、版本快照与 .canvas / .cstudio / .zip 项目包",
-        "导出 PNG / JPEG / WebP / SVG / PDF，宽度 16–16000 px",
+        "导出 PNG / JPEG / WebP / SVG / 真矢量 PDF（可复制文字、转曲或高清图像），支持 Ctrl+P 打印与分页拼版",
         "PWA 离线使用，数据保存在浏览器本地 IndexedDB"
       ],
       "screenshot": "https://peteliao.github.io/canvas-studio/screenshot-editor.webp",
@@ -227,7 +227,7 @@ window.CANVAS_ANALYTICS = {
 <section class="hero" aria-labelledby="hero-title">
   <div class="container hero-grid">
     <div class="hero-copy">
-      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>v2.6.0<span class="sep">·</span>免费开源<span class="sep">·</span>离线可用</p>
+      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>v2.8.0<span class="sep">·</span>免费开源<span class="sep">·</span>离线可用</p>
       <h1 id="hero-title">浏览器里的<br/><span class="hl">离线设计编辑器</span></h1>
       <p class="lead">Canvas Studio 把<strong>矢量绘图、PSD 导入、排版、CAD 标注、二维码与离线 OCR</strong>装进一个网页：无需安装、无需注册，作品只保存在你的设备上，断网也能继续编辑。</p>
       <div class="hero-cta">
@@ -285,7 +285,7 @@ window.CANVAS_ANALYTICS = {
       <p>Canvas Studio 是一款<strong>运行在浏览器里的离线设计编辑器</strong>，把矢量绘图、图片处理、排版、CAD 标注、二维码与离线 OCR 放进同一个页面。它没有后端服务：打开网页即可开始，作品保存在你自己的浏览器里。</p>
       <p>它适合需要快速完成海报、社媒图、电商图、工程标注图，或把扫描件、发票、表格、CAD 图纸转成可编辑内容的用户；也适合内网、机房、断网等无法依赖云端工具的场景。</p>
       <p>项目使用 TypeScript 严格模式编写，基于 Vite 构建，源码以 GPL-3.0-only 协议开源。</p>
-      <p class="snapshot-note">最后更新：<time datetime="2026-12-29">2026-12-29</time> · 对应版本 v2.6.0</p>
+      <p class="snapshot-note">最后更新：<time datetime="2026-12-29">2026-12-29</time> · 对应版本 v2.8.0</p>
     </div>
     <div data-reveal>
       <table class="fact-table">
@@ -296,7 +296,7 @@ window.CANVAS_ANALYTICS = {
           <tr><th scope="row">运行方式</th><td>纯前端单页应用，无需后端；首次联网加载后可离线使用（PWA）</td></tr>
           <tr><th scope="row">数据存储</th><td>浏览器本地 IndexedDB / localStorage，设计文件不上传服务器</td></tr>
           <tr><th scope="row">价格与授权</th><td>免费使用，无订阅；<a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GPL-3.0-only</a> 开源</td></tr>
-          <tr><th scope="row">当前版本</th><td>v2.6.0（<time datetime="2026-12-29">2026-12-29</time>）</td></tr>
+          <tr><th scope="row">当前版本</th><td>v2.8.0（<time datetime="2026-12-29">2026-12-29</time>）</td></tr>
           <tr><th scope="row">导入格式</th><td>PNG / JPEG / WebP / GIF / SVG / PSD / PSB；字体 TTF / OTF / WOFF / WOFF2；项目 .canvas / .cstudio / .zip</td></tr>
           <tr><th scope="row">导出格式</th><td>PNG / JPEG / WebP / SVG / PDF；表格 CSV；OCR 文本 TXT / Markdown / JSON 与 CAD DXF</td></tr>
           <tr><th scope="row">浏览器要求</th><td>支持 ES2020、WebAssembly、IndexedDB 与 Canvas 2D 的现代浏览器，推荐最新版 Chrome / Edge</td></tr>
@@ -397,7 +397,7 @@ window.CANVAS_ANALYTICS = {
           <li>21 套成品海报 + 50 套原生矢量模板，支持配色切换与收藏</li>
           <li>多页面、版本快照、自动保存、跨页查找替换与文字汇总</li>
           <li>.canvas / .cstudio / .zip 项目包，保存全部页面与图片资源</li>
-          <li>导出 PNG / JPEG / WebP / SVG / PDF，宽度 16–16000 px，支持透明背景</li>
+          <li>导出 PNG / JPEG / WebP / SVG / 真矢量 PDF，宽度 16–16000 px，支持透明背景；PDF 可嵌入思源字体子集实现文字划选复制，或转曲防缺字；Ctrl+P 提供纸张/分页/拼版/裁剪角线打印预览</li>
         </ul>
         <div class="card-tags"><span>71 套模板</span><span>多页面</span><span>项目包</span><span>SVG / PDF 导出</span></div>
       </article>
@@ -635,7 +635,7 @@ window.CANVAS_ANALYTICS = {
         <div class="cta-copy">
           <h2 id="cta-title">现在就开始，不用安装任何东西</h2>
           <p>打开浏览器就能用的离线设计工具：矢量绘图、PSD 导入、CAD 标注、二维码与离线 OCR 一次配齐。</p>
-          <div class="cta-meta"><span>v2.6.0</span><span>免费开源</span><span>数据只保存在本机</span></div>
+          <div class="cta-meta"><span>v2.8.0</span><span>免费开源</span><span>数据只保存在本机</span></div>
         </div>
         <div class="cta-actions">
           <a class="btn btn-dark btn-lg" href="./app.html" data-cta="bottom">立即打开编辑器</a>
@@ -684,7 +684,7 @@ window.CANVAS_ANALYTICS = {
       <div class="footer-col">
         <h3>关于</h3>
         <ul>
-          <li>版本 v2.6.0</li>
+          <li>版本 v2.8.0</li>
           <li>更新于 <time datetime="2026-12-29">2026-12-29</time></li>
           <li><a href="https://github.com/Peteliao" target="_blank" rel="noopener noreferrer">作者 Peteliao</a></li>
           <li><a href="#top">返回顶部 ↑</a></li>

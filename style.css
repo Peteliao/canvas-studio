@@ -1695,3 +1695,41 @@ select:focus { border-color: var(--primary); }
 .dim-menu-items { display: flex; flex-direction: column; gap: 4px; }
 .dim-menu-item { justify-content: flex-start; gap: 8px; white-space: nowrap; font-size: 12px; }
 .dim-menu-item.active { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-ring); }
+
+/* ===== PDF 文字处理模式 ===== */
+#exportPdfModeRow .hint-text { margin: 0; line-height: 1.55; }
+
+/* ===== 打印设置与预览 ===== */
+.modal-content.print-modal-content { width: 1000px; max-width: 96vw; padding: 16px 18px; gap: 12px; overflow: hidden; }
+.print-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; height: min(64vh, 620px); min-height: 360px; }
+.print-preview-pane { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; background: var(--bg-stage); border: 1px solid var(--border); border-radius: 12px; padding: 12px; overflow: hidden; }
+.print-preview { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 4px; }
+.print-preview.print-grayscale { filter: grayscale(1) contrast(1.04); }
+.print-preview-sheet { position: relative; flex: none; background: #fff; box-shadow: 0 6px 20px rgba(18, 26, 48, .16); border-radius: 2px; overflow: hidden; }
+.print-preview-cell { position: absolute; }
+.print-preview-cell svg { display: block; width: 100%; height: 100%; }
+.print-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.print-preview-info { font-size: 11px; line-height: 1.6; color: var(--text-2); white-space: pre-line; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; }
+.print-preview-info.has-warning { color: var(--warn); }
+.print-settings-pane { overflow-y: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.print-group-title { font-size: 11px; font-weight: 700; color: var(--text-3); letter-spacing: .04em; margin: 8px 0 2px; padding-bottom: 4px; border-bottom: 1px dashed var(--border); }
+.print-group-title:first-child { margin-top: 0; }
+.print-settings-pane .control-row { margin-bottom: 2px; }
+@media (max-width: 860px) {
+  .print-layout { grid-template-columns: 1fr; height: auto; max-height: 70vh; overflow-y: auto; }
+  .print-preview-pane { min-height: 300px; max-height: 44vh; }
+}
+
+/* ===== 打印载体：@media print 只保留 #printRoot 的矢量页面 ===== */
+#printRoot { display: none; }
+@media print {
+  html, body { margin: 0 !important; padding: 0 !important; width: auto !important; height: auto !important; overflow: visible !important; background: #fff !important; }
+  body > *:not(#printRoot) { display: none !important; }
+  #printRoot { display: block !important; }
+  #printRoot .print-sheet { position: relative; overflow: hidden; margin: 0; padding: 0; background: #fff; break-after: page; page-break-after: always; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  #printRoot .print-sheet:last-child { break-after: auto; page-break-after: auto; }
+  #printRoot .print-cell { position: absolute; overflow: hidden; }
+  #printRoot .print-cell svg { display: block; width: 100%; height: 100%; }
+  #printRoot .print-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #printRoot.print-grayscale { filter: grayscale(1) contrast(1.04); }
+}

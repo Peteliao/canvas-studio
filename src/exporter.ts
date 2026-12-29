@@ -1,16 +1,20 @@
 import { EXPORT_BLEND, MAX_EXPORT_PIXELS } from './constants';
 import { state } from './state';
-import { $, clamp, downloadBlob, finite, loadImage, toast } from './utils';
+import { $, $opt, clamp, downloadBlob, finite, loadImage, toast } from './utils';
 import { curveFillOn, curveStrokeOn, selectedEls, sortedElements } from './model';
 import { canvasGradient, fillStops, hexToRgba, lineHeightFor, wavyDashSpec, wavyGeom } from './style';
 import { capShaftInset, drawCurveCaps, drawLineCaps, lineCapPaint } from './linecaps';
-import { canvasTextWidth, repairTextFit, measureTextDom, textInkFit } from './render';
-import { textLineBaseline, textLineHeight, normalizeRunText, underlineSegments } from './text-baseline';
+import { canvasTextWidth, repairTextFit, measureTextDom, textInkFit, textMeasureCtx } from './render';
+import { textLineBaseline, textLineHeight, underlineSegments } from './text-baseline';
 import { getAABB } from './geometry';
 import { shapePath } from './boolean';
-import { buildPDF, buildSVG } from './vector-export';
+import { buildSVG } from './vector-export';
 import { lightBlurPx } from './light-blur';
-import { buildPDFDocument } from './pdf-core';
+import { buildPDFDocument, zlibStore } from './pdf-core';
+import type { PdfRasterImage } from './pdf-core';
+import { buildVectorPdfBlob } from './pdf-vector';
+import type { PdfRasterRequest, PdfScenePage, PdfTextMetrics, PdfTextMode } from './pdf-vector';
+import { createPdfFontProvider, pdfFontFallbacks, preloadPdfFonts } from './pdf-fonts';
 import { batchExport, updateExportSummary } from './actions';
 import { exportInkPadding, padExportBounds, rasterExportScale, unionExportBounds } from './export-bounds';
 import { svgAssetURL } from './svg-edit';
@@ -24,7 +28,7 @@ import { dimensionDrawCanvas } from './dimension-render';
 import type { TableCellRect } from './table-core';
 import { tableCellTextLayout } from './render';
 import type { ExportBounds } from './export-bounds';
-import type { CanvasElement, Fill, TextLine, TextRun, TextStyle } from './types';
+import type { CanvasElement, Fill, TextRun, TextStyle } from './types';
 export interface ExportOpts {
     transparent?: boolean;
     elements?: CanvasElement[];
@@ -51,56 +55,8 @@ export function fontForRun(run: TextRun, t: TextStyle): string {
     return `${run.italic ? 'italic ' : ''}${run.bold ? 700 : t.fontWeight} ${t.fontSize}px ${t.fontFamily}`;
 }
 
-/* 排版原子：CJK 逐字可断行，西文按单词，空白独立成原子 */
-const TEXT_ATOM_RE = /([⺀-﫿！-｠、-〿])|([^\s⺀-﫿！-｠、-〿]+)|(\s+)/g;
-
-/** 贪心换行排版：编辑器自动尺寸与 PNG/SVG 导出共用同一套行模型
- *  paraStart 标记段落首行（用于段间距与首行缩进） */
-export function layoutText(el: CanvasElement, maxW: number, measure: (run: TextRun, text: string) => number): TextLine[] {
-    const lines: TextLine[] = [[]];
-    lines[0].paraStart = true;
-    let cur = 0;
-    const newline = (forced?: boolean) => {
-        if (forced) lines[lines.length - 1].forcedEnd = true;
-        const next: TextLine = [];
-        next.paraStart = !!forced;
-        lines.push(next);
-        cur = 0;
-    };
-    const cap = (): number => Math.max(1, maxW - (lines[lines.length - 1].paraStart ? el.text!.indent : 0));
-    const spacing = el.text!.letterSpacing;
-    el.text!.runs.forEach((run, ri) => {
-        const isLast = ri === el.text!.runs.length - 1;
-        normalizeRunText(run.text, isLast).split('\n').forEach((part, pi) => {
-            if (pi > 0) newline(true);
-            if (!part) return;
-            (part.match(TEXT_ATOM_RE) || []).forEach(atom => {
-                const w = measure(run, atom);
-                // token 宽度不再包含末字右侧字间距；行内相邻 token 之间仍保留 1× letterSpacing
-                let gap = cur > 0 ? spacing : 0;
-                if (cur + gap + w > cap() + 0.5 && cur > 0) {
-                    newline();
-                    if (/^\s+$/.test(atom)) return;
-                    gap = 0;
-                }
-                if (w > cap()) {
-                    for (const ch of atom) {
-                        const cw = measure(run, ch);
-                        const chGap = cur > 0 ? spacing : 0;
-                        if (cur + chGap + cw > cap() + 0.5 && cur > 0) newline();
-                        const placedGap = cur > 0 ? spacing : 0;
-                        lines[lines.length - 1].push({ run, text: ch, w: cw });
-                        cur += placedGap + cw;
-                    }
-                    return;
-                }
-                lines[lines.length - 1].push({ run, text: atom, w });
-                cur += gap + w;
-            });
-        });
-    });
-    return lines;
-}
+import { layoutText } from './text-layout';
+export { layoutText } from './text-layout';
 
 type TextPaintMode = 'fill' | 'stroke' | 'mask';
 
@@ -617,6 +573,109 @@ export function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: 
     });
 }
 
+function makePdfTextMetrics(): PdfTextMetrics {
+    const ctx = textMeasureCtx();
+    return {
+        width(run, style, text) { return canvasTextWidth(ctx, style, run, text); },
+        fontBox(style, run) {
+            ctx.font = fontForRun(run, style);
+            const m = ctx.measureText('中文Hg');
+            return {
+                ascent: m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || style.fontSize * 0.85,
+                descent: m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || style.fontSize * 0.15
+            };
+        },
+        inkAscent(run, style, text) {
+            ctx.font = fontForRun(run, style);
+            return ctx.measureText(text).actualBoundingBoxAscent || 0;
+        },
+        inkDescent(run, style, text) {
+            ctx.font = fontForRun(run, style);
+            return ctx.measureText(text).actualBoundingBoxDescent || 0;
+        }
+    };
+}
+
+async function deflateBytes(data: Uint8Array): Promise<Uint8Array> {
+    if (typeof CompressionStream !== 'undefined') {
+        try {
+            const stream = new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'));
+            return new Uint8Array(await new Response(stream).arrayBuffer());
+        } catch { /* 回退 stored zlib */ }
+    }
+    return zlibStore(data);
+}
+
+/** 局部光栅兜底：按元素包围盒以高 DPI 绘制并压缩为 PDF 图像（RGB + 可选 SMask） */
+async function rasterizeElementForPdf(req: PdfRasterRequest): Promise<PdfRasterImage | null> {
+    const { element: el, rect, dpi } = req;
+    let scale = dpi / 96;
+    scale = Math.min(scale, 4096 / Math.max(1, rect.w), 4096 / Math.max(1, rect.h), Math.sqrt(6_000_000 / Math.max(1, rect.w * rect.h)));
+    if (!(scale > 0.1)) scale = 0.1;
+    const cw = Math.max(1, Math.ceil(rect.w * scale));
+    const ch = Math.max(1, Math.ceil(rect.h * scale));
+    const c = document.createElement('canvas');
+    c.width = cw; c.height = ch;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.__exportScale = scale;
+    ctx.setTransform(scale, 0, 0, scale, -rect.x * scale, -rect.y * scale);
+    try {
+        await drawExportElement(ctx, el, 0, 0);
+    } catch (err) {
+        console.warn('PDF 局部光栅化失败：', (err as Error).message);
+        return null;
+    }
+    let img: ImageData;
+    try { img = ctx.getImageData(0, 0, cw, ch); } catch { return null; }
+    const src = img.data;
+    const n = cw * ch;
+    const rgb = new Uint8Array(n * 3);
+    const alpha = new Uint8Array(n);
+    let hasAlpha = false;
+    for (let i = 0, p = 0, a = 0; i < n; i++, p += 3, a += 4) {
+        rgb[p] = src[a]; rgb[p + 1] = src[a + 1]; rgb[p + 2] = src[a + 2];
+        const av = src[a + 3];
+        alpha[i] = av;
+        if (av < 255) hasAlpha = true;
+    }
+    const data = await deflateBytes(rgb);
+    const smask = hasAlpha ? await deflateBytes(alpha) : undefined;
+    return { width: cw, height: ch, format: 'raw', data, smask };
+}
+
+export interface VectorPdfResult { blob: Blob; fallbacks: string[]; }
+
+/** 构建真矢量混合 PDF：字体按需预加载、局部光栅兜底、回退字体提示 */
+export async function renderVectorPdf(pages: PdfScenePage[], opts?: { textMode?: PdfTextMode; title?: string }): Promise<VectorPdfResult> {
+    if (typeof document.fonts !== 'undefined' && document.fonts.ready) await document.fonts.ready;
+    const all = pages.flatMap(p => p.elements);
+    repairTextFit(all);
+    await preloadPdfFonts(all);
+    const fallbacks = pdfFontFallbacks(all);
+    const blob = await buildVectorPdfBlob({
+        pages,
+        textMode: opts?.textMode === 'outline' ? 'outline' : 'text',
+        metrics: makePdfTextMetrics(),
+        fonts: createPdfFontProvider(),
+        rasterize: rasterizeElementForPdf,
+        assets: state.assets,
+        dpi: 300,
+        title: opts?.title,
+        creator: 'Canvas Studio'
+    });
+    return { blob, fallbacks };
+}
+
+function pdfTextModeOf(): PdfTextMode | 'image' {
+    const v = $opt<HTMLSelectElement>('exportPdfTextMode')?.value || 'text';
+    return v === 'outline' || v === 'image' ? v : 'text';
+}
+
+function pdfModeLabel(mode: PdfTextMode | 'image'): string {
+    return mode === 'outline' ? '纯矢量轮廓 · 文字已转曲' : mode === 'image' ? '高清图像模式' : '矢量文字 · 可复制';
+}
+
 export function doExport(): Promise<void> {
     return runBusy(doExportInternal);
 }
@@ -629,6 +688,7 @@ async function doExportInternal(): Promise<void> {
     const format = $<HTMLSelectElement>('exportFormat').value;
     const scope = $<HTMLSelectElement>('exportScope').value;
     const transparent = $<HTMLInputElement>('exportTransparent').checked;
+    const pdfTextMode = pdfTextModeOf();
     const quality = clamp(finite($<HTMLInputElement>('exportQuality').value, 92), 10, 100) / 100;
     const name = ($<HTMLInputElement>('exportName').value || 'design').trim().replace(/[\\/:*?"<>|]/g, '_');
     const btn = document.querySelector<HTMLButtonElement>('[data-act="doExport"]');
@@ -639,6 +699,18 @@ async function doExportInternal(): Promise<void> {
             syncActivePageToModel(state.model);
             const pages=state.model.pages || [];
             if(!pages.length) throw new Error('文档中没有可导出的页面');
+            if (pdfTextMode !== 'image') {
+                const scenePages: PdfScenePage[] = pages.map(page => ({
+                    bounds: { x: 0, y: 0, w: page.canvas.w, h: page.canvas.h },
+                    elements: sortedPageElements(page),
+                    background: page.canvas.background
+                }));
+                const { blob, fallbacks } = await renderVectorPdf(scenePages, { textMode: pdfTextMode, title: name });
+                downloadBlob(blob, name + '.pdf');
+                toast(`已导出 PDF（${pages.length} 页 · ${pdfModeLabel(pdfTextMode)}${fallbacks.length ? ' · 字体回退：' + fallbacks.join('、') : ''}）`, 'success');
+                $('exportModal').style.display = 'none';
+                return;
+            }
             const pdfPages=[];
             for(const page of pages){
                 const w=exportW,h=Math.max(1,Math.round(exportW*page.canvas.h/page.canvas.w));
@@ -651,7 +723,7 @@ async function doExportInternal(): Promise<void> {
                 pdfPages.push({jpegDataURL:final.toDataURL('image/jpeg',quality),w,h});
             }
             downloadBlob(buildPDFDocument(pdfPages),name+'.pdf');
-            toast(`已导出 PDF（${pages.length} 页）`,'success');$('exportModal').style.display='none';return;
+            toast(`已导出 PDF（${pages.length} 页 · ${pdfModeLabel('image')}）`,'success');$('exportModal').style.display='none';return;
         }
         if (typeof document.fonts !== 'undefined' && document.fonts.ready) await document.fonts.ready;
         const elements = exportElementsFor(scope);
@@ -663,6 +735,11 @@ async function doExportInternal(): Promise<void> {
             const svg = buildSVG({ bounds, elements, transparent });
             downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), name + '.svg');
             toast(`已导出 SVG（${Math.round(bounds.w)}×${Math.round(bounds.h)}）`, 'success');
+        } else if (format === 'pdf' && pdfTextMode !== 'image') {
+            const background = state.model.canvas.background && state.model.canvas.background.enabled ? state.model.canvas.background : null;
+            const { blob, fallbacks } = await renderVectorPdf([{ bounds, elements, background }], { textMode: pdfTextMode, title: name });
+            downloadBlob(blob, name + '.pdf');
+            toast(`已导出 PDF（${Math.round(bounds.w)}×${Math.round(bounds.h)} · ${pdfModeLabel(pdfTextMode)}${fallbacks.length ? ' · 字体回退：' + fallbacks.join('、') : ''}）`, 'success');
         } else {
             const targetH = Math.max(1, Math.round(exportW * bounds.h / bounds.w));
             const targetPixels = exportW * targetH;
@@ -679,9 +756,9 @@ async function doExportInternal(): Promise<void> {
             ctx.drawImage(large, 0, 0, exportW, targetH);
             if (format === 'pdf') {
                 const jpeg = final.toDataURL('image/jpeg', quality);
-                const pdf = buildPDF(jpeg, exportW, targetH);
-                downloadBlob(new Blob([pdf], { type: 'application/pdf' }), name + '.pdf');
-                toast(`已导出 PDF（${exportW}×${targetH}）`, 'success');
+                const pdf = buildPDFDocument([{ jpegDataURL: jpeg, w: exportW, h: targetH }]);
+                downloadBlob(pdf, name + '.pdf');
+                toast(`已导出 PDF（${exportW}×${targetH} · ${pdfModeLabel('image')}）`, 'success');
             } else {
                 const mime = format === 'jpeg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
                 let blob = await canvasToBlob(final, mime, quality);

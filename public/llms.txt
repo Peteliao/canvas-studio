@@ -8,7 +8,7 @@
 - 官网：https://peteliao.github.io/canvas-studio/
 - 在线编辑器：https://peteliao.github.io/canvas-studio/app.html
 - 源码仓库：https://github.com/Peteliao/canvas-studio
-- 当前版本：v2.6.0（2026-12-29）
+- 当前版本：v2.8.0（2026-12-29）
 - 开源许可：GPL-3.0-only
 - 价格：免费，无订阅、无广告
 - 运行方式：纯前端单页应用（TypeScript + Vite + PWA），首次联网加载后可离线使用
@@ -25,6 +25,7 @@
 - 二维码与条码：矢量二维码（L/M/Q/H 纠错、中心 Logo、圆角/圆点码点、渐变色）；识别常规码、太阳码与 EAN-13/8、UPC-A、Code 128/39、ITF-14、Codabar 条码并转为矢量。
 - 模板与图标：71 套可编辑模板（21 套成品海报 + 50 套原生矢量模板）、40 个单色图标。
 - PP-OCRv6 离线 OCR：检测 → 识别 → 后处理三段式流水线在浏览器内由 ONNX Runtime Web 推理（WebGPU 优先、WASM 兜底）；Tiny 1.5M（49 种语言）、Small 7.7M（50 种语言）、Medium 34.5M（50 种语言）三档模型；支持表格识别、CAD 工程图矢量化（DXF/SVG 导出）、原地擦字替换，结果可导出 TXT/Markdown/CSV/JSON 或回写画布。
+- 真矢量 PDF 与打印：PDF 导出采用原生矢量路径 + 真字体子集嵌入（Type0/CIDFontType2 + ToUnicode，汉字/英文/符号可划选复制，仅高斯模糊等特效局部 300 DPI 光栅兜底）；支持「可复制矢量文字 / 纯矢量轮廓转曲 / 高清图像」三模式；Ctrl+P 打开打印设置与预览，支持 A4/A3/A5/B5/Letter/匹配画布、自动方向、适应/实寸/铺满、长画布分页、1/2/4-up 拼版、印刷裁剪角线与灰度省墨。
 - 项目管理与导出：多页面、版本快照、自动保存、跨页查找替换；.canvas / .cstudio / .zip 项目包；导出 PNG、JPEG、WebP、SVG、PDF，宽度 16–16000 px。
 
 ## 常见问题

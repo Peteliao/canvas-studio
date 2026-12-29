@@ -51,7 +51,7 @@ describe('文本框不再自动撑得过大', () => {
         expect(richtext).toContain("replace(/\\u200B/g, '')");
         expect(read('../style.css')).toContain('.canvas-element.text-auto-wh');
         expect(read('../src/render.ts')).toContain('normalizeRunText(run.text, isLast)');
-        expect(read('../src/exporter.ts')).toContain('normalizeRunText(run.text, isLast)');
+        expect(read('../src/text-layout.ts')).toContain('normalizeRunText(run.text, isLast)');
     });
 });
 

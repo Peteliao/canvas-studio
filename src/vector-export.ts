@@ -14,6 +14,8 @@ import { svgAssetURL } from './svg-edit';
 import { transparencyMaskStops, supportsTransparency, lightArcMaskPaths } from './transparency';
 import { clipMaskIdSet, clipPathD, clipPointsForTarget } from './clip-mask';
 export { buildPDF, buildPDFDocument } from './pdf-core';
+export { buildVectorPDF, buildVectorPdfBlob, buildVectorPdfBytes } from './pdf-vector';
+export type { PdfFontMatch, PdfFontProvider, PdfRasterRequest, PdfScenePage, PdfTextMetrics, PdfTextMode, PdfVectorDocOptions } from './pdf-vector';
 import { imageFitOf } from './image-fit';
 import { computeTableLayout, tableDashArray } from './table-core';
 import { dimensionSvgMarkup } from './dimension-render';

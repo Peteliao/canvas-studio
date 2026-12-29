@@ -6,8 +6,9 @@ Canvas Studio 是一个运行在浏览器里的画布编辑器：无需联网，
 
 **官网：<https://peteliao.github.io/canvas-studio/>** · **在线编辑器：<https://peteliao.github.io/canvas-studio/app.html>** —— 打开即用，无需下载安装。
 
-**当前版本：2.6.0**（2026-12-29）
+**当前版本：2.8.0**（2026-12-29）
 
+- **真矢量 PDF 与专业打印（v2.8.0）**：PDF 导出告别整页光栅，改为分层混合真矢量输出——矩形、圆、多边形、贝塞尔曲线（含 `evenodd` 孔洞）、14 种箭头端点线条、原生表格网格、CAD 标注与线性/径向渐变均写为 PDF 原生矢量路径；普通文字、表格文字、旋转/倾斜文字与纯色描边文字以真文本对象输出，并嵌入纯 TypeScript 实现的 TrueType 子集字体（`/FontFile2`、`/CIDFontType2`、`/W`、`/CIDToGIDMap` 与 `/ToUnicode CMap`），在 Chrome / WPS / Acrobat 中可准确划选复制汉字、英文与符号；仅高斯模糊/光照/投影、非 normal 混合、位图与复杂渐变文字按元素包围盒 300 DPI 局部光栅兜底，其余保持矢量清晰。导出弹窗提供「可复制矢量文字（推荐）/ 纯矢量轮廓（转曲）/ 高清图像模式」三模式；随包内置思源黑体 / 思源宋体 Regular+Bold 静态 TTF（OFL-1.1），自定义 `.ttf` 直接子集嵌入，系统字体与 WOFF2 设计字体按黑/宋风格回退并提示。新增 `Ctrl/⌘+P` 打印设置与实时预览弹窗：整张画布 / 仅选中物件 / 长画布纵向分页，A4 / A3 / A5 / B5 / Letter / 匹配画布，自动/纵向/横向，适应纸张 / 100% 实寸 / 铺满画布，1/2/4-up 拼版、印刷裁剪角线、0/5/10mm 边距、背景色与黑白省墨灰度；`@media print` 构建专用 `#printRoot` 矢量 SVG 与动态 `@page`，系统「另存为 PDF」同样保持印刷级清晰度。
 - **PP-OCRv6 离线 OCR 工作台**：纯前端三段式识别（检测 → 识别 → 后处理），Tiny / Small / Medium 三档 ONNX 模型 + 智能档位路由，支持任意图片上传、画布选区识别、混合版面自动解析、表格识别、CAD 工程图矢量化（DXF / SVG 导出）、原地擦字替换与实体抽取；打开网页即后台自动下载并缓存 Tiny / Small 常用档位，Tiny 缓存完成后在浏览器空闲时静默预热 Worker 与 Tiny 会话，打开弹窗零等待直出；点击其他档位按需下载对应模型，大模型支持分片下载与 SHA-256 校验，也可挂载本地模型。Small / Medium 采用 FP16 权重优化版（保留 FP32 IO 与敏感层，体积减半），推理引擎为 WebGPU 优先 + WASM 自动兜底，自动拒绝 SwiftShader / WARP 等软件适配器，并支持 WebGPU 尺寸分桶与手动强制 WASM。表格识别升级：线检测支持 1px 浅灰细线（亮度 238~251）与分段竖线，并查集按分隔线段还原 `rowSpan` / `colSpan` 合并单元格（跨行照片框、通栏标题、空网格），单元格采样灰底、按首行特征推断表头；修复多行段落字号按整段高度放大导致的巨型文字遮挡；表格外文字按独立 OCR 框还原并与表格统一等比缩放；无线表支持单图多表格区块交错输出。
 - **原生表格**：悬停 8×8 网格快速插入，4 种风格预设，单元格编辑、合并 / 拆分、增删行列、拖拽调整行列宽高，支持 Excel / CSV / Markdown 粘贴建表与 CSV 导出。
 - **CAD 尺寸标注**：线性 / 对齐 / 角度 / 半径 / 直径 / 引线六种标注，支持单位与图纸比例尺、智能捕捉、端点关联绑定（物件移动后标注自动跟随）。
@@ -25,7 +26,7 @@ Canvas Studio 是一个运行在浏览器里的画布编辑器：无需联网，
 - 稳定性：百分号编码的 SVG 资源（二维码、图标）可直接进入内容寻址资产库；描边对齐高亮与剪切蒙版内容层正确共存。
 - 本地存储根治（v2.5.1）：自动保存与项目列表全部迁至 IndexedDB v5（旧 `localStorage` 存档启动时校验并无损迁移），`localStorage` 仅留轻量偏好；图片以原生 Blob 内容寻址存储并兼容旧 Base64 资产；孤儿资产 GC（保护其他项目、版本快照与内存撤销栈）、历史重复项目清理与 `-poster` / OCR 分档缓存释放集成于「项目 → 存储空间管理」面板，存储不足时给出分类占用诊断并静默申请持久存储优先级。
 
-验证：`npm test`（113 个测试文件 / 810 项）与 `npm run build` 均通过，Biome lint 无 error（仅存量测试 3 条未使用导入 warning）。
+验证：`npm test`（115 个测试文件 / 829 项）与 `npm run build` 均通过，Biome lint 无 error（仅存量测试 3 条未使用导入 warning）；无头 Chrome 实测导出 PDF 中文/英文/表格可提取且字形矢量，`--print-to-pdf` 验证 A4 横向矢量印刷页无工具栏残留。
 
 ## 快速开始
 
@@ -222,8 +223,8 @@ npm run lint      # Biome 静态检查（仅 lint，不做全量格式化）
 
 ### 导出
 
-- 格式：PNG（无损 / 透明）/ JPEG / WebP / SVG（矢量）/ PDF（单页或文档全部页面）
-- 范围：整个画布 / 仅选中元素 / 按图层批量导出
+- 格式：PNG（无损 / 透明）/ JPEG / WebP / SVG（矢量）/ PDF（真矢量混合，支持文字可复制 / 转曲 / 高清图像三模式；单页或文档全部页面）
+- 范围：整个画布 / 仅选中元素 / 按图层批量导出；「文件」菜单与导出弹窗均可进入 `Ctrl/⌘+P` 打印设置与预览
 - 自定义宽度（16–16000 px）、JPEG / WebP 质量、透明背景；填充不透明度与渐变在 PNG / SVG 导出中与画布一致
 - 浏览器不支持 WebP 时自动回退 PNG
 
@@ -322,8 +323,14 @@ npm run lint      # Biome 静态检查（仅 lint，不做全量格式化）
 │   ├── interaction.ts# 指针交互：拖拽 / 缩放 / 旋转 / 钢笔 / 节点
 │   ├── snappoints.ts # 捕捉点生成与最近点吸附
 │   ├── imageimport.ts# 图片解码与 PSD / PSB 合成图导入
-│   ├── exporter.ts   # PNG / JPEG / WebP / PDF 画布导出
-│   ├── vector-export.ts # SVG 矢量导出与 PDF 封装
+│   ├── exporter.ts   # PNG / JPEG / WebP / 真矢量 PDF 导出调度与局部光栅兜底
+│   ├── vector-export.ts # SVG 矢量导出与 PDF 入口
+│   ├── pdf-core.ts   # PDF 对象流与 Type0/CIDFontType2 子集字体嵌入
+│   ├── ttf.ts        # TrueType sfnt/glyf 解析、子集化与字形轮廓提取
+│   ├── pdf-vector.ts # 分层混合真矢量 PDF 渲染器
+│   ├── pdf-fonts.ts  # 内置思源 TTF 按需加载与字体风格回退
+│   ├── print-core.ts # 打印分页、纸张方向、缩放与裁剪角线纯计算
+│   ├── print.ts      # 打印设置预览弹窗与 @media print 矢量载体
 │   ├── rail.ts       # 左侧工具架分组与二级弹出菜单
 │   ├── linked.ts     # 关联副本的样式 / 尺寸同步
 │   ├── ocr.ts / ocr-core.ts / ocr-worker.ts / ocr-cad-core.ts / ocr-model-chunks.ts

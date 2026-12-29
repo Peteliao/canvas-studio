@@ -159,6 +159,7 @@
   <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6" height="6" rx=".8"/><rect x="14.5" y="3.5" width="6" height="6" rx=".8"/><rect x="3.5" y="14.5" width="6" height="6" rx=".8"/><path d="M14.5 14.5h2.5v2.5h-2.5zM18 18h2.5v2.5H18zM14.5 20.5h1.5M20.5 14.5v1.5"/></symbol>
   <symbol id="i-library" viewBox="0 0 24 24"><circle cx="7" cy="7" r="3"/><path d="M14 4h6v6h-6z"/><path d="M7 14l3.5 6h-7z"/><path d="M14.5 14.5h6v6h-6z" stroke-dasharray="2 2"/></symbol>
   <symbol id="i-template" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9h17M9.5 9v11.5"/></symbol>
+  <symbol id="i-printer" viewBox="0 0 24 24"><path d="M7 9V4h10v5"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M7 14h10v6H7z"/><circle cx="17" cy="12" r=".8" fill="currentColor" stroke="none"/></symbol>
 </svg>
 
 <div class="app-shell">
@@ -168,7 +169,7 @@
     <div class="brand">
       <span class="brand-mark"><svg class="ic"><use href="#i-sparkle"/></svg></span>
       <span class="brand-name">Canvas <b>Studio</b></span>
-      <span class="brand-version">v2.6.0</span>
+      <span class="brand-version">v2.8.0</span>
     </div>
 
     <nav class="menubar" aria-label="主菜单">
@@ -182,6 +183,7 @@
           <button type="button" data-act="importConfig"><svg class="ic"><use href="#i-upload"/></svg>载入项目 / 项目包</button>
           <div class="menu-sep"></div>
           <button type="button" data-act="showExportModal"><svg class="ic"><use href="#i-download"/></svg>导出</button>
+          <button type="button" data-act="showPrintModal"><svg class="ic"><use href="#i-printer"/></svg>打印… <kbd>Ctrl+P</kbd></button>
           <button type="button" data-act="createVersion"><svg class="ic"><use href="#i-snapshot"/></svg>创建版本快照</button>
           <div class="menu-sep"></div>
           <button type="button" data-act="resetToDefault" class="danger"><svg class="ic"><use href="#i-refresh"/></svg>恢复默认设置</button>
@@ -1538,6 +1540,16 @@
         <option value="batch">按图层批量导出</option>
       </select>
     </div>
+    <div id="exportPdfModeRow" style="display:none; flex-direction:column; gap:6px;">
+      <div class="control-row" style="margin-bottom:0;"><label class="control-label wide" for="exportPdfTextMode">PDF 文字</label>
+        <select id="exportPdfTextMode" class="field-input" aria-label="PDF 文字处理模式">
+          <option value="text">可复制矢量文字（推荐）</option>
+          <option value="outline">纯矢量轮廓（转曲）</option>
+          <option value="image">高清图像模式</option>
+        </select>
+      </div>
+      <p class="hint-text" id="exportPdfHint">可复制矢量文字：嵌入 TTF 字体子集（思源黑体 / 思源宋体），系统字体与 WOFF2 设计字体按黑/宋风格智能回退并提示；转曲模式将字形转为矢量曲线路径，适合发印刷厂防缺字；高清图像模式沿用整页光栅兜底。</p>
+    </div>
     <div class="control-row" id="exportQualityRow" style="display:none;"><label class="control-label wide">质量</label><input type="range" id="exportQuality" min="10" max="100" value="92" class="field-input"><span class="value-tag" id="exportQualityVal">92</span></div>
     <label class="switch-row"><input type="checkbox" id="exportTransparent"><span>透明背景（仅 PNG / WebP / SVG）</span></label>
     <label class="switch-row" id="exportZipRow" style="display:none;"><input type="checkbox" id="exportZip" checked><span>打包为 ZIP（推荐，避免多文件下载被浏览器拦截）</span></label>
@@ -1545,8 +1557,84 @@
     <div class="modal-btns">
       <span class="hint-text" id="exportHint"></span>
       <div class="btn-cluster">
+        <button type="button" class="btn-secondary pill" data-act="showPrintModal" title="打开打印设置与预览 (Ctrl+P)"><svg class="ic"><use href="#i-printer"/></svg> 打印…</button>
         <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="exportModal">取消</button>
         <button type="button" class="btn-primary pill" data-act="doExport"><svg class="ic"><use href="#i-download"/></svg> 导出</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- 打印设置与预览 -->
+<div id="printModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="printModalTitle">
+  <div class="modal-content print-modal-content">
+    <div class="modal-head"><h3 id="printModalTitle"><svg class="ic"><use href="#i-printer"/></svg> 打印设置与预览</h3><button type="button" class="icon-btn" data-act="closeModal" data-arg="printModal" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <div class="print-layout">
+      <div class="print-preview-pane">
+        <div class="print-preview" id="printPreview" aria-label="打印预览"></div>
+        <div class="print-preview-info" id="printPreviewInfo"></div>
+      </div>
+      <div class="print-settings-pane">
+        <div class="print-group-title">打印范围</div>
+        <div class="control-row"><label class="control-label wide" for="printRange">范围</label>
+          <select id="printRange" class="field-input" aria-label="打印范围">
+            <option value="canvas">整张画布</option>
+            <option value="selection">仅选中物件</option>
+            <option value="long">长画布按纸张比例自动纵向分页</option>
+          </select>
+        </div>
+        <div class="print-group-title">纸张与方向</div>
+        <div class="control-row"><label class="control-label wide" for="printPaper">纸张</label>
+          <select id="printPaper" class="field-input" aria-label="纸张">
+            <option value="a4">A4 (210 × 297 mm)</option>
+            <option value="a3">A3 (297 × 420 mm)</option>
+            <option value="a5">A5 (148 × 210 mm)</option>
+            <option value="b5">B5 (176 × 250 mm)</option>
+            <option value="letter">Letter (215.9 × 279.4 mm)</option>
+            <option value="canvas">匹配画布尺寸</option>
+          </select>
+        </div>
+        <div class="control-row"><label class="control-label wide" for="printOrientation">方向</label>
+          <select id="printOrientation" class="field-input" aria-label="方向">
+            <option value="auto">自动适配</option>
+            <option value="portrait">纵向</option>
+            <option value="landscape">横向</option>
+          </select>
+        </div>
+        <div class="print-group-title">缩放与拼版</div>
+        <div class="control-row"><label class="control-label wide" for="printFit">缩放</label>
+          <select id="printFit" class="field-input" aria-label="缩放">
+            <option value="fit">适应纸张</option>
+            <option value="actual">100% 实寸</option>
+            <option value="fill">铺满画布（裁切超出）</option>
+          </select>
+        </div>
+        <div class="control-row"><label class="control-label wide" for="printNup">拼版</label>
+          <select id="printNup" class="field-input" aria-label="拼版">
+            <option value="1">1 页 / 张</option>
+            <option value="2">2-up（一页两拼）</option>
+            <option value="4">4-up（一页四拼）</option>
+          </select>
+        </div>
+        <label class="switch-row"><input type="checkbox" id="printCropMarks"><span>印刷裁剪角线</span></label>
+        <div class="print-group-title">边距与色彩</div>
+        <div class="control-row"><label class="control-label wide" for="printMargin">边距</label>
+          <select id="printMargin" class="field-input" aria-label="边距">
+            <option value="none">无边距 (0 mm)</option>
+            <option value="narrow">窄边距 (5 mm)</option>
+            <option value="standard" selected>标准 (10 mm)</option>
+          </select>
+        </div>
+        <label class="switch-row"><input type="checkbox" id="printBackground" checked><span>打印背景色与背景图</span></label>
+        <label class="switch-row"><input type="checkbox" id="printGrayscale"><span>黑白省墨灰度</span></label>
+      </div>
+    </div>
+    <div class="modal-btns">
+      <span class="hint-text">打印使用矢量 SVG 与原生文字，系统「另存为 PDF」同样保持印刷级清晰度</span>
+      <div class="btn-cluster">
+        <button type="button" class="btn-secondary pill" data-act="closeModal" data-arg="printModal">取消</button>
+        <button type="button" class="btn-primary pill" id="printNowBtn" data-act="doPrint"><svg class="ic"><use href="#i-printer"/></svg> 立即打印</button>
       </div>
     </div>
   </div>

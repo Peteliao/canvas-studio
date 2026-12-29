@@ -19,7 +19,14 @@ async function refreshAfterFontChange(): Promise<void> {
 interface StoredFont { family: string; data: ArrayBuffer; addedAt: number; }
 
 const faces = new Map<string, FontFace>();
+/** 自定义字体原始字节（TTF/OTF/WOFF…），供 PDF 子集嵌入直接读取 */
+const fontData = new Map<string, ArrayBuffer>();
 export const customFonts: { family: string; css: string }[] = [];
+
+/** 读取自定义字体原始字节；未导入或已删除返回 null */
+export function getCustomFontData(family: string): ArrayBuffer | null {
+    return fontData.get(family) || null;
+}
 
 export function customFontFamilies(): string[] {
     return customFonts.map(f => f.family);
@@ -32,6 +39,7 @@ async function registerFont(family: string, data: ArrayBuffer): Promise<void> {
     const old = faces.get(family);
     if (old) document.fonts.delete(old);
     faces.set(family, face);
+    fontData.set(family, data);
     if (!customFonts.some(f => f.family === family)) customFonts.push({ family, css: fontFamilyCss(family) });
 }
 
@@ -138,6 +146,7 @@ export async function removeCustomFont(family: string): Promise<void> {
     }
     const face = faces.get(name);
     if (face) { try { document.fonts.delete(face); } catch { /* ignore */ } faces.delete(name); }
+    fontData.delete(name);
     const idx = customFonts.findIndex(f => f.family === name);
     if (idx >= 0) customFonts.splice(idx, 1);
     await storeDelete(DB_FONTS, name);

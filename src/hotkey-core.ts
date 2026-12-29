@@ -48,6 +48,7 @@ export const HOTKEY_COMMANDS: HotkeyCommand[] = [
     // 文件
     { id: 'save', label: '保存项目', category: 'file', ps: 'Ctrl+S', ai: 'Ctrl+S' },
     { id: 'newProject', label: '新建项目', category: 'file', ps: 'Ctrl+Alt+N', ai: 'Ctrl+Alt+N' },
+    { id: 'print', label: '打印', category: 'file', ps: 'Ctrl+P', ai: 'Ctrl+P' },
     // 对象
     { id: 'group', label: '组合', category: 'object', ps: 'Ctrl+G', ai: 'Ctrl+G' },
     { id: 'ungroup', label: '解组', category: 'object', ps: 'Ctrl+Shift+G', ai: 'Ctrl+Shift+G' },
