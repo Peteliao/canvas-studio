@@ -60,7 +60,7 @@ describe('官网落地页（index.html）：SEO 与 GEO', () => {
         const app = graph.find(node => node['@type'] === 'WebApplication')!;
         expect(app.name).toBe('Canvas Studio');
         expect(app.url).toBe(`${SITE}app.html`);
-        expect(app.softwareVersion).toBe('2.8.0');
+        expect(app.softwareVersion).toBe('2.8.1');
         expect(app.applicationCategory).toBe('DesignApplication');
         expect((app.offers as { price: string }).price).toBe('0');
         expect(app.isAccessibleForFree).toBe(true);
@@ -89,12 +89,12 @@ describe('官网落地页（index.html）：SEO 与 GEO', () => {
         expect(html).toContain('PRODUCT SNAPSHOT');
         expect(html).toContain('Canvas Studio 是什么？');
         expect(html).toContain('GPL-3.0-only');
-        expect(html).toContain('v2.8.0');
+        expect(html).toContain('v2.8.1');
         expect(html).toContain('PP-OCRv6');
         expect(html).toContain('71 套可编辑模板');
         expect(html).toContain('500 个图层');
         expect(html).toContain('50 种语言');
-        expect(html).toMatch(/<time datetime="2026-12-29">/);
+        expect(html).toMatch(/<time datetime="2026-12-30">/);
     });
 
     it('声明访问统计配置，默认不加载第三方脚本但启用页脚访问量计数', () => {
@@ -159,7 +159,7 @@ describe('SEO / GEO 静态文件', () => {
         const sitemap = readFileSync(publicFile('sitemap.xml'), 'utf8');
         expect(sitemap).toContain(`<loc>${SITE}</loc>`);
         expect(sitemap).toContain(`<loc>${SITE}app.html</loc>`);
-        expect(sitemap).toContain('<lastmod>2026-12-29</lastmod>');
+        expect(sitemap).toContain('<lastmod>2026-12-30</lastmod>');
     });
 
     it('llms.txt 提供面向生成式引擎的简洁产品说明与链接', () => {

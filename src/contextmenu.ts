@@ -74,7 +74,7 @@ function isChrome(target: HTMLElement): boolean {
         target.closest('.tool-rail') || target.closest('.inspector') || target.closest('.statusbar') ||
         target.closest('.modal') || target.closest('.toast') || target.closest('.ruler') ||
         target.closest('.selection-tools') || target.closest('.style-brush-menu') ||
-        target.closest('.shape-convert-menu') || target.closest('.paint-popover') ||
+        target.closest('.shape-convert-menu') || target.closest('.paint-pop') ||
         target.closest('#canvasContextMenu')));
 }
 

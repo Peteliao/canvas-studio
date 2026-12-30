@@ -493,7 +493,7 @@ function isChromeUI(target: HTMLElement): boolean {
         target.closest('.measure-tag') || target.closest('.guide-ctrl') ||
         target.closest('.selection-tools') || target.closest('.style-brush-menu') ||
         target.closest('.shape-convert-menu') || target.closest('.fit-float') ||
-        target.closest('.paint-popover')));
+        target.closest('.paint-pop')));
 }
 /** 统一世界坐标拾取：按 Z 序从上到下精确命中，无填充空心图形内部自动穿透到下层 */
 function pickElementAt(clientX: number, clientY: number): CanvasElement | null {
