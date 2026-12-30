@@ -133,9 +133,9 @@ button:disabled { opacity: .38; cursor: not-allowed; }
 .topbar, .contextbar { flex-shrink: 0; display: flex; align-items: center; background: var(--bg-surface); }
 .topbar { height: var(--topbar-h); padding: 0 12px; gap: 10px; border-bottom: 1px solid var(--border); box-shadow: var(--shadow-sm); position: relative; z-index: var(--z-menu); }
 .contextbar { height: var(--context-h); padding: 0; gap: 0; border-bottom: 1px solid var(--border); position: relative; z-index: var(--z-toolbar); overflow: visible; }
-.contextbar-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.contextbar-main { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .contextbar-main::-webkit-scrollbar { display: none; }
-.contextbar-fixed { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; border-left: 1px solid var(--border); background: var(--bg-surface); }
+.contextbar-fixed { flex-shrink: 0; margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; border-left: 1px solid var(--border); background: var(--bg-surface); }
 .contextbar-overflowing .contextbar-main { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 /* 页面操作条嵌入顶部上下文工具条（左侧全局控件之后、右侧视图开关之前） */
 .page-strip { flex: 0 0 auto; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; border-left: 1px solid var(--border); background: var(--bg-surface); position: relative; z-index: var(--z-rail); }

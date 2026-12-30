@@ -54,7 +54,9 @@ describe('上下文工具条分区与条件显示', () => {
             expect(strip).toContain(`id="${id}"`);
         });
         expect(css).toMatch(/\.contextbar-main\s*\{[^}]*overflow-x:\s*auto/);
-        expect(css).toMatch(/\.contextbar-fixed\s*\{[^}]*flex-shrink:\s*0/);
+        // 左侧全局控件按内容宽度占位，页面操作紧跟在画布设置之后靠左排列，右上角固定开关靠右
+        expect(css).toMatch(/\.contextbar-main\s*\{[^}]*flex:\s*0 1 auto/);
+        expect(css).toMatch(/\.contextbar-fixed\s*\{[^}]*flex-shrink:\s*0[^}]*margin-left:\s*auto/);
         expect(css).toMatch(/\.selection-strip\s*\{[^}]*display:\s*flex/);
         expect(css).toMatch(/\.page-strip\s*\{[^}]*flex:\s*0 0 auto/);
         expect(css).toMatch(/\.contextbar\s*\{[^}]*overflow:\s*visible/);
