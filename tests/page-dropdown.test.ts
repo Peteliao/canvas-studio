@@ -44,8 +44,10 @@ describe('页面条改为下拉菜单', () => {
         expect(delIdx).toBeGreaterThanOrEqual(0);
         expect(labels[delIdx + 1]).toBe('导入');
         expect(labels[delIdx + 2]).toBe('导出');
+        expect(labels[delIdx + 3]).toBe('打印');
         expect(buttons[delIdx + 1].dataset.act).toBe('addImage');
         expect(buttons[delIdx + 2].dataset.act).toBe('showExportModal');
+        expect(buttons[delIdx + 3].dataset.act).toBe('showPrintModal');
 
         togglePageMenu();
         expect(menu.hidden).toBe(false);

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { state } from '../src/state';
 import { buildElement } from '../src/model';
-import { elementCapabilities } from '../src/capabilities';
+import { elementCapabilities, quickPaintCapabilities } from '../src/capabilities';
 import type { CanvasElement, ElementType } from '../src/types';
 
 void state;
@@ -127,6 +127,34 @@ describe('elementCapabilities：多选求交集', () => {
         expect(cap.canShadow).toBe(false);
         expect(cap.canStroke).toBe(false);
         expect(cap.canBlendOpacity).toBe(true);
+    });
+});
+
+describe('quickPaintCapabilities：选中浮条快捷填充/描边按钮', () => {
+    it('形状、可编辑 SVG、闭合曲线可同时提供填充与描边；线条/位图只提供描边', () => {
+        expect(quickPaintCapabilities([make('rect')])).toEqual({ fill: true, stroke: true });
+        const svg = make('image', { hasImage: true, svgEditable: true });
+        expect(quickPaintCapabilities([svg])).toEqual({ fill: true, stroke: true });
+        const closed = make('curve', { closed: true, filled: false });
+        expect(quickPaintCapabilities([closed])).toEqual({ fill: true, stroke: true });
+        expect(quickPaintCapabilities([make('line')])).toEqual({ fill: false, stroke: true });
+        expect(quickPaintCapabilities([make('image', { hasImage: true })])).toEqual({ fill: false, stroke: true });
+        const open = make('curve', { closed: false, filled: false });
+        expect(quickPaintCapabilities([open])).toEqual({ fill: false, stroke: true });
+    });
+
+    it('文字提供填充入口（文字颜色），不重复显示描边；光照/布尔/锁定/空选均不显示', () => {
+        expect(quickPaintCapabilities([make('text')])).toEqual({ fill: true, stroke: false });
+        expect(quickPaintCapabilities([make('rect', { light: true })])).toEqual({ fill: false, stroke: false });
+        expect(quickPaintCapabilities([make('boolean')])).toEqual({ fill: false, stroke: false });
+        const locked = make('rect'); locked.locked = true;
+        expect(quickPaintCapabilities([locked])).toEqual({ fill: false, stroke: false });
+        expect(quickPaintCapabilities([])).toEqual({ fill: false, stroke: false });
+    });
+
+    it('多选取交集：矩形+线条仅保留描边；矩形+文字仅保留填充', () => {
+        expect(quickPaintCapabilities([make('rect'), make('line')])).toEqual({ fill: false, stroke: true });
+        expect(quickPaintCapabilities([make('rect'), make('text')])).toEqual({ fill: true, stroke: false });
     });
 });
 

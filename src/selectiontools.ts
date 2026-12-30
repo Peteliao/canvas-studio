@@ -3,7 +3,8 @@ import type { CanvasElement, ElementType, StrokeAlign, StrokeGradient } from './
 import { TYPE_LABELS, VECTOR_SHAPE_TYPES, FLUID_SHAPE_TYPES, SHAPE_MENU_BASIC } from './constants';
 import { state, nodeMap } from './state';
 import { $, $opt, clamp, deepCopy, elementIconEl, iconEl, toast } from './utils';
-import { getEl, selectedEls, curveStrokeOn, makeStroke } from './model';
+import { getEl, selectedEls, curveStrokeOn, curveFillOn, makeStroke } from './model';
+import { quickPaintCapabilities } from './capabilities';
 import { elementHasFill, elementHasStroke, clearElementFill, clearElementStroke } from './style-clear';
 import { selectionAABB } from './geometry';
 import { rotateHandleSeedRects } from './rotatemarks';
@@ -451,6 +452,54 @@ export function handleStylePickPointerDown(e: PointerEvent): boolean {
     return true;
 }
 
+/** 选中浮条快捷取色按钮显示的颜色：跟随选中物件当前填充 / 描边状态 */
+function quickSlotColor(el: CanvasElement, slot: 'fill' | 'stroke'): string {
+    if (slot === 'stroke') {
+        if (el.type === 'line') return el.line?.color || '#000000';
+        if (el.type === 'curve') return curveStrokeOn(el) && (el.line?.width || 0) > 0 ? (el.line?.color || '#000000') : 'none';
+        return el.stroke && el.stroke.width > 0 ? el.stroke.color : 'none';
+    }
+    if (el.type === 'line' || el.image) return 'none';
+    if (el.light) return el.light.customColor || el.fill.color;
+    if (el.type === 'curve') return el.curve?.closed && curveFillOn(el) ? (el.fill.mode === 'solid' ? el.fill.color : el.fill.start) : 'none';
+    if (!el.fill.enabled) return 'none';
+    return el.fill.mode === 'solid' ? el.fill.color : el.fill.start;
+}
+
+function quickSlotWidth(el: CanvasElement, slot: 'fill' | 'stroke'): number {
+    if (slot !== 'stroke') return 0;
+    if (el.type === 'line' || el.type === 'curve') return Math.max(0, el.line?.width || 0);
+    return Math.max(0, el.stroke?.width || 0);
+}
+
+function syncQuickPaintButton(btn: HTMLButtonElement, slot: 'fill' | 'stroke', els: CanvasElement[]): void {
+    const iconName = slot === 'fill' ? 'style-fill' : 'style-stroke';
+    if (btn.dataset.icon !== 'quick-' + slot) {
+        btn.textContent = '';
+        btn.appendChild(iconEl(iconName));
+        const chip = document.createElement('span');
+        chip.className = 'quick-paint-chip';
+        chip.setAttribute('aria-hidden', 'true');
+        btn.appendChild(chip);
+        btn.dataset.icon = 'quick-' + slot;
+    }
+    const first = els[0];
+    const color = first ? quickSlotColor(first, slot) : 'none';
+    const none = color === 'none';
+    const chip = btn.querySelector<HTMLElement>('.quick-paint-chip');
+    if (chip) chip.style.background = none ? '' : color;
+    btn.classList.toggle('none', none);
+    const label = slot === 'fill' ? '填充' : '描边';
+    let value = none ? '无' + label : color.toUpperCase();
+    if (slot === 'stroke' && !none) {
+        const w = quickSlotWidth(first, slot);
+        value += ' · ' + (Math.round(w * 10) / 10) + 'px';
+    }
+    const title = label + '：' + value + '（点击修改选中物件）';
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+}
+
 function viewportRightLimit(vw: number): number {
     const insp = $opt('inspector');
     if (!insp || insp.classList.contains('collapsed') || getComputedStyle(insp).position !== 'absolute') return vw - 6;
@@ -501,6 +550,8 @@ export function syncSelectionTools(): void {
     const isolateBtn = $opt<HTMLButtonElement>('btnQuickIsolate');
     const styleBtn = $opt<HTMLButtonElement>('btnQuickStyle');
     const convertBtn = $opt<HTMLButtonElement>('btnQuickConvert');
+    const fillBtn = $opt<HTMLButtonElement>('btnQuickFill');
+    const strokeBtn = $opt<HTMLButtonElement>('btnQuickStroke');
     const sep = $opt('quickToolsSep');
     const single = selected.length === 1;
     const convertible = single && !selected[0].locked && canConvertShape(selected[0]);
@@ -543,13 +594,23 @@ export function syncSelectionTools(): void {
         styleBtn.setAttribute('aria-label', title);
     }
     if (sep) sep.hidden = !single;
+    const quick = quickPaintCapabilities(selected);
+    const editable = selected.filter(e => !e.locked);
+    if (fillBtn) {
+        fillBtn.hidden = !quick.fill;
+        if (quick.fill) syncQuickPaintButton(fillBtn, 'fill', editable);
+    }
+    if (strokeBtn) {
+        strokeBtn.hidden = !quick.stroke;
+        if (quick.stroke) syncQuickPaintButton(strokeBtn, 'stroke', editable);
+    }
 
     tools.hidden = false;
     const box = selectionAABB();
     if (!box) { tools.hidden = true; return; }
     const vp = $('viewport');
     const vw = vp.clientWidth, vh = vp.clientHeight;
-    const w = tools.offsetWidth || (single ? 68 : 34);
+    const w = tools.offsetWidth || (single ? 152 : 96);
     const h = tools.offsetHeight || 34;
     const zoom = state.zoom || 1;
     const screenRight = state.pan.x + box.right * zoom;

@@ -54,13 +54,34 @@ export function elCanFill(el: CanvasElement): boolean {
 }
 
 /** 单个元素是否支持描边：文字、形状、线条/曲线、位图、可编辑 SVG（光照与旧布尔对象除外） */
-function elCanStroke(el: CanvasElement): boolean {
+export function elCanStroke(el: CanvasElement): boolean {
     return !el.light && el.type !== 'boolean';
 }
 
 /** 描边对齐：仅形状、文字、可编辑 SVG（线条与开放曲线不支持对齐） */
 function elCanStrokeAlign(el: CanvasElement): boolean {
     return elCanStroke(el) && el.type !== 'line' && el.type !== 'curve';
+}
+
+/** 选中浮条「填充」快捷按钮：文字填文字颜色、闭合曲线可填充，其余沿用填充能力表 */
+export function elQuickFillable(el: CanvasElement): boolean {
+    if (el.locked) return false;
+    if (el.type === 'text') return true;
+    if (el.type === 'curve') return !!el.curve?.closed;
+    return elCanFill(el);
+}
+
+/** 选中浮条「描边」快捷按钮：文字走填充色快捷入口，不重复提供描边按钮 */
+export function elQuickStrokable(el: CanvasElement): boolean {
+    return !el.locked && el.type !== 'text' && elCanStroke(el);
+}
+
+/** 选中物件是否有可用的快捷填充 / 描边入口（空选、全锁定或能力不齐时为 false） */
+export function quickPaintCapabilities(els: readonly CanvasElement[]): { fill: boolean; stroke: boolean } {
+    return {
+        fill: els.length > 0 && els.every(elQuickFillable),
+        stroke: els.length > 0 && els.every(elQuickStrokable)
+    };
 }
 
 /** 基于选中集合求交集计算能力标志；空选时全部为 false */

@@ -123,14 +123,13 @@ export function renderPageStrip(): void {
     });
     actions.replaceChildren();
     const add = document.createElement('button'); add.type='button'; add.className='page-add'; add.textContent='+'; add.title='新建页面'; add.dataset.act='pageOp'; add.dataset.arg='new'; actions.append(add);
-    const duplicate = document.createElement('button'); duplicate.type='button'; duplicate.className='text-btn page-action'; duplicate.textContent='复制页面'; duplicate.dataset.act='pageOp'; duplicate.dataset.arg='duplicate'; actions.append(duplicate);
-    const rename = document.createElement('button'); rename.type='button'; rename.className='text-btn page-action'; rename.textContent='重命名'; rename.dataset.act='pageOp'; rename.dataset.arg='rename'; actions.append(rename);
-    const remove = document.createElement('button'); remove.type='button'; remove.className='text-btn page-action'; remove.textContent='删除页面'; remove.disabled=pages.length<=1; remove.dataset.act='pageOp'; remove.dataset.arg='delete'; actions.append(remove);
-    const sep = document.createElement('span'); sep.className = 'page-io-sep'; actions.append(sep);
-    const ioButton = (act: string, icon: string, label: string, title: string, extra = ''): HTMLButtonElement => {
+    const sep = document.createElement('span'); sep.className = 'page-io-sep';
+    const ioButton = (act: string, icon: string, label: string, title: string, extra = '', arg = ''): HTMLButtonElement => {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'text-btn page-action page-io-action' + extra;
         b.dataset.act = act; b.title = title;
+        if (arg) b.dataset.arg = arg;
+        b.setAttribute('aria-label', title);
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         svg.setAttribute('class', 'ic');
         const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
@@ -141,8 +140,14 @@ export function renderPageStrip(): void {
         b.append(svg, text);
         return b;
     };
+    actions.append(ioButton('pageOp', 'i-copy', '复制页面', '复制当前页面', '', 'duplicate'));
+    actions.append(ioButton('pageOp', 'i-edit', '重命名', '重命名当前页面', '', 'rename'));
+    const remove = ioButton('pageOp', 'i-trash', '删除页面', '删除当前页面', '', 'delete');
+    remove.disabled = pages.length <= 1;
+    actions.append(remove, sep);
     actions.append(ioButton('addImage', 'i-upload', '导入', '导入图片（PNG / JPEG / WebP / GIF / SVG / PSD / PSB）'));
     actions.append(ioButton('showExportModal', 'i-download', '导出', '导出图片（PNG / JPEG / WebP / SVG / PDF）', ' page-io-export'));
+    actions.append(ioButton('showPrintModal', 'i-printer', '打印', '打印画布：纸张、分页、拼版与裁剪角线（Ctrl+P）', ' page-io-print'));
 }
 export async function pageOperation(raw: string): Promise<void> {
     closePageMenu();

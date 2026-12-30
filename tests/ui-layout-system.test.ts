@@ -32,20 +32,32 @@ describe('工具架信息架构与固定色槽', () => {
 });
 
 describe('上下文工具条分区与条件显示', () => {
-    it('拆分为可滚动主区与固定右侧开关区，右侧开关不被挤压裁切', () => {
+    it('页面操作条嵌入顶部工具条，选中物件操作条独立成行', () => {
         expect(html).toContain('class="contextbar-main" id="contextbarMain"');
         expect(html).toContain('class="contextbar-fixed"');
         const mainStart = html.indexOf('id="contextbarMain"');
-        const fixedStart = html.indexOf('class="contextbar-fixed"');
-        const barEnd = html.indexOf('class="page-strip"', fixedStart);
-        expect(mainStart).toBeLessThan(fixedStart);
-        expect(barEnd).toBeGreaterThan(fixedStart);
-        const fixed = html.slice(fixedStart, barEnd);
+        const pageStart = html.indexOf('class="page-strip"', mainStart);
+        const fixedStart = html.indexOf('class="contextbar-fixed"', pageStart);
+        expect(mainStart).toBeLessThan(pageStart);
+        expect(pageStart).toBeLessThan(fixedStart);
+        const main = html.slice(mainStart, pageStart);
+        expect(main).toContain('id="btnUndo"');
+        expect(main).toContain('id="canvasW"');
+        expect(main).not.toContain('id="alignTools"');
+        const fixed = html.slice(fixedStart, html.indexOf('id="selectionStrip"', fixedStart));
         expect(fixed).toContain('id="btnPreview"');
         expect(fixed).toContain('id="btnGuides"');
         expect(fixed).toContain('id="moveStep"');
+        const stripStart = html.indexOf('id="selectionStrip"');
+        const strip = html.slice(stripStart, html.indexOf('<!-- ============ 工作区', stripStart));
+        ['alignTools', 'distributeTools', 'booleanTools', 'groupTools', 'linkTools', 'componentTools'].forEach(id => {
+            expect(strip).toContain(`id="${id}"`);
+        });
         expect(css).toMatch(/\.contextbar-main\s*\{[^}]*overflow-x:\s*auto/);
         expect(css).toMatch(/\.contextbar-fixed\s*\{[^}]*flex-shrink:\s*0/);
+        expect(css).toMatch(/\.selection-strip\s*\{[^}]*display:\s*flex/);
+        expect(css).toMatch(/\.page-strip\s*\{[^}]*flex:\s*0 0 auto/);
+        expect(css).toMatch(/\.contextbar\s*\{[^}]*overflow:\s*visible/);
     });
 
     it('单选不再铺开整组组合/关联不可用按钮', () => {

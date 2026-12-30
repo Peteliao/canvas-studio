@@ -1,7 +1,7 @@
 /* 面板回填：属性检查器与画布设置 */
 import type { CanvasElement, Fill, FillMode, GradientStop } from './types';
 import { state } from './state';
-import { $, clamp, cloneStops, finite, round1, setIcon } from './utils';
+import { $, $opt, clamp, cloneStops, finite, round1, setIcon } from './utils';
 import { selectedEls, makeFill, makeStroke, makeTransparency } from './model';
 import { fillStops, lineHeightFor } from './style';
 import { syncLineCapModeSeg } from './styles';
@@ -423,6 +423,7 @@ export function updateUI(): void {
     const selEls = selectedEls();
     const hasGroupRel = selEls.some(e => !!e.groupId);
     const hasLinkRel = selEls.some(e => !!e.linkId);
+    $opt('selectionStrip')?.classList.toggle('has-selection', n > 0);
     $('alignTools').style.display = n > 0 ? 'flex' : 'none';
     $('distributeTools').style.display = n >= 3 ? 'flex' : 'none';
     $('booleanTools').style.display = n > 1 ? 'flex' : 'none';

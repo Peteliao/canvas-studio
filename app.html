@@ -63,6 +63,7 @@
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="10" height="10" rx="1"/><path d="M5 15H4V5h10v1"/></symbol>
   <symbol id="i-center" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M12 9v6M9 12h6"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
   <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></symbol>
   <symbol id="i-text-height" viewBox="0 0 24 24"><path d="M4 4v16M20 4v16M8 12h8M10 9l-2 3 2 3M14 9l2 3-2 3"/></symbol>
   <symbol id="i-text-width" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16M8 12h8M9 10l-2 2 2 2M15 10l2 2-2 2"/></symbol>
@@ -169,7 +170,7 @@
     <div class="brand">
       <span class="brand-mark"><svg class="ic"><use href="#i-sparkle"/></svg></span>
       <span class="brand-name">Canvas <b>Studio</b></span>
-      <span class="brand-version">v2.8.2</span>
+      <span class="brand-version">v2.8.3</span>
     </div>
 
     <nav class="menubar" aria-label="主菜单">
@@ -291,8 +292,37 @@
         <option value="">预设尺寸</option>
       </select>
     </div>
-    <div class="tool-divider"></div>
 
+
+    </div>
+    <div class="page-strip" id="pageStrip" aria-label="文档页面" role="toolbar"></div>
+    <div class="contextbar-fixed">
+    <div class="tool-group">
+      <button type="button" class="icon-btn toggleable" id="btnPreview" data-act="togglePreview" title="预览画布：隐藏选中外框、组合/关联标识与所有编辑辅助（Esc 退出）" aria-label="预览画布" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnSnap" data-act="toggleSnap" title="智能捕捉：端点 / 中心 / 黄金分割 / 圆心 / 象限点（6）" aria-pressed="true"><svg class="ic"><use href="#i-magnet"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnGrid" data-act="toggleGrid" title="显示网格" aria-pressed="false"><svg class="ic"><use href="#i-grid"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnRulers" data-act="toggleRulers" title="显示标尺（从标尺拖出可创建辅助线）" aria-pressed="true"><svg class="ic"><use href="#i-ruler"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnGuideLines" data-act="toggleGuideLines" title="显示辅助线：从标尺拖出创建，可旋转/删除/测距" aria-pressed="true"><svg class="ic"><use href="#i-guide"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnGuides" data-act="toggleGuides" title="尺寸标注：蓝=边距，玫红=物件间距（负=重叠），橙=边缘对齐差（0=对齐），青=辅助线；点击可编辑" aria-pressed="true"><svg class="ic"><use href="#i-move"/></svg></button>
+      <button type="button" class="icon-btn toggleable" id="btnDimContinuous" data-act="toggleDimContinuous" title="连续标注模式：线性/对齐标注完成后自动沿同一直线接续下一段" aria-label="连续标注模式" aria-pressed="false"><svg class="ic"><use href="#i-dimension"/></svg></button>
+    </div>
+    <div class="tool-divider"></div>
+    <div class="tool-group">
+      <span class="tool-label">步长</span>
+      <input type="number" id="moveStep" value="1" min="0.01" max="10000" step="1" class="sm-input" title="方向键移动步长" aria-label="移动步长">
+      <select id="moveStepUnit" class="mini-select step-unit-select" title="步长单位（毫米/厘米/英寸按 96dpi 换算为 px）" aria-label="步长单位">
+        <option value="px">px</option>
+        <option value="mm">毫米 mm</option>
+        <option value="cm">厘米 cm</option>
+        <option value="in">英寸 in</option>
+      </select>
+    </div>
+    </div>
+  </div>
+
+  <!-- 选中物件操作条：对齐、分布、布尔运算、组合、关联副本与组件 -->
+  <div class="selection-strip" id="selectionStrip" role="toolbar" aria-label="选中物件操作">
+    <span class="selection-strip-hint" id="selectionStripHint">选中物件后在此显示对齐、运算、组合、关联副本与组件操作</span>
     <div class="tool-group" id="alignTools" style="display:none;">
       <span class="tool-label">对齐</span>
       <select id="alignBase" class="mini-select" title="对齐基准">
@@ -334,33 +364,7 @@
       <button type="button" class="text-btn" id="btnCreateComponent" data-act="createComponent" title="将所选元素创建为可复用组件"><svg class="ic"><use href="#i-group"/></svg> 创建组件</button>
       <button type="button" class="text-btn" id="btnDetachComponent" data-act="detachComponent" title="保留所选元素，断开组件关联"><svg class="ic"><use href="#i-unlink"/></svg> 脱离组件</button>
     </div>
-
-    </div>
-    <div class="contextbar-fixed">
-    <div class="tool-group">
-      <button type="button" class="icon-btn toggleable" id="btnPreview" data-act="togglePreview" title="预览画布：隐藏选中外框、组合/关联标识与所有编辑辅助（Esc 退出）" aria-label="预览画布" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button>
-      <button type="button" class="icon-btn toggleable" id="btnSnap" data-act="toggleSnap" title="智能捕捉：端点 / 中心 / 黄金分割 / 圆心 / 象限点（6）" aria-pressed="true"><svg class="ic"><use href="#i-magnet"/></svg></button>
-      <button type="button" class="icon-btn toggleable" id="btnGrid" data-act="toggleGrid" title="显示网格" aria-pressed="false"><svg class="ic"><use href="#i-grid"/></svg></button>
-      <button type="button" class="icon-btn toggleable" id="btnRulers" data-act="toggleRulers" title="显示标尺（从标尺拖出可创建辅助线）" aria-pressed="true"><svg class="ic"><use href="#i-ruler"/></svg></button>
-      <button type="button" class="icon-btn toggleable" id="btnGuideLines" data-act="toggleGuideLines" title="显示辅助线：从标尺拖出创建，可旋转/删除/测距" aria-pressed="true"><svg class="ic"><use href="#i-guide"/></svg></button>
-      <button type="button" class="icon-btn toggleable" id="btnGuides" data-act="toggleGuides" title="尺寸标注：蓝=边距，玫红=物件间距（负=重叠），橙=边缘对齐差（0=对齐），青=辅助线；点击可编辑" aria-pressed="true"><svg class="ic"><use href="#i-move"/></svg></button>
-      <button type="button" class="icon-btn toggleable" id="btnDimContinuous" data-act="toggleDimContinuous" title="连续标注模式：线性/对齐标注完成后自动沿同一直线接续下一段" aria-label="连续标注模式" aria-pressed="false"><svg class="ic"><use href="#i-dimension"/></svg></button>
-    </div>
-    <div class="tool-divider"></div>
-    <div class="tool-group">
-      <span class="tool-label">步长</span>
-      <input type="number" id="moveStep" value="1" min="0.01" max="10000" step="1" class="sm-input" title="方向键移动步长" aria-label="移动步长">
-      <select id="moveStepUnit" class="mini-select step-unit-select" title="步长单位（毫米/厘米/英寸按 96dpi 换算为 px）" aria-label="步长单位">
-        <option value="px">px</option>
-        <option value="mm">毫米 mm</option>
-        <option value="cm">厘米 cm</option>
-        <option value="in">英寸 in</option>
-      </select>
-    </div>
-    </div>
   </div>
-
-  <div class="page-strip" id="pageStrip" aria-label="文档页面" role="toolbar"></div>
 
   <!-- ============ 工作区 ============ -->
   <div class="workspace">
@@ -457,6 +461,8 @@
           <button type="button" id="btnQuickIsolate" title="隐藏其它物件（隔离）"></button>
           <span class="selection-tools-sep" id="quickToolsSep" hidden></span>
           <button type="button" id="btnQuickStyle" title="样式刷：复制填充、描边与粗细"></button>
+          <button type="button" id="btnQuickFill" class="quick-paint" title="填充" hidden></button>
+          <button type="button" id="btnQuickStroke" class="quick-paint" title="描边" hidden></button>
         </div>
         <button type="button" class="fit-float" id="fitFloatBtn" title="适应屏幕：画布全显" aria-label="适应屏幕" hidden>
           <svg class="ic"><use href="#i-fit"/></svg><span>适应屏幕</span>

@@ -131,10 +131,48 @@ export function openBucketPicker(slot: BucketSlot = 'fill', _editsSelection = fa
     syncBucketSwatch();
     const r = paintAnchor?.getBoundingClientRect();
     const pw = p.offsetWidth || 222, ph = p.offsetHeight || 260;
-    const left = clamp((r ? r.right + 10 : 76), 8, Math.max(8, window.innerWidth - pw - 8));
-    const top = clamp((r ? r.top - 6 : 120), 8, Math.max(8, window.innerHeight - ph - 8));
+    const gap = 8, margin = 8;
+    // 画布可用右边界：有检查器时优先不盖住检查器，弹窗留在画布一侧
+    let maxRight = window.innerWidth - margin;
+    const insp = $opt('inspector');
+    if (insp && !insp.classList.contains('collapsed') && getComputedStyle(insp).position === 'absolute') {
+        const ir = insp.getBoundingClientRect();
+        if (ir.width > 0 && ir.left > margin + 120) maxRight = Math.min(maxRight, ir.left - margin);
+    }
+    let left = r ? r.right + gap : 76;
+    if (left + pw > maxRight) {
+        const leftSide = r ? r.left - pw - gap : 76;
+        left = leftSide >= margin ? leftSide : clamp(r ? r.right + gap : 76, margin, Math.max(margin, maxRight - pw));
+    }
+    let top = r ? r.top - 6 : 120;
+    if (r && top + ph > window.innerHeight - margin) {
+        const above = r.top - ph - gap;
+        if (above >= margin) top = above;
+    }
+    left = clamp(left, margin, Math.max(margin, maxRight - pw));
+    top = clamp(top, margin, Math.max(margin, window.innerHeight - ph - margin));
     p.style.left = Math.round(left) + 'px';
     p.style.top = Math.round(top) + 'px';
+}
+
+/** 把隐藏的原生 color input 临时挪到触发按钮旁：浏览器原生取色器会贴着该 input 弹出，
+ *  否则会按左下角工具架里的固定位置弹到远处 */
+function positionNativeColorInput(input: HTMLInputElement): void {
+    const anchor = $opt('paintPopPick') || $opt('paintPopover') ||
+        $opt(state.bucketSlot === 'stroke' ? 'bucketStrokeSlot' : 'bucketFillSlot');
+    const r = anchor?.getBoundingClientRect();
+    if (!r || (r.width <= 0 && r.height <= 0)) return;
+    const margin = 8;
+    const x = clamp(Math.round(r.left + r.width / 2), margin, Math.max(margin, window.innerWidth - margin));
+    const y = clamp(Math.round(r.bottom), margin, Math.max(margin, window.innerHeight - margin));
+    input.style.position = 'fixed';
+    input.style.left = x + 'px';
+    input.style.top = y + 'px';
+    input.style.right = 'auto';
+    input.style.bottom = 'auto';
+    input.style.margin = '0';
+    // 强制同步布局，确保 showPicker / click 立即读取到新的锚点坐标
+    void input.offsetWidth;
 }
 
 /** 弹窗中的“选择颜色…”：打开原生取色器，保留弹窗 */
@@ -144,6 +182,7 @@ export function openNativePaintPicker(): void {
     const slot = state.bucketSlot || 'fill';
     const cur = bucketColor(slot);
     input.value = cur === 'none' ? (slot === 'stroke' ? BUCKET_STROKE_DEFAULT : BUCKET_FILL_DEFAULT) : cur;
+    positionNativeColorInput(input);
     if (typeof input.showPicker === 'function') {
         try { input.showPicker(); return; } catch { /* 回退到 click */ }
     }
@@ -183,6 +222,15 @@ export function bindPaintPopoverControls(): void {
     $opt('paintPopPick')?.addEventListener('click', () => openNativePaintPicker());
     $opt('paintPopNone')?.addEventListener('click', () => applyPaintNone());
     $opt('paintPopClose')?.addEventListener('click', () => closePaintPopover());
+    // 选中物件浮动工具条的快捷「填充 / 描边」：就近打开同一个设置弹窗
+    ([['btnQuickFill', 'fill'], ['btnQuickStroke', 'stroke']] as [string, BucketSlot][]).forEach(([id, slot]) => {
+        const b = $opt<HTMLButtonElement>(id);
+        b?.addEventListener('click', e => {
+            e.preventDefault();
+            e.stopPropagation();
+            openBucketPicker(slot, true, b);
+        });
+    });
     $opt('paintPopSwatches')?.addEventListener('click', e => {
         const b = (e.target as Element).closest<HTMLElement>('[data-paint-color]');
         if (b && b.dataset.paintColor) applyPaintColorNow(b.dataset.paintColor);
@@ -224,7 +272,7 @@ export function bindPaintPopoverControls(): void {
         const p = $opt('paintPopover');
         if (!p || p.hidden) return;
         const t = e.target as Element;
-        if (p.contains(t) || t.closest('#bucketFillSlot, #bucketStrokeSlot')) return;
+        if (p.contains(t) || t.closest('#bucketFillSlot, #bucketStrokeSlot, #btnQuickFill, #btnQuickStroke')) return;
         closePaintPopover();
     });
     document.addEventListener('keydown', e => {
