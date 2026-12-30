@@ -6,6 +6,7 @@ import { setSelection } from './selection';
 import { canConvertToCurve } from './convert-curve';
 import { linkCompatibility } from './linked';
 import { warmOcrEngine } from './ocr';
+import { isCanvasChromeTarget } from './ui-guard';
 import type { CanvasElement } from './types';
 
 interface MenuItem {
@@ -70,12 +71,7 @@ export function initContextMenu(): void {
 }
 
 function isChrome(target: HTMLElement): boolean {
-    return !!(target.closest && (target.closest('.topbar') || target.closest('.contextbar') ||
-        target.closest('.tool-rail') || target.closest('.inspector') || target.closest('.statusbar') ||
-        target.closest('.modal') || target.closest('.toast') || target.closest('.ruler') ||
-        target.closest('.selection-tools') || target.closest('.style-brush-menu') ||
-        target.closest('.shape-convert-menu') || target.closest('.paint-pop') ||
-        target.closest('#canvasContextMenu')));
+    return isCanvasChromeTarget(target);
 }
 
 /** 空白画布右键：粘贴、视图与辅助开关 */

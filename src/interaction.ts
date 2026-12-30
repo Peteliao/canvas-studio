@@ -23,7 +23,7 @@ import { resetPivot, cloneSelectedInPlace } from './elements';
 import { endRelLayer, handleLayerPick } from './layers';
 import { openCropModal } from './cropper';
 import { openPlaceImageModal } from './image-picker';
-import { bucketHitElement, bucketDetectTarget, applyBucketColor, bucketColor, setBucketColor, bucketSlotLabel, updateBucketHover, elementSlotColor } from './bucket';
+import { bucketHitElement, bucketDetectTarget, applyBucketColor, bucketColor, setBucketColor, bucketSlotLabel, updateBucketHover, hideBucketHover, elementSlotColor } from './bucket';
 import { useColor } from './swatches';
 import { setTool, refreshStudioUI } from './tools';
 import { handleStylePickPointerDown, confirmStyleCommand } from './selectiontools';
@@ -43,6 +43,7 @@ import { tableHitTest, setTableSel, isTableEditing, finishTableCellEdit, startTa
 import { resizeTableDivider } from './table-core';
 import { isDimensionTool, dimensionPointerDown, dimensionSnap, dimensionPreviewSpec, dimensionOffsetFromPointer, dimensionRequiredPoints, commitDimensionDraft, cancelDimensionDraw, renderDimensionDraft, renderDimensionHandles, updateDimensionElement, startDimensionTextEdit, finishDimensionTextEdit } from './dimension';
 import { syncBoundDimensions } from './dimension-core';
+import { isCanvasChromeTarget } from './ui-guard';
 
 type RotateInteraction = Extract<Interaction, { kind: 'rotate' }>;
 
@@ -358,6 +359,8 @@ export function initCanvasInteraction(): void {
         e.preventDefault();
         const t = e.target as HTMLElement;
         if (!state.isTextEditing && t.closest('input, textarea, select, [contenteditable="true"]')) return;
+        // 右键点在任何界面浮层/提示条上时，不触发画布命令与后方物件菜单
+        if (isChromeUI(t)) return;
         if (state.mirrorPending || (state.interaction && state.interaction.kind === 'mirroraxis')) { cancelMirror(); return; }
         if (confirmCurrentCommand()) return;
         openCanvasContextMenu(e, pickElementAt(e.clientX, e.clientY));
@@ -398,6 +401,8 @@ export function initCanvasInteraction(): void {
     window.addEventListener('dblclick', e => {
         if (state.preview) return;
         const t = e.target as HTMLElement;
+        // 双击任何界面浮层/提示条/面板都不穿透到后方画布物件
+        if (isChromeUI(t)) return;
         if (state.tool === 'bucket') { e.preventDefault(); return; }
         if (state.tool === 'eyedropper') { e.preventDefault(); return; }
         if (state.tool === 'pen' && state.pen) { finishPen(false); e.preventDefault(); return; }
@@ -487,13 +492,7 @@ function handleCurveDoubleTap(el: CanvasElement, e: MouseEvent): boolean {
     return false;
 }
 function isChromeUI(target: HTMLElement): boolean {
-    return !!(target.closest && (target.closest('.topbar') || target.closest('.contextbar') ||
-        target.closest('.tool-rail') || target.closest('.inspector') || target.closest('.statusbar') ||
-        target.closest('.modal') || target.closest('.toast') || target.closest('.ruler') ||
-        target.closest('.measure-tag') || target.closest('.guide-ctrl') ||
-        target.closest('.selection-tools') || target.closest('.style-brush-menu') ||
-        target.closest('.shape-convert-menu') || target.closest('.fit-float') ||
-        target.closest('.paint-pop')));
+    return isCanvasChromeTarget(target);
 }
 /** 统一世界坐标拾取：按 Z 序从上到下精确命中，无填充空心图形内部自动穿透到下层 */
 function pickElementAt(clientX: number, clientY: number): CanvasElement | null {
@@ -989,6 +988,11 @@ function onPointerMove(e: PointerEvent | null): void {
         }
         if (state.tool === 'bucket') {
             clearAnchorHover();
+            if (isChromeUI(e.target as HTMLElement)) {
+                updateTableCursor(null, e.clientX, e.clientY);
+                hideBucketHover();
+                return;
+            }
             const hel = pickElementAt(e.clientX, e.clientY);
             if (hel && hel.type === 'table') updateTableCursor(hel, e.clientX, e.clientY);
             else updateTableCursor(null, e.clientX, e.clientY);
@@ -1024,7 +1028,7 @@ function onPointerMove(e: PointerEvent | null): void {
         if (state.tool === 'select' && (e.ctrlKey || e.metaKey)) updateAnchorHover(e);
         else clearAnchorHover();
         if (state.tool === 'select') {
-            const hel = pickElementAt(e.clientX, e.clientY);
+            const hel = isChromeUI(e.target as HTMLElement) ? null : pickElementAt(e.clientX, e.clientY);
             if (hel && hel.type === 'table') updateTableCursor(hel, e.clientX, e.clientY);
             else updateTableCursor(null, e.clientX, e.clientY);
         }
