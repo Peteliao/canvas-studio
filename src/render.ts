@@ -25,7 +25,7 @@ import { getAABB, selectionAABB } from './geometry';
 import { pickChromeRepresentative } from './selection-chrome-core';
 import { lightBlurPx } from './light-blur';
 import { computeTableLayout, tableDashArray } from './table-core';
-import type { TableCellRect, TableLayout } from './table-core';
+import type { TableCellRect, TableLayout, TableDiagRegion } from './table-core';
 import { dimensionSvgMarkup } from './dimension-render';
 
 export function buildNode(el: CanvasElement): HTMLDivElement {
@@ -640,6 +640,7 @@ export function syncNode(el: CanvasElement, d: HTMLDivElement): void {
             caps.innerHTML = curveCapsMarkup(ln, el.curve!, el.w, renderH, lineCapPaint(ln, g, 'start'), lineCapPaint(ln, g, 'end'));
         }
     } else if (el.type === 'table') {
+        // 表格底色完全由单元格 / 表头 / 行列底色控制；元素自身不铺底色，transparent 单元格透出画布与下层物件
         ss.background = 'transparent';
         ss.overflow = 'hidden';
         ss.borderRadius = el.borderRadius + 'px';
@@ -763,8 +764,8 @@ export function tableCellTextLayout(cell: TableCellRect, ctx?: CanvasRenderingCo
         fontFamily: cell.fontFamily,
         fontWeight: cell.fontWeight,
         lineHeight: cell.lineHeight,
-        lineSpacing: 0,
-        letterSpacing: 0,
+        lineSpacing: cell.lineSpacing,
+        letterSpacing: cell.letterSpacing,
         paraSpacing: 0,
         indent: 0,
         align: cell.align,
@@ -775,7 +776,7 @@ export function tableCellTextLayout(cell: TableCellRect, ctx?: CanvasRenderingCo
     const pseudo = { text: style } as CanvasElement;
     const lines = layoutText(pseudo, maxW, (run, text) => canvasTextWidth(c, style, run, text));
     const widths = lines.map(tokens => tokens.reduce((a, tok) => a + tok.w, 0) + Math.max(0, tokens.length - 1) * style.letterSpacing);
-    return { lines, lh: textLineHeight(cell.fontSize, style.lineHeight), style, maxW, widths };
+    return { lines, lh: textLineHeight(cell.fontSize, style.lineHeight, style.lineSpacing), style, maxW, widths };
 }
 
 /** 表格单元格文本块 DOM（单个单元格内联编辑时不重建，避免打断光标） */
@@ -792,7 +793,57 @@ function tableCellTextHTML(cell: TableCellRect, layout: TableCellTextLayout): st
         }).join('');
         return `<div class="table-cell-line" style="height:${round2(layout.lh)}px;line-height:${round2(layout.lh)}px">${spans}</div>`;
     }).join('');
-    return `<div class="table-cell-text" style="text-align:${cell.align};font-family:${escapeHTML(cell.fontFamily)};font-size:${round2(cell.fontSize)}px;font-weight:${cell.fontWeight};justify-content:${justify}">${linesHTML}</div>`;
+    const ls = cell.letterSpacing ? `letter-spacing:${round2(cell.letterSpacing)}px;` : '';
+    return `<div class="table-cell-text" style="text-align:${cell.align};font-family:${escapeHTML(cell.fontFamily)};font-size:${round2(cell.fontSize)}px;font-weight:${cell.fontWeight};${ls}justify-content:${justify}">${linesHTML}</div>`;
+}
+
+export interface TableDiagLabelLayout {
+    region: TableDiagRegion;
+    lines: TextLine[];
+    lh: number;
+    style: TextStyle;
+    widths: number[];
+}
+
+/** 斜线表头区域文字排版：按区域框宽自动换行，字号已在 table-core 中按空间拟合 */
+export function tableDiagLabelLayout(cell: TableCellRect, region: TableDiagRegion, ctx?: CanvasRenderingContext2D): TableDiagLabelLayout {
+    const style: TextStyle = {
+        runs: [{ text: region.text, bold: false, italic: false, underline: false, color: '' }],
+        fontSize: region.fontSize,
+        fontFamily: cell.fontFamily,
+        fontWeight: cell.fontWeight,
+        lineHeight: 1.2,
+        lineSpacing: cell.lineSpacing,
+        letterSpacing: cell.letterSpacing,
+        paraSpacing: 0,
+        indent: 0,
+        align: 'center',
+        sizeMode: 'fixed'
+    };
+    const c = ctx || textMeasureCtx();
+    const maxW = Math.max(1, region.w);
+    const pseudo = { text: style } as CanvasElement;
+    const lines = layoutText(pseudo, maxW, (run, text) => canvasTextWidth(c, style, run, text));
+    const widths = lines.map(tokens => tokens.reduce((a, tok) => a + tok.w, 0) + Math.max(0, tokens.length - 1) * style.letterSpacing);
+    return { region, lines, lh: textLineHeight(region.fontSize, style.lineHeight, style.lineSpacing), style, widths };
+}
+
+/** 斜线表头标签 DOM：每个区域按自适应字号与位置独立绘制文字 */
+function tableDiagHTML(cell: TableCellRect): string {
+    if (!cell.diagRegions.length) return '';
+    const labels = cell.diagRegions.map(region => {
+        if (!region.text.trim()) return '';
+        const l = tableDiagLabelLayout(cell, region);
+        const linesHTML = l.lines.map(tokens => {
+            const spans = tokens.map(tok => `<span>${escapeHTML(tok.text)}</span>`).join('');
+            return `<div class="table-cell-line" style="height:${round2(l.lh)}px;line-height:${round2(l.lh)}px">${spans}</div>`;
+        }).join('');
+        const deco = `${cell.italic ? 'font-style:italic;' : ''}${cell.underline ? 'text-decoration:underline;' : ''}`;
+        const rot = region.rotation ? `transform:rotate(${round2(region.rotation)}deg);transform-origin:center center;` : '';
+        const ls = cell.letterSpacing ? `letter-spacing:${round2(cell.letterSpacing)}px;` : '';
+        return `<div class="table-diag-label" style="left:${round2(region.x - cell.x)}px;top:${round2(region.y - cell.y)}px;width:${round2(region.w)}px;height:${round2(region.h)}px;font-family:${escapeHTML(cell.fontFamily)};font-size:${round2(region.fontSize)}px;font-weight:${cell.fontWeight};${ls}${deco}${rot}color:${cell.textColor}">${linesHTML}</div>`;
+    }).join('');
+    return `<div class="table-diag-labels">${labels}</div>`;
 }
 
 function escapeHTML(s: string): string {
@@ -812,9 +863,11 @@ export function syncTableLayer(el: CanvasElement, d: HTMLDivElement): TableLayou
         const ai = cell.vAlign === 'top' ? 'flex-start' : cell.vAlign === 'bottom' ? 'flex-end' : 'center';
         const bg = cell.bgColor && cell.bgColor !== 'transparent' ? `background:${cell.bgColor}` : 'background:transparent';
         const isEditing = !!(editing && editing.r === cell.r && editing.c === cell.c);
-        const textHTML = isEditing
-            ? `<div class="table-cell-text" style="text-align:${cell.align};font-family:${escapeHTML(cell.fontFamily)};font-size:${round2(cell.fontSize)}px;font-weight:${cell.fontWeight}"></div>`
-            : tableCellTextHTML(cell, tableCellTextLayout(cell));
+        const textHTML = cell.diagonal > 0
+            ? tableDiagHTML(cell)
+            : isEditing
+                ? `<div class="table-cell-text" style="text-align:${cell.align};font-family:${escapeHTML(cell.fontFamily)};font-size:${round2(cell.fontSize)}px;font-weight:${cell.fontWeight}"></div>`
+                : tableCellTextHTML(cell, tableCellTextLayout(cell));
         const padCSS = `${round2(cell.padTop)}px ${round2(cell.padding)}px ${round2(cell.padding)}px ${round2(cell.padding)}px`;
         return `<div class="table-cell${isEditing ? ' editing' : ''}" data-r="${cell.r}" data-c="${cell.c}" `
             + `style="left:${round2(cell.x)}px;top:${round2(cell.y)}px;width:${round2(cell.w)}px;height:${round2(cell.h)}px;`

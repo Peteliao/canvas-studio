@@ -47,7 +47,7 @@ function isBitmapImage(el: CanvasElement): boolean {
 
 /** 单个元素是否支持填充（纯色或渐变）；文字、形状、闭合已填充曲线、可编辑 SVG 支持 */
 export function elCanFill(el: CanvasElement): boolean {
-    if (el.light || el.type === 'line' || el.type === 'text') return false;
+    if (el.light || el.type === 'line' || el.type === 'text' || el.type === 'table') return false;
     if (el.type === 'image') return !!el.svgEditable;
     if (el.type === 'curve') return !!(el.curve?.closed && el.curve?.filled);
     return el.type !== 'boolean';
@@ -55,7 +55,8 @@ export function elCanFill(el: CanvasElement): boolean {
 
 /** 单个元素是否支持描边：文字、形状、线条/曲线、位图、可编辑 SVG（光照与旧布尔对象除外） */
 export function elCanStroke(el: CanvasElement): boolean {
-    return !el.light && el.type !== 'boolean';
+    // 表格底色 / 边框 / 字体均在「表格参数」卡片内控制，不参与通用填充描边
+    return !el.light && el.type !== 'boolean' && el.type !== 'table';
 }
 
 /** 描边对齐：仅形状、文字、可编辑 SVG（线条与开放曲线不支持对齐） */
@@ -118,7 +119,7 @@ export function elementCapabilities(els: readonly CanvasElement[]): ElementCapab
     cap.allLight = els.every(e => !!e.light);
     cap.allBitmapImage = els.every(isBitmapImage);
     cap.canFill = els.every(elCanFill);
-    cap.canFillAlpha = els.every(e => !e.light && e.type !== 'line');
+    cap.canFillAlpha = els.every(e => !e.light && e.type !== 'line' && e.type !== 'table');
     cap.canStroke = els.every(elCanStroke);
     cap.canStrokeAlign = els.every(elCanStrokeAlign);
     cap.canStrokeGradient = els.every(e => elCanStroke(e) && e.type !== 'curve');

@@ -2,7 +2,7 @@
 import { state } from './state';
 import { DB_FONTS } from './constants';
 import { dbAvailable, storeAll, storePut, storeDelete } from './db';
-import { $, appConfirm, toast } from './utils';
+import { $, $opt, appConfirm, toast } from './utils';
 import { FONT_MAX_BYTES, fontFamilyCss, fontNameFromFile, fontOptionValue, fontStackUsesFamily, isFontFileName, sanitizeFontFamily } from './font-core';
 import { allModelElements } from './page-model';
 
@@ -53,24 +53,54 @@ export async function initCustomFonts(): Promise<void> {
     refreshFontSelect();
 }
 
+/** 把主字体下拉的选项（含自定义字体）同步到表格默认字体 / 单元格字体下拉 */
+export function syncTableFontSelect(): void {
+    const src = $opt<HTMLSelectElement>('fontFamilyInput');
+    if (!src) return;
+    const targets: Array<[HTMLSelectElement | null, boolean]> = [
+        [$opt<HTMLSelectElement>('tblFontFamily'), false],
+        [$opt<HTMLSelectElement>('tblCellFontFamily'), true]
+    ];
+    targets.forEach(([dst, withFollow]) => {
+        if (!dst) return;
+        const prev = dst.value;
+        dst.replaceChildren();
+        if (withFollow) {
+            const follow = document.createElement('option');
+            follow.value = '';
+            follow.textContent = '跟随表格默认字体';
+            dst.appendChild(follow);
+        }
+        Array.from(src.children).forEach(node => {
+            const clone = (node as Node).cloneNode ? node.cloneNode(true) : node;
+            dst.appendChild(clone as Element);
+        });
+        const match = Array.from(dst.options).find(o => o.value === prev);
+        if (match) dst.value = prev;
+        else if (!withFollow) dst.value = src.options[0]?.value || '';
+    });
+}
+
 export function refreshFontSelect(): void {
     const select = $<HTMLSelectElement>('fontFamilyInput');
     if (!select) return;
     const prev = select.value;
     select.querySelectorAll('optgroup[data-custom-fonts]').forEach(g => g.remove());
-    if (!customFonts.length) return;
-    const group = document.createElement('optgroup');
-    group.label = '自定义字体（本机 · 不随项目同步）';
-    group.dataset.customFonts = '1';
-    customFonts.slice().sort((a, b) => a.family.localeCompare(b.family, 'zh-Hans-CN')).forEach(f => {
-        const opt = document.createElement('option');
-        opt.value = fontOptionValue(f.family);
-        opt.textContent = f.family;
-        group.appendChild(opt);
-    });
-    select.appendChild(group);
-    const match = Array.from(select.options).find(o => o.value === prev);
-    if (match) select.value = match.value;
+    if (customFonts.length) {
+        const group = document.createElement('optgroup');
+        group.label = '自定义字体（本机 · 不随项目同步）';
+        group.dataset.customFonts = '1';
+        customFonts.slice().sort((a, b) => a.family.localeCompare(b.family, 'zh-Hans-CN')).forEach(f => {
+            const opt = document.createElement('option');
+            opt.value = fontOptionValue(f.family);
+            opt.textContent = f.family;
+            group.appendChild(opt);
+        });
+        select.appendChild(group);
+        const match = Array.from(select.options).find(o => o.value === prev);
+        if (match) select.value = match.value;
+    }
+    syncTableFontSelect();
 }
 
 export function fontUsage(family: string): number {

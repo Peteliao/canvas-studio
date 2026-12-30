@@ -19,7 +19,7 @@ export type { PdfFontMatch, PdfFontProvider, PdfRasterRequest, PdfScenePage, Pdf
 import { imageFitOf } from './image-fit';
 import { computeTableLayout, tableDashArray } from './table-core';
 import { dimensionSvgMarkup } from './dimension-render';
-import { tableCellTextLayout } from './render';
+import { tableCellTextLayout, tableDiagLabelLayout } from './render';
 import { textLineBaseline } from './text-baseline';
 
 function xmlEscape(s: string): string {
@@ -70,13 +70,52 @@ function tableSVG(el: CanvasElement, idx: number, defs: string[]): string {
     const r = Math.min(el.borderRadius || 0, el.w / 2, el.h / 2);
     defs.push(`<clipPath id="${cid}" clipPathUnits="userSpaceOnUse"><rect x="0" y="0" width="${round2(el.w)}" height="${round2(el.h)}" rx="${round2(r)}"/></clipPath>`);
     const out: string[] = [];
-    const f = fillDefs('tblbg' + idx, el.fill);
-    if (f.def) defs.push(f.def);
-    if (f.ref !== 'none') out.push(`<rect x="0" y="0" width="${round2(el.w)}" height="${round2(el.h)}" fill="${f.ref}"/>`);
+    // 表格元素自身不铺底色，仅输出单元格底色 / 文本 / 边框
     const ctx = textMeasureCtx();
     for (const cell of layout.cells) {
         if (cell.bgColor && cell.bgColor !== 'transparent') {
             out.push(`<rect x="${round2(cell.x)}" y="${round2(cell.y)}" width="${round2(cell.w)}" height="${round2(cell.h)}" fill="${cell.bgColor}"/>`);
+        }
+        if (cell.diagonal > 0) {
+            for (const region of cell.diagRegions) {
+                if (!region.text.trim()) continue;
+                const l = tableDiagLabelLayout(cell, region, ctx);
+                if (!l.lines.length) continue;
+                const blockH = l.lines.length * l.lh;
+                let y = region.y + Math.max(0, (region.h - blockH) / 2);
+                ctx.font = `${cell.fontWeight} ${region.fontSize}px ${cell.fontFamily}`;
+                const m = ctx.measureText('中文Hg');
+                const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || region.fontSize * 0.85;
+                const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || region.fontSize * 0.15;
+                const effLineHeight = l.style.lineHeight + l.style.lineSpacing / Math.max(1, region.fontSize);
+                const baselineOff = textLineBaseline(region.fontSize, effLineHeight, ascent, descent);
+                const spans: string[] = [];
+                const spacing = l.style.letterSpacing;
+                l.lines.forEach((tokens, li) => {
+                    const width = l.widths[li] || 0;
+                    let x = region.x + Math.max(0, (region.w - width) / 2);
+                    const baseline = round2(y + baselineOff);
+                    tokens.forEach((tok, ti) => {
+                        const attrs = [`x="${round2(x)}"`, `y="${baseline}"`, `fill="${cell.textColor}"`];
+                        if (cell.italic) attrs.push('font-style="italic"');
+                        if (cell.underline) attrs.push('text-decoration="underline"');
+                        spans.push(`<tspan ${attrs.join(' ')}>${xmlEscape(tok.text)}</tspan>`);
+                        x += tok.w + (ti < tokens.length - 1 ? spacing : 0);
+                    });
+                    y += l.lh;
+                });
+                if (spans.length) {
+                    const lsAttr = spacing ? ` letter-spacing="${round2(spacing)}"` : '';
+                    const textEl = `<text font-family="${xmlEscape(cell.fontFamily)}" font-size="${round2(region.fontSize)}" font-weight="${cell.fontWeight}"${lsAttr} dominant-baseline="alphabetic">${spans.join('')}</text>`;
+                    if (region.rotation) {
+                        const cx = round2(region.x + region.w / 2), cy = round2(region.y + region.h / 2);
+                        out.push(`<g transform="rotate(${round2(region.rotation)} ${cx} ${cy})">${textEl}</g>`);
+                    } else {
+                        out.push(textEl);
+                    }
+                }
+            }
+            continue;
         }
         if (!cell.runs.some(run => run.text)) continue;
         const l = tableCellTextLayout(cell, ctx);
@@ -89,14 +128,16 @@ function tableSVG(el: CanvasElement, idx: number, defs: string[]): string {
         const m = ctx.measureText('中文Hg');
         const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || cell.fontSize * 0.85;
         const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || cell.fontSize * 0.15;
-        const baselineOff = textLineBaseline(cell.fontSize, l.style.lineHeight, ascent, descent);
+        const effLineHeight = l.style.lineHeight + l.style.lineSpacing / Math.max(1, cell.fontSize);
+        const baselineOff = textLineBaseline(cell.fontSize, effLineHeight, ascent, descent);
         const spans: string[] = [];
+        const spacing = l.style.letterSpacing;
         l.lines.forEach((tokens, li) => {
             const width = l.widths[li] || 0;
             const hFactor = cell.align === 'center' ? 0.5 : cell.align === 'right' ? 1 : 0;
             let x = cell.x + cell.padding + Math.max(0, availW - width) * hFactor;
             const baseline = round2(y + baselineOff);
-            tokens.forEach(tok => {
+            tokens.forEach((tok, ti) => {
                 const rr = tok.run;
                 const attrs = [`x="${round2(x)}"`, `y="${baseline}"`];
                 attrs.push(`font-weight="${rr.bold ? 700 : cell.fontWeight}"`);
@@ -104,12 +145,13 @@ function tableSVG(el: CanvasElement, idx: number, defs: string[]): string {
                 if (rr.underline) attrs.push('text-decoration="underline"');
                 if (rr.color || cell.textColor) attrs.push(`fill="${rr.color || cell.textColor}"`);
                 spans.push(`<tspan ${attrs.join(' ')}>${xmlEscape(tok.text)}</tspan>`);
-                x += tok.w;
+                x += tok.w + (ti < tokens.length - 1 ? spacing : 0);
             });
             y += l.lh;
         });
         if (spans.length) {
-            out.push(`<text font-family="${xmlEscape(cell.fontFamily)}" font-size="${round2(cell.fontSize)}" font-weight="${cell.fontWeight}" dominant-baseline="alphabetic">${spans.join('')}</text>`);
+            const lsAttr = spacing ? ` letter-spacing="${round2(spacing)}"` : '';
+            out.push(`<text font-family="${xmlEscape(cell.fontFamily)}" font-size="${round2(cell.fontSize)}" font-weight="${cell.fontWeight}"${lsAttr} dominant-baseline="alphabetic">${spans.join('')}</text>`);
         }
     }
     for (const b of layout.borders) {

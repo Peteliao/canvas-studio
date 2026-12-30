@@ -7,6 +7,7 @@ import { EFFECT_PRESETS, effectThumbEl, insertEffectPreset } from './effects';
 import { LIGHT_PRESETS, lightThumbEl, insertLightPreset } from './lighting';
 import { setTool } from './tools';
 import { insertTableElement } from './elements';
+import { MAX_TABLE_COLS, MAX_TABLE_ROWS } from './table-core';
 import { openTableImportModal } from './tablepanel';
 import { saveSettings } from './db';
 import type { TablePreset } from './types';
@@ -225,11 +226,18 @@ function buildTableMenu(host: HTMLElement): void {
         { key: 'minimal', label: '极简横线' }
     ];
     host.innerHTML = `<div class="table-grid-head"><span>选择表格尺寸</span><span class="value-tag" id="tblGridLabel">4 行 × 5 列</span></div>`
-        + `<div class="table-grid-picker" id="tblGridPicker" role="grid" aria-label="8 行 8 列网格"></div>`
+        + `<div class="table-size-row">`
+        + `<label for="tblRowsInput">行</label><input type="number" id="tblRowsInput" class="num-mini" min="1" max="${MAX_TABLE_ROWS}" step="1" value="4" aria-label="表格行数">`
+        + `<label for="tblColsInput">列</label><input type="number" id="tblColsInput" class="num-mini" min="1" max="${MAX_TABLE_COLS}" step="1" value="5" aria-label="表格列数">`
+        + `<button type="button" class="text-btn table-size-insert" id="tblSizeInsert">插入表格</button>`
+        + `</div>`
+        + `<div class="table-grid-picker" id="tblGridPicker" role="grid" aria-label="8 行 8 列网格（也可手动输入行数、列数）"></div>`
         + `<div class="table-preset-row" id="tblPresetRow">${presets.map(p => `<button type="button" class="table-preset-btn" data-preset="${p.key}">${p.label}</button>`).join('')}</div>`
         + `<button type="button" class="text-btn table-paste-btn" id="tblPasteBtn"><svg class="ic"><use href="#i-clipboard"/></svg> 从 Excel / CSV / Markdown 粘贴建表</button>`;
     const picker = host.querySelector<HTMLElement>('#tblGridPicker')!;
     const label = host.querySelector<HTMLElement>('#tblGridLabel')!;
+    const rowsInput = host.querySelector<HTMLInputElement>('#tblRowsInput')!;
+    const colsInput = host.querySelector<HTMLInputElement>('#tblColsInput')!;
     const cells: HTMLButtonElement[] = [];
     for (let r = 0; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
@@ -240,18 +248,48 @@ function buildTableMenu(host: HTMLElement): void {
             b.setAttribute('aria-label', `${r + 1} 行 × ${c + 1} 列`);
             picker.appendChild(b);
             cells.push(b);
-            b.addEventListener('mouseenter', () => paintTableGrid(r, c));
-            b.addEventListener('focus', () => paintTableGrid(r, c));
+            b.addEventListener('mouseenter', () => paintTableGrid(r, c, true));
+            b.addEventListener('focus', () => paintTableGrid(r, c, true));
             b.addEventListener('click', () => {
                 insertTableElement(r + 1, c + 1, tablePreset);
                 closeMenus();
             });
         }
     }
-    const paintTableGrid = (r: number, c: number): void => {
-        label.textContent = `${r + 1} 行 × ${c + 1} 列`;
-        cells.forEach(b => b.classList.toggle('on', Number(b.dataset.r) <= r && Number(b.dataset.c) <= c));
+    const clampSize = (): { rows: number; cols: number } => {
+        const rows = Math.max(1, Math.min(MAX_TABLE_ROWS, Math.round(Number(rowsInput.value) || 1)));
+        const cols = Math.max(1, Math.min(MAX_TABLE_COLS, Math.round(Number(colsInput.value) || 1)));
+        return { rows, cols };
     };
+    const paintTableGrid = (r: number, c: number, syncInputs = true): void => {
+        const rows = Math.max(1, Math.min(MAX_TABLE_ROWS, Math.round(r) + 1));
+        const cols = Math.max(1, Math.min(MAX_TABLE_COLS, Math.round(c) + 1));
+        label.textContent = `${rows} 行 × ${cols} 列`;
+        cells.forEach(b => b.classList.toggle('on', Number(b.dataset.r) < Math.min(rows, 8) && Number(b.dataset.c) < Math.min(cols, 8)));
+        if (syncInputs) {
+            rowsInput.value = String(rows);
+            colsInput.value = String(cols);
+        }
+    };
+    const paintFromInputs = (): void => {
+        const { rows, cols } = clampSize();
+        paintTableGrid(rows - 1, cols - 1, false);
+    };
+    const insertFromInputs = (): void => {
+        const { rows, cols } = clampSize();
+        rowsInput.value = String(rows);
+        colsInput.value = String(cols);
+        insertTableElement(rows, cols, tablePreset);
+        closeMenus();
+    };
+    [rowsInput, colsInput].forEach(inp => {
+        inp.addEventListener('input', paintFromInputs);
+        inp.addEventListener('change', () => { paintFromInputs(); });
+        inp.addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); insertFromInputs(); }
+        });
+    });
+    host.querySelector<HTMLElement>('#tblSizeInsert')?.addEventListener('click', insertFromInputs);
     paintTableGrid(3, 4);
     host.querySelector<HTMLElement>('#tblPresetRow')?.addEventListener('click', e => {
         const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-preset]');

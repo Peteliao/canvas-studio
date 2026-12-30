@@ -781,7 +781,8 @@ export function buildElement(type: ElementType, x: number, y: number): CanvasEle
     if (type === 'table') {
         base.w = 480; base.h = 240;
         base.table = makeTable({ rows: 4, cols: 5 });
-        base.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: true });
+        // 表格底色由单元格 / 表头 / 行列表格参数控制，元素自身不铺底色，透明单元格才能透出画布与下层物件
+        base.fill = makeFill({ mode: 'solid', color: '#ffffff', enabled: false });
     }
     if (type === 'dimension') {
         base.w = 120; base.h = 60;

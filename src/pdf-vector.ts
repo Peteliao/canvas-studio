@@ -655,7 +655,6 @@ class PageRenderer {
         }
         if (el.type === 'table') {
             if (!el.table) return 'table';
-            if (el.fill.enabled && el.fill.mode !== 'solid' && !fillIsVectorGradient(el.fill)) return 'table';
             const spec = el.table;
             const layout = computeTableLayout(spec, el.w, el.h);
             for (const cell of layout.cells) {
@@ -1040,20 +1039,14 @@ class PageRenderer {
         this.push();
         this.emit(segsToPdf(clip));
         this.emit('W n');
-        if (el.fill && el.fill.enabled) {
-            if (el.fill.mode === 'solid') {
-                const c = parseColor(el.fill.color);
-                if (c) { this.fillColor(c, opacity * clamp01(el.fill.alpha)); this.paintPath(rectSegs(0, 0, w, h), 'f'); }
-            } else {
-                this.paintGradientFill(el.fill, w, h, rectSegs(0, 0, w, h), opacity);
-            }
-        }
+        // 表格元素自身不铺底色，透明单元格直接透出下层
         for (const cell of layout.cells) {
             if (cell.bgColor && cell.bgColor !== 'transparent') {
                 const c = parseColor(cell.bgColor);
                 if (c) { this.fillColor(c, opacity); this.paintPath(rectSegs(cell.x, cell.y, cell.w, cell.h), 'f'); }
             }
-            this.drawTableCellText(cell, opacity);
+            if (cell.diagonal > 0) this.drawTableCellDiag(cell, opacity);
+            else this.drawTableCellText(cell, opacity);
         }
         for (const b of layout.borders) {
             const c = parseColor(b.color);
@@ -1068,19 +1061,67 @@ class PageRenderer {
         this.pop();
     }
 
+    private drawTableCellDiag(cell: TableCellRect, opacity: number): void {
+        const metrics = this.doc.metrics;
+        for (const region of cell.diagRegions) {
+            if (!region.text.trim()) continue;
+            const style: TextStyle = {
+                runs: [{ text: region.text, bold: false, italic: false, underline: false, color: '' }],
+                fontSize: region.fontSize, fontFamily: cell.fontFamily, fontWeight: cell.fontWeight,
+                lineHeight: 1.2, lineSpacing: cell.lineSpacing, letterSpacing: cell.letterSpacing, paraSpacing: 0, indent: 0,
+                align: 'center', sizeMode: 'fixed'
+            };
+            const pseudo = { text: style } as CanvasElement;
+            const lines = layoutText(pseudo, Math.max(1, region.w), (run, text) => metrics.width(run, style, text));
+            const widths = lines.map(tokens => tokens.reduce((a, tok) => a + tok.w, 0) + Math.max(0, tokens.length - 1) * style.letterSpacing);
+            const lh = textLineHeight(region.fontSize, style.lineHeight, style.lineSpacing);
+            const blockH = lines.length * lh;
+            let ox = region.x, oy = region.y;
+            if (region.rotation) {
+                const cx = region.x + region.w / 2, cy = region.y + region.h / 2;
+                const rad = region.rotation * Math.PI / 180;
+                const cos = Math.cos(rad), sin = Math.sin(rad);
+                this.push();
+                this.emit(`${fmt(cos)} ${fmt(sin)} ${fmt(-sin)} ${fmt(cos)} ${fmt(cx)} ${fmt(cy)} cm`);
+                ox = -region.w / 2; oy = -region.h / 2;
+            }
+            let y = oy + Math.max(0, (region.h - blockH) / 2);
+            const baseRun: TextRun = { text: '', bold: false, italic: false, underline: false, color: '' };
+            const box = metrics.fontBox(style, baseRun);
+            const effLineHeight = style.lineHeight + style.lineSpacing / Math.max(1, region.fontSize);
+            const baselineOff = textLineBaseline(region.fontSize, effLineHeight, box.ascent, box.descent);
+            const italic = cell.italic === true;
+            const spacing = style.letterSpacing;
+            lines.forEach((tokens, li) => {
+                const width = widths[li] || 0;
+                let x = ox + Math.max(0, (region.w - width) / 2);
+                const baseline = y + baselineOff;
+                tokens.forEach((tok, ti) => {
+                    const bold = cell.fontWeight >= 600;
+                    const entry = this.doc.fontFor(cell.fontFamily, bold, italic);
+                    const color = parseColor(cell.textColor) || { r: 0, g: 0, b: 0, a: 1 };
+                    this.drawText(tok.text, x, baseline, region.fontSize, entry, bold, italic, color, opacity, { letterSpacing: spacing });
+                    x += tok.w + (ti < tokens.length - 1 ? spacing : 0);
+                });
+                y += lh;
+            });
+            if (region.rotation) this.pop();
+        }
+    }
+
     private drawTableCellText(cell: TableCellRect, opacity: number): void {
         if (!cell.runs.some(run => run.text)) return;
         const metrics = this.doc.metrics;
         const style: TextStyle = {
             runs: cell.runs, fontSize: cell.fontSize, fontFamily: cell.fontFamily, fontWeight: cell.fontWeight,
-            lineHeight: cell.lineHeight, lineSpacing: 0, letterSpacing: 0, paraSpacing: 0, indent: 0,
+            lineHeight: cell.lineHeight, lineSpacing: cell.lineSpacing, letterSpacing: cell.letterSpacing, paraSpacing: 0, indent: 0,
             align: cell.align, sizeMode: 'fixed'
         };
         const maxW = Math.max(1, cell.w - cell.padding * 2);
         const pseudo = { text: style } as CanvasElement;
         const lines = layoutText(pseudo, maxW, (run, text) => metrics.width(run, style, text));
-        const widths = lines.map(tokens => tokens.reduce((a, tok) => a + tok.w, 0));
-        const lh = textLineHeight(cell.fontSize, style.lineHeight);
+        const widths = lines.map(tokens => tokens.reduce((a, tok) => a + tok.w, 0) + Math.max(0, tokens.length - 1) * style.letterSpacing);
+        const lh = textLineHeight(cell.fontSize, style.lineHeight, style.lineSpacing);
         const availW = Math.max(1, cell.w - cell.padding * 2);
         const availH = Math.max(0, cell.h - cell.padTop - cell.padding);
         const blockH = lines.length * lh;
@@ -1088,23 +1129,25 @@ class PageRenderer {
         let y = cell.y + cell.padTop + Math.max(0, availH - blockH) * vFactor;
         const baseRun: TextRun = { text: '', bold: false, italic: false, underline: false, color: '' };
         const box = metrics.fontBox(style, baseRun);
-        const baselineOff = textLineBaseline(cell.fontSize, style.lineHeight, box.ascent, box.descent);
+        const effLineHeight = style.lineHeight + style.lineSpacing / Math.max(1, cell.fontSize);
+        const baselineOff = textLineBaseline(cell.fontSize, effLineHeight, box.ascent, box.descent);
+        const spacing = style.letterSpacing;
         lines.forEach((tokens, li) => {
             const width = widths[li] || 0;
             const hFactor = cell.align === 'center' ? 0.5 : cell.align === 'right' ? 1 : 0;
             let x = cell.x + cell.padding + Math.max(0, availW - width) * hFactor;
             const baseline = y + baselineOff;
-            tokens.forEach(tok => {
+            tokens.forEach((tok, ti) => {
                 const run = tok.run;
                 const bold = run.bold || cell.fontWeight >= 600;
                 const entry = this.doc.fontFor(cell.fontFamily, bold, run.italic);
                 const color = parseColor(run.color || cell.textColor) || { r: 0, g: 0, b: 0, a: 1 };
-                this.drawText(tok.text, x, baseline, cell.fontSize, entry, bold, run.italic, color, opacity);
+                this.drawText(tok.text, x, baseline, cell.fontSize, entry, bold, run.italic, color, opacity, { letterSpacing: spacing });
                 if (run.underline) {
                     this.fillColor(color, opacity);
                     this.paintPath(rectSegs(x, baseline + cell.fontSize * 0.14, Math.max(1, tok.w), Math.max(1, cell.fontSize / 16)), 'f');
                 }
-                x += tok.w;
+                x += tok.w + (ti < tokens.length - 1 ? spacing : 0);
             });
             y += lh;
         });

@@ -92,6 +92,14 @@ describe('elementCapabilities：单选能力', () => {
         expect(svg.canFill).toBe(true);
     });
 
+    it('表格的填充 / 描边由表格参数控制，不暴露通用元素填充入口', () => {
+        const cap = elementCapabilities([make('table')]);
+        expect(cap.canFill).toBe(false);
+        expect(cap.canFillAlpha).toBe(false);
+        expect(cap.canStroke).toBe(false);
+        expect(quickPaintCapabilities([make('table')])).toEqual({ fill: false, stroke: false });
+    });
+
     it('心形等曲线密集形状不支持角点，硬角形状支持', () => {
         expect(elementCapabilities([make('star')]).canCornerRadius).toBe(true);
         expect(elementCapabilities([make('heart')]).canCornerRadius).toBe(false);

@@ -26,9 +26,9 @@ import { fitDrawRect, imageFitOf } from './image-fit';
 import { computeTableLayout, tableDashArray } from './table-core';
 import { dimensionDrawCanvas } from './dimension-render';
 import type { TableCellRect } from './table-core';
-import { tableCellTextLayout } from './render';
+import { tableCellTextLayout, tableDiagLabelLayout } from './render';
 import type { ExportBounds } from './export-bounds';
-import type { CanvasElement, Fill, TextRun, TextStyle } from './types';
+import type { CanvasElement, Fill, TextLine, TextRun, TextStyle } from './types';
 export interface ExportOpts {
     transparent?: boolean;
     elements?: CanvasElement[];
@@ -280,6 +280,29 @@ async function drawCurveElement(ctx: CanvasRenderingContext2D, el: CanvasElement
     }
 }
 
+/** 表格文本绘制：逐字符叠加字间距，与编辑器 / SVG / PDF 排版一致 */
+function drawTableTokens(ctx: CanvasRenderingContext2D, tokens: TextLine, startX: number, baseline: number,
+    fontSize: number, style: TextStyle, fallbackColor: string): void {
+    const spacing = style.letterSpacing;
+    let x = startX;
+    tokens.forEach((tok, ti) => {
+        const run = tok.run;
+        ctx.font = fontForRun(run, style);
+        ctx.fillStyle = run.color || fallbackColor;
+        let cx = x;
+        const chars = Array.from(tok.text);
+        chars.forEach((ch, ci) => {
+            ctx.fillText(ch, cx, baseline);
+            cx += ctx.measureText(ch).width;
+            if (ci < chars.length - 1) cx += spacing;
+        });
+        if (run.underline) {
+            ctx.fillRect(x, baseline + fontSize * 0.14, Math.max(1, tok.w), Math.max(1, fontSize / 16));
+        }
+        x += tok.w + (ti < tokens.length - 1 ? spacing : 0);
+    });
+}
+
 /** 原生表格光栅导出：圆角裁切 + 单元格底色 + 多行文本 + 边框线段，全部复用 computeTableLayout */
 export function drawTableElement(ctx: CanvasRenderingContext2D, el: CanvasElement): void {
     if (!el.table) return;
@@ -287,13 +310,43 @@ export function drawTableElement(ctx: CanvasRenderingContext2D, el: CanvasElemen
     ctx.save();
     shapePath(ctx, el, el.w, el.h);
     ctx.clip();
-    if (el.fill && el.fill.enabled) {
-        ctx.save();
-        paintFill(ctx, el.fill, el.w, el.h);
-        ctx.fillRect(0, 0, el.w, el.h);
-        ctx.restore();
-    }
+    // 表格元素自身不铺底色，空白区域直接透出画布背景下层
+    const drawDiagLabels = (cell: TableCellRect): void => {
+        for (const region of cell.diagRegions) {
+            if (!region.text.trim()) continue;
+            const l = tableDiagLabelLayout(cell, region, ctx);
+            if (!l.lines.length) continue;
+            const blockH = l.lines.length * l.lh;
+            let ox = region.x, oy = region.y;
+            if (region.rotation) {
+                const cx = region.x + region.w / 2, cy = region.y + region.h / 2;
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.rotate(region.rotation * Math.PI / 180);
+                ox = -region.w / 2; oy = -region.h / 2;
+            }
+            let y = oy + Math.max(0, (region.h - blockH) / 2);
+            const baseFont = `${cell.fontWeight} ${region.fontSize}px ${cell.fontFamily}`;
+            ctx.font = baseFont;
+            const m = ctx.measureText('中文Hg');
+            const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || region.fontSize * 0.85;
+            const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || region.fontSize * 0.15;
+            const effLineHeight = l.style.lineHeight + l.style.lineSpacing / Math.max(1, region.fontSize);
+            const baselineOff = textLineBaseline(region.fontSize, effLineHeight, ascent, descent);
+            ctx.textBaseline = 'alphabetic';
+            ctx.textAlign = 'left';
+            l.lines.forEach((tokens, i) => {
+                const width = l.widths[i] || 0;
+                const x = ox + Math.max(0, (region.w - width) / 2);
+                const baseline = y + baselineOff;
+                drawTableTokens(ctx, tokens, x, baseline, region.fontSize, l.style, cell.textColor);
+                y += l.lh;
+            });
+            if (region.rotation) ctx.restore();
+        }
+    };
     const drawCellText = (cell: TableCellRect): void => {
+        if (cell.diagonal > 0) { drawDiagLabels(cell); return; }
         const l = tableCellTextLayout(cell, ctx);
         if (!l.lines.length || !cell.runs.some(r => r.text)) return;
         const availW = Math.max(1, cell.w - cell.padding * 2);
@@ -306,23 +359,16 @@ export function drawTableElement(ctx: CanvasRenderingContext2D, el: CanvasElemen
         const m = ctx.measureText('中文Hg');
         const ascent = m.fontBoundingBoxAscent || m.actualBoundingBoxAscent || cell.fontSize * 0.85;
         const descent = m.fontBoundingBoxDescent || m.actualBoundingBoxDescent || cell.fontSize * 0.15;
-        const baselineOff = textLineBaseline(cell.fontSize, l.style.lineHeight, ascent, descent);
+        const effLineHeight = l.style.lineHeight + l.style.lineSpacing / Math.max(1, cell.fontSize);
+        const baselineOff = textLineBaseline(cell.fontSize, effLineHeight, ascent, descent);
         ctx.textBaseline = 'alphabetic';
         ctx.textAlign = 'left';
         l.lines.forEach((tokens, i) => {
             const width = l.widths[i] || 0;
             const hFactor = cell.align === 'center' ? 0.5 : cell.align === 'right' ? 1 : 0;
-            let x = cell.x + cell.padding + Math.max(0, availW - width) * hFactor;
+            const x = cell.x + cell.padding + Math.max(0, availW - width) * hFactor;
             const baseline = y + baselineOff;
-            tokens.forEach(tok => {
-                ctx.font = fontForRun(tok.run, l.style);
-                ctx.fillStyle = tok.run.color || cell.textColor;
-                ctx.fillText(tok.text, x, baseline);
-                if (tok.run.underline) {
-                    ctx.fillRect(x, baseline + cell.fontSize * 0.14, Math.max(1, tok.w), Math.max(1, cell.fontSize / 16));
-                }
-                x += tok.w;
-            });
+            drawTableTokens(ctx, tokens, x, baseline, cell.fontSize, l.style, cell.textColor);
             y += l.lh;
         });
     };

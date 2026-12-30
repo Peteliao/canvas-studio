@@ -149,6 +149,18 @@ export interface TableCell {
     fontSize?: number | null;
     /** 单元格顶部内边距（独立于左右 padding，用于精确对齐模板基线） */
     padTop?: number | null;
+    /** 单元格局部字体 / 斜体 / 下划线覆盖（null 表示跟随表格默认） */
+    fontFamily?: string | null;
+    italic?: boolean | null;
+    underline?: boolean | null;
+    /** 斜线表头斜线数量（0–4），文字按行映射到各斜线区域 */
+    diagonal?: number | null;
+    /** 斜线表头文字排列：horizontal 水平（默认） / radial 沿斜线辐射方向旋转 */
+    diagonalLayout?: 'horizontal' | 'radial' | null;
+    /** 单元格局部行间距 / 字间距（px，null 表示跟随表格默认）；lineHeight 为行高倍数覆盖 */
+    lineHeight?: number | null;
+    lineSpacing?: number | null;
+    letterSpacing?: number | null;
 }
 /* CAD 专业标注：结构化几何 + 单位比例尺 + 关联绑定，四端共用 dimension-core 布局 */
 export type DimensionKind = 'linear' | 'aligned' | 'angle' | 'radius' | 'diameter' | 'leader';
@@ -212,6 +224,12 @@ export interface TableSpec {
     headerTextColor: string;
     evenBg: string;
     oddBg: string;
+    /** 奇偶列交替底色开关 */
+    colStripe: boolean;
+    /** 列底色是否覆盖表头区域（false 时表头保持 headerBg） */
+    colStripeHeader: boolean;
+    evenColBg: string;
+    oddColBg: string;
     borderColor: string;
     borderWidth: number;
     borderStyle: StrokeStyle;
@@ -221,6 +239,10 @@ export interface TableSpec {
     textColor: string;
     /** 单元格行高倍数（默认 1.35，模板可指定 1.25 等以匹配原版式） */
     lineHeight?: number;
+    /** 行间距（px）：每行之间额外增加的间距，作用于普通单元格与斜线表头文字 */
+    lineSpacing?: number;
+    /** 字间距（px）：字符之间额外增加的间距（负值收紧），作用于普通单元格与斜线表头文字 */
+    letterSpacing?: number;
 }
 /** 贝塞尔节点：锚点 + 入/出控制柄（元素宽高的比例坐标） */
 export interface CurveNode {

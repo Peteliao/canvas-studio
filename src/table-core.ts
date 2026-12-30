@@ -5,6 +5,8 @@ import type {
 
 export const MAX_TABLE_ROWS = 100;
 export const MAX_TABLE_COLS = 30;
+export const MAX_TABLE_DIAGONAL = 4;
+const MIN_DIAG_FONT = 4;
 const MIN_RATIO = 0.02;
 const PRESETS: TablePreset[] = ['grid', 'threeLine', 'card', 'minimal'];
 const ALIGNS: TableAlign[] = ['left', 'center', 'right'];
@@ -45,11 +47,31 @@ export interface TableCellRect {
     bold: boolean;
     fontWeight: FontWeight;
     lineHeight: number;
+    lineSpacing: number;
+    letterSpacing: number;
     padTop: number;
     padding: number;
     runs: TextRun[];
     fontFamily: string;
+    italic: boolean;
+    underline: boolean;
     isHeader: boolean;
+    /** 斜线表头数量（0 表示普通单元格） */
+    diagonal: number;
+    /** 斜线表头各区域自适应标签框与字号 */
+    diagRegions: TableDiagRegion[];
+}
+
+export interface TableDiagRegion {
+    /** 未旋转文字框左上角（旋转模式下为绕中心旋转前的框位置） */
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    /** 文字旋转角度（度，顺时针为正；水平模式为 0） */
+    rotation: number;
+    fontSize: number;
+    text: string;
 }
 
 export interface TableBorderLine {
@@ -214,6 +236,10 @@ export function createTable(rows: number, cols: number, presetStyle: TablePreset
         headerTextColor: st.headerTextColor,
         evenBg: st.evenBg,
         oddBg: st.oddBg,
+        colStripe: false,
+        colStripeHeader: false,
+        evenColBg: '#ffffff',
+        oddColBg: '#f1f5f9',
         borderColor: st.borderColor,
         borderWidth: st.borderWidth,
         borderStyle: st.borderStyle,
@@ -297,6 +323,15 @@ export function sanitizeTableSpec(raw: unknown): TableSpec {
             if (FONT_WEIGHTS.includes(cr.fontWeight as FontWeight)) cell.fontWeight = cr.fontWeight as FontWeight;
             if (cr.fontSize !== undefined) cell.fontSize = clamp(round3(finite(cr.fontSize, base.fontSize)), 6, 200);
             if (cr.padTop !== undefined) cell.padTop = clamp(round3(finite(cr.padTop, 0)), 0, 200);
+            if (typeof cr.fontFamily === 'string' && cr.fontFamily.length > 0 && cr.fontFamily.length < 200) cell.fontFamily = cr.fontFamily;
+            if (cr.lineHeight !== undefined && cr.lineHeight !== null) cell.lineHeight = clamp(round3(finite(cr.lineHeight, 1.35)), 0.8, 3);
+            if (typeof cr.italic === 'boolean') cell.italic = cr.italic;
+            if (typeof cr.underline === 'boolean') cell.underline = cr.underline;
+            if (cr.lineSpacing !== undefined && cr.lineSpacing !== null) cell.lineSpacing = clamp(round3(finite(cr.lineSpacing, 0)), 0, 100);
+            if (cr.letterSpacing !== undefined && cr.letterSpacing !== null) cell.letterSpacing = clamp(round3(finite(cr.letterSpacing, 0)), -10, 60);
+            const diag = clamp(Math.round(finite(cr.diagonal, 0)), 0, MAX_TABLE_DIAGONAL);
+            if (diag > 0) cell.diagonal = diag;
+            if (cr.diagonalLayout === 'radial' || cr.diagonalLayout === 'horizontal') cell.diagonalLayout = cr.diagonalLayout;
             row.push(cell);
         }
         cells.push(row);
@@ -360,6 +395,10 @@ export function sanitizeTableSpec(raw: unknown): TableSpec {
         headerTextColor: color(o.headerTextColor, st.headerTextColor),
         evenBg: color(o.evenBg, st.evenBg),
         oddBg: color(o.oddBg, st.oddBg),
+        colStripe: o.colStripe === true,
+        colStripeHeader: o.colStripeHeader === true,
+        evenColBg: color(o.evenColBg, '#ffffff'),
+        oddColBg: color(o.oddColBg, '#f1f5f9'),
         borderColor: color(o.borderColor, st.borderColor),
         borderWidth: clamp(round3(finite(o.borderWidth, st.borderWidth)), 0, 12),
         borderStyle: enumOf(BORDER_STYLES, o.borderStyle, st.borderStyle),
@@ -367,8 +406,304 @@ export function sanitizeTableSpec(raw: unknown): TableSpec {
         fontFamily: typeof o.fontFamily === 'string' && o.fontFamily.length < 200 ? o.fontFamily : 'sans-serif',
         fontSize: clamp(round3(finite(o.fontSize, st.fontSize)), 6, 120),
         textColor: color(o.textColor, st.textColor),
-        lineHeight: o.lineHeight !== undefined ? clamp(round3(finite(o.lineHeight, 1.35)), 0.8, 3) : undefined
+        lineHeight: o.lineHeight !== undefined ? clamp(round3(finite(o.lineHeight, 1.35)), 0.8, 3) : undefined,
+        lineSpacing: o.lineSpacing !== undefined ? clamp(round3(finite(o.lineSpacing, 0)), 0, 100) : undefined,
+        letterSpacing: o.letterSpacing !== undefined ? clamp(round3(finite(o.letterSpacing, 0)), -10, 60) : undefined
     };
+}
+
+
+interface DiagPoint { x: number; y: number; }
+
+/** 三角形在水平线 y 处的截线区间 */
+function triangleXRange(a: DiagPoint, b: DiagPoint, c: DiagPoint, y: number): [number, number] | null {
+    const xs: number[] = [];
+    const edges: [DiagPoint, DiagPoint][] = [[a, b], [b, c], [c, a]];
+    for (const [p1, p2] of edges) {
+        if (Math.abs(p1.y - p2.y) < 1e-9) {
+            if (Math.abs(y - p1.y) < 1e-6) { xs.push(p1.x, p2.x); }
+            continue;
+        }
+        const t = (y - p1.y) / (p2.y - p1.y);
+        if (t >= -1e-6 && t <= 1 + 1e-6) xs.push(p1.x + (p2.x - p1.x) * t);
+    }
+    if (xs.length < 2) return null;
+    return [Math.min(...xs), Math.max(...xs)];
+}
+
+/** 在三角形斜线区域内求面积最大的轴对齐文字框（按水平带扫描），并限制在单元格内边距范围内 */
+function triangleLabelBox(a: DiagPoint, b: DiagPoint, c: DiagPoint,
+    bounds: { minX: number; minY: number; maxX: number; maxY: number }): { x: number; y: number; w: number; h: number } {
+    const ys = [a.y, b.y, c.y];
+    const yMin = Math.max(Math.min(...ys), bounds.minY);
+    const yMax = Math.min(Math.max(...ys), bounds.maxY);
+    if (yMax <= yMin) {
+        const cx = (a.x + b.x + c.x) / 3, cy = (a.y + b.y + c.y) / 3;
+        return { x: cx - 1, y: cy - 1, w: 2, h: 2 };
+    }
+    const STEPS = 24;
+    let best = { area: -1, x: 0, y: yMin, w: 0, h: yMax - yMin };
+    for (let i = 0; i < STEPS; i++) {
+        const ya = yMin + (yMax - yMin) * i / STEPS;
+        for (let j = i + 1; j <= STEPS; j++) {
+            const yb = yMin + (yMax - yMin) * j / STEPS;
+            if (yb <= ya) continue;
+            let left = -Infinity, right = Infinity, ok = true;
+            const probes = [ya, yb, ...ys.filter(v => v > ya + 1e-9 && v < yb - 1e-9)];
+            for (const y of probes) {
+                const range = triangleXRange(a, b, c, y);
+                if (!range) { ok = false; break; }
+                left = Math.max(left, Math.max(range[0], bounds.minX));
+                right = Math.min(right, Math.min(range[1], bounds.maxX));
+            }
+            if (!ok || right <= left) continue;
+            const area = (right - left) * (yb - ya);
+            if (area > best.area) best = { area, x: left, y: ya, w: right - left, h: yb - ya };
+        }
+    }
+    if (best.area <= 0) {
+        const cx = (a.x + b.x + c.x) / 3, cy = (a.y + b.y + c.y) / 3;
+        return { x: cx - 1, y: cy - 1, w: 2, h: 2 };
+    }
+    // 微小内缩，避免文字框尖角恰好压在斜线上
+    const inset = Math.min(0.5, best.w / 8, best.h / 8);
+    const w = Math.max(1, best.w - inset * 2);
+    const h = Math.max(1, best.h - inset * 2);
+    return { x: best.x + inset, y: best.y + inset, w, h };
+}
+
+/** 估算给定字号下的换行行数（宽字符 1.02em、窄字符 0.62em 保守估计，并预留安全边距） */
+function estimateDiagLines(text: string, fs: number, boxW: number, boxH: number,
+    letterSpacing = 0, lineSpacing = 0): { lines: number; fits: boolean } {
+    const usable = Math.max(1, boxW - 2);
+    let lineCount = 0;
+    let ok = true;
+    for (const para of text.split('\n')) {
+        let lines = 1;
+        let w = 0;
+        for (const ch of para) {
+            const cp = ch.codePointAt(0) || 0;
+            const cw = cp > 0x2e7f ? fs * 1.02 : (ch === ' ' ? fs * 0.35 : fs * 0.62);
+            const gap = w > 0 ? letterSpacing : 0;
+            if (cw > usable + 0.01) ok = false;
+            if (w > 0 && w + gap + cw > usable + 0.01) { lines++; w = cw; } else w += gap + cw;
+        }
+        lineCount += lines;
+    }
+    const lineBox = fs * 1.2 + Math.max(0, lineSpacing);
+    const fits = ok && lineCount * lineBox + 0.6 <= boxH + 0.01;
+    return { lines: lineCount, fits };
+}
+
+/** 为整个斜线表头选择统一字号：所有区域共用同一字号，取能完整容纳全部文字的最大值 */
+function fitDiagFontSize(labels: string[], boxes: Array<{ w: number; h: number }>, baseFont: number,
+    letterSpacing = 0, lineSpacing = 0): number {
+    const active = labels
+        .map((text, i) => ({ text, box: boxes[i] }))
+        .filter(item => !!item.text.trim());
+    if (!active.length) return round3(Math.max(MIN_DIAG_FONT, baseFont));
+    const maxFs = Math.max(MIN_DIAG_FONT, baseFont);
+    let best: { fs: number; score: number } | null = null;
+    for (let fs = maxFs; fs >= MIN_DIAG_FONT - 1e-6; fs -= 0.5) {
+        let fitsAll = true;
+        let worstLines = 1;
+        for (const item of active) {
+            const est = estimateDiagLines(item.text, fs, item.box.w, item.box.h, letterSpacing, lineSpacing);
+            if (!est.fits) { fitsAll = false; break; }
+            worstLines = Math.max(worstLines, est.lines);
+        }
+        if (!fitsAll) continue;
+        // 尽量让所有区域都单行显示，避免为了大字把某个区域拆成孤字多行
+        const score = worstLines <= 1 ? fs : fs / (1 + 0.5 * (worstLines - 1));
+        if (!best || score > best.score + 1e-9) best = { fs, score };
+    }
+    return best ? round3(best.fs) : MIN_DIAG_FONT;
+}
+
+/** 文字在 1px 字号下的最宽单行估算宽度（宽字符 1.02em、窄字符 0.62em） */
+function diagTextUnitWidth(text: string): number {
+    let maxW = 0;
+    for (const para of text.split('\n')) {
+        let w = 0;
+        for (const ch of para) {
+            const cp = ch.codePointAt(0) || 0;
+            w += cp > 0x2e7f ? 1.02 : (ch === ' ' ? 0.35 : 0.62);
+        }
+        maxW = Math.max(maxW, w);
+    }
+    return Math.max(1, maxW);
+}
+
+/** 在三角形斜线区域内求沿辐射方向旋转的文字框：按文字长宽比选可容纳字号最大的矩形 */
+function radialRegion(p0: DiagPoint, bk: DiagPoint, bk1: DiagPoint,
+    bounds: { minX: number; minY: number; maxX: number; maxY: number },
+    text: string, letterSpacing = 0, lineSpacing = 0): { x: number; y: number; w: number; h: number; rotation: number } {
+    const l1 = Math.hypot(bk.x - p0.x, bk.y - p0.y);
+    const l2 = Math.hypot(bk1.x - p0.x, bk1.y - p0.y);
+    if (l1 < 1e-6 || l2 < 1e-6) {
+        const box = triangleLabelBox(p0, bk, bk1, bounds);
+        return { ...box, rotation: 0 };
+    }
+    const d1 = { x: (bk.x - p0.x) / l1, y: (bk.y - p0.y) / l1 };
+    const d2 = { x: (bk1.x - p0.x) / l2, y: (bk1.y - p0.y) / l2 };
+    let sx = d1.x + d2.x, sy = d1.y + d2.y;
+    const sn = Math.hypot(sx, sy);
+    if (sn < 1e-6) {
+        const box = triangleLabelBox(p0, bk, bk1, bounds);
+        return { ...box, rotation: 0 };
+    }
+    sx /= sn; sy /= sn;
+    let theta = Math.atan2(sy, sx);
+    // 文字保持正立易读：旋转角归一化到 (-90°, 90°]
+    if (theta > Math.PI / 2) theta -= Math.PI;
+    else if (theta <= -Math.PI / 2) theta += Math.PI;
+    const ux = Math.cos(theta), uy = Math.sin(theta);
+    const vx = -uy, vy = ux;
+    const toLocal = (pt: DiagPoint): DiagPoint => {
+        const dx = pt.x - p0.x, dy = pt.y - p0.y;
+        return { x: dx * ux + dy * uy, y: dx * vx + dy * vy };
+    };
+    const la = toLocal(p0), lb = toLocal(bk), lc = toLocal(bk1);
+    const ys = [la.y, lb.y, lc.y];
+    const yMin = Math.min(...ys), yMax = Math.max(...ys);
+    const unitW = diagTextUnitWidth(text);
+    const maxChars = text.split('\n').reduce((m, para) => Math.max(m, Array.from(para).length), 0);
+    const toScreen = (lx: number, ly: number): DiagPoint => ({
+        x: p0.x + ux * lx + vx * ly,
+        y: p0.y + uy * lx + vy * ly
+    });
+    const cornersInside = (lx0: number, lx1: number, ly0: number, ly1: number): boolean => {
+        const pts = [toScreen(lx0, ly0), toScreen(lx1, ly0), toScreen(lx0, ly1), toScreen(lx1, ly1)];
+        return pts.every(pt => pt.x >= bounds.minX - 1e-6 && pt.x <= bounds.maxX + 1e-6
+            && pt.y >= bounds.minY - 1e-6 && pt.y <= bounds.maxY + 1e-6);
+    };
+    // 在局部坐标系扫描水平带：以“可容纳字号 = min(宽度/文字宽度, 高度/行高)”为目标
+    const STEPS = 28;
+    const inset = 1;
+    let best: { score: number; x: number; y: number; w: number; h: number } | null = null;
+    for (let i = 0; i < STEPS; i++) {
+        if (yMax <= yMin) break;
+        const ya = yMin + (yMax - yMin) * i / STEPS;
+        for (let j = i + 1; j <= STEPS; j++) {
+            const yb = yMin + (yMax - yMin) * j / STEPS;
+            if (yb <= ya) continue;
+            let left = -Infinity, right = Infinity, ok = true;
+            const probes = [ya, yb, ...ys.filter(v => v > ya + 1e-9 && v < yb - 1e-9)];
+            for (const y of probes) {
+                const range = triangleXRange(la, lb, lc, y);
+                if (!range) { ok = false; break; }
+                left = Math.max(left, range[0]);
+                right = Math.min(right, range[1]);
+            }
+            if (!ok || right <= left) continue;
+            let l = left + inset, r = right - inset, t = ya + inset, b = yb - inset;
+            if (r - l <= 0.5 || b - t <= 0.5) continue;
+            if (!cornersInside(l, r, t, b)) {
+                // 越出单元格内边距时优先收窄文字长度（保持行高），仍放不下再整体等比缩小
+                const cx = (l + r) / 2, cy = (t + b) / 2;
+                let lo = 0, hi = 1;
+                for (let k = 0; k < 18; k++) {
+                    const mid = (lo + hi) / 2;
+                    if (cornersInside(cx - (cx - l) * mid, cx + (r - cx) * mid, t, b)) lo = mid; else hi = mid;
+                }
+                if (lo > 0.15) {
+                    l = cx - (cx - l) * lo; r = cx + (r - cx) * lo;
+                } else {
+                    let loS = 0, hiS = 1;
+                    const hw = (r - l) / 2, hh = (b - t) / 2;
+                    for (let k = 0; k < 18; k++) {
+                        const mid = (loS + hiS) / 2;
+                        if (cornersInside(cx - hw * mid, cx + hw * mid, cy - hh * mid, cy + hh * mid)) loS = mid; else hiS = mid;
+                    }
+                    if (loS <= 0.15) continue;
+                    l = cx - hw * loS; r = cx + hw * loS;
+                    t = cy - hh * loS; b = cy + hh * loS;
+                }
+            }
+            const w = r - l;
+            const h = b - t;
+            if (w <= 0.5 || h <= 0.5) continue;
+            const widthBudget = w - Math.max(0, maxChars - 1) * letterSpacing;
+            const heightBudget = h - Math.max(0, lineSpacing) - 0.6;
+            const score = Math.min(widthBudget / unitW, heightBudget / 1.2);
+            if (!best || score > best.score + 1e-9) {
+                best = { score, x: l, y: t, w, h };
+            }
+        }
+    }
+    if (!best) {
+        // 极小格兜底：退化为最大内接矩形并在必要时缩放到单元格内边距
+        const inf = 1e9;
+        let rect = triangleLabelBox(la, lb, lc, { minX: -inf, minY: -inf, maxX: inf, maxY: inf });
+        const lcx = rect.x + rect.w / 2, lcy = rect.y + rect.h / 2;
+        const center = toScreen(lcx, lcy);
+        const inside = (hw: number, hh: number): boolean => cornersInside(
+            lcx - hw, lcx + hw, lcy - hh, lcy + hh);
+        let hw = rect.w / 2, hh = rect.h / 2;
+        if (!inside(hw, hh)) {
+            let lo = 0, hi = 1;
+            for (let i = 0; i < 20; i++) {
+                const mid = (lo + hi) / 2;
+                if (inside(hw * mid, hh * mid)) lo = mid; else hi = mid;
+            }
+            hw *= lo; hh *= lo;
+        }
+        if (hw <= 0.5 || hh <= 0.5) {
+            const box = triangleLabelBox(p0, bk, bk1, bounds);
+            return { ...box, rotation: 0 };
+        }
+        return {
+            x: center.x - hw, y: center.y - hh, w: hw * 2, h: hh * 2,
+            rotation: round3(theta * 180 / Math.PI)
+        };
+    }
+    const lcx = best.x + best.w / 2, lcy = best.y + best.h / 2;
+    const center = toScreen(lcx, lcy);
+    return {
+        x: center.x - best.w / 2, y: center.y - best.h / 2, w: best.w, h: best.h,
+        rotation: round3(theta * 180 / Math.PI)
+    };
+}
+
+/** 生成单元格斜线表头几何：N 条斜线从左上角放射到右/下边，划分 N+1 个文字区域 */
+function buildDiagonal(cellX: number, cellY: number, cellW: number, cellH: number, n: number, text: string,
+    baseFont: number, lineColor: string, lineWidth: number, layout: 'horizontal' | 'radial' = 'horizontal',
+    lineSpacing = 0, letterSpacing = 0): { lines: TableBorderLine[]; regions: TableDiagRegion[] } {
+    const p0: DiagPoint = { x: cellX, y: cellY };
+    const far: DiagPoint[] = [{ x: cellX + cellW, y: cellY }];
+    for (let i = 1; i <= n; i++) {
+        const t = i / (n + 1);
+        if (t <= 0.5) far.push({ x: cellX + cellW, y: cellY + cellH * (2 * t) });
+        else far.push({ x: cellX + cellW * (2 * (1 - t)), y: cellY + cellH });
+    }
+    far.push({ x: cellX, y: cellY + cellH });
+    const lines: TableBorderLine[] = [];
+    for (let i = 1; i <= n; i++) {
+        lines.push({
+            x1: p0.x, y1: p0.y, x2: far[i].x, y2: far[i].y,
+            width: Math.max(1, lineWidth), color: lineColor, style: 'solid'
+        });
+    }
+    const rawLabels = text.replace(/\r\n?/g, '\n').split('\n');
+    const labels: string[] = [];
+    for (let i = 0; i <= n; i++) labels.push(rawLabels[i] ?? '');
+    if (rawLabels.length > n + 1) labels[n] = rawLabels.slice(n).join('\n');
+    // 文字框与单元格四边至少保留 pad 间距，避免贴边或被边框裁切；内缩边界内直接求最大可用文字框
+    let pad = Math.max(3, Math.min(5, Math.min(cellW, cellH) * 0.055));
+    pad = Math.min(pad, cellW / 4, cellH / 4);
+    const bounds = { minX: cellX + pad, minY: cellY + pad, maxX: cellX + cellW - pad, maxY: cellY + cellH - pad };
+    const boxes = labels.map((label, i) => layout === 'radial'
+        ? radialRegion(p0, far[i], far[i + 1], bounds, label, letterSpacing, lineSpacing)
+        : { ...triangleLabelBox(p0, far[i], far[i + 1], bounds), rotation: 0 });
+    // 同一单元格内所有斜线区域文字使用统一字号，避免各区域一大一小
+    const commonFont = fitDiagFontSize(labels, boxes, baseFont, letterSpacing, lineSpacing);
+    const regions: TableDiagRegion[] = labels.map((label, i) => ({
+        x: boxes[i].x, y: boxes[i].y, w: boxes[i].w, h: boxes[i].h,
+        rotation: boxes[i].rotation,
+        fontSize: commonFont,
+        text: label
+    }));
+    return { lines, regions };
 }
 
 /** 唯一几何入口：所有可见单元格矩形 + 边框线段 */
@@ -392,6 +727,7 @@ export function computeTableLayout(spec: TableSpec, w: number, h: number): Table
     rowY.push(height);
 
     const cells: TableCellRect[] = [];
+    const diagBorders: TableBorderLine[] = [];
     for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
             const cell = spec.cells[r]?.[c];
@@ -399,29 +735,60 @@ export function computeTableLayout(spec: TableSpec, w: number, h: number): Table
             const rowSpan = clamp(cell.rowSpan || 1, 1, rows - r);
             const colSpan = clamp(cell.colSpan || 1, 1, cols - c);
             const isHeader = r < spec.headerRows || c < spec.headerCols;
-            const baseBg = isHeader ? spec.headerBg : (r % 2 === 0 || !spec.zebra ? spec.evenBg : spec.oddBg);
+            // 底色优先级：单元格显式覆盖 > 列交替底色（表头是否参与由 colStripeHeader 决定）> 表头底色 / 行交替底色
+            const colOn = spec.colStripe === true;
+            const colBandApplies = colOn && (!isHeader || spec.colStripeHeader === true);
+            const baseBg = colBandApplies
+                ? (c % 2 === 0 ? spec.evenColBg : spec.oddColBg)
+                : (isHeader ? spec.headerBg : (r % 2 === 0 ? spec.evenBg : spec.oddBg));
             const bg = cell.bgColor !== undefined && cell.bgColor !== null ? cell.bgColor : baseBg;
             const textColor = cell.textColor !== undefined && cell.textColor !== null ? cell.textColor
                 : isHeader ? spec.headerTextColor : spec.textColor;
+            const cellItalic = cell.italic === true;
+            const cellUnderline = cell.underline === true;
+            const runs = (cell.runs || []).map(run => (cellItalic || cellUnderline)
+                ? { ...run, italic: run.italic || cellItalic, underline: run.underline || cellUnderline }
+                : run);
+            const cellX = colX[c], cellY = rowY[r];
+            const cellW = Math.max(0, colX[Math.min(cols, c + colSpan)] - colX[c]);
+            const cellH = Math.max(0, rowY[Math.min(rows, r + rowSpan)] - rowY[r]);
+            const cellFontSize = cell.fontSize !== undefined && cell.fontSize !== null ? cell.fontSize : spec.fontSize;
+            const cellLineSpacing = cell.lineSpacing !== undefined && cell.lineSpacing !== null ? cell.lineSpacing : (spec.lineSpacing ?? 0);
+            const cellLetterSpacing = cell.letterSpacing !== undefined && cell.letterSpacing !== null ? cell.letterSpacing : (spec.letterSpacing ?? 0);
+            const diagCount = clamp(Math.round(finite(cell.diagonal, 0)), 0, MAX_TABLE_DIAGONAL);
+            const diag = diagCount > 0
+                ? buildDiagonal(cellX, cellY, cellW, cellH, diagCount, cellText(cell), cellFontSize,
+                    spec.borderColor === 'transparent' ? textColor : spec.borderColor,
+                    spec.borderWidth > 0 ? spec.borderWidth : 1,
+                    cell.diagonalLayout === 'radial' ? 'radial' : 'horizontal',
+                    cellLineSpacing, cellLetterSpacing)
+                : { lines: [], regions: [] };
+            if (diag.lines.length) diagBorders.push(...diag.lines);
             cells.push({
                 r, c,
-                x: colX[c], y: rowY[r],
-                w: Math.max(0, colX[Math.min(cols, c + colSpan)] - colX[c]),
-                h: Math.max(0, rowY[Math.min(rows, r + rowSpan)] - rowY[r]),
+                x: cellX, y: cellY,
+                w: cellW,
+                h: cellH,
                 rowSpan, colSpan,
                 bgColor: bg,
                 textColor,
                 align: cell.align || (c < spec.headerCols ? 'center' : 'left'),
                 vAlign: cell.vAlign || 'middle',
-                fontSize: cell.fontSize !== undefined && cell.fontSize !== null ? cell.fontSize : spec.fontSize,
+                fontSize: cellFontSize,
                 bold: typeof cell.bold === 'boolean' ? cell.bold : isHeader,
                 fontWeight: cell.fontWeight ?? (typeof cell.bold === 'boolean' ? (cell.bold ? 700 : 400) : (isHeader ? 700 : 400)),
-                lineHeight: spec.lineHeight ?? 1.35,
+                lineHeight: cell.lineHeight ?? spec.lineHeight ?? 1.35,
+                lineSpacing: cellLineSpacing,
+                letterSpacing: cellLetterSpacing,
                 padTop: cell.padTop ?? 0,
                 padding: spec.cellPadding,
-                runs: cell.runs || [],
-                fontFamily: spec.fontFamily,
-                isHeader
+                runs,
+                fontFamily: cell.fontFamily || spec.fontFamily,
+                italic: cellItalic,
+                underline: cellUnderline,
+                isHeader,
+                diagonal: diagCount,
+                diagRegions: diag.regions
             });
         }
     }
@@ -490,6 +857,8 @@ export function computeTableLayout(spec: TableSpec, w: number, h: number): Table
             }
         }
     }
+    // 斜线表头线条追加在边框之后，四端共用同一几何
+    borders.push(...diagBorders);
     return { cells, borders, colX, rowY, width, height };
 }
 
@@ -548,13 +917,19 @@ export function mergeTableCells(spec: TableSpec, range: CellRange): TableSpec {
             anchors[r][c] = target;
         }
     }
+    // 被覆盖格先清空为空白，再重建跨度，避免拆分后旧文字/旧样式“复活”
+    for (let r = sel.r1; r <= sel.r2; r++) {
+        for (let c = sel.c1; c <= sel.c2; c++) {
+            if (r !== sel.r1 || c !== sel.c1) next.cells[r][c] = makeEmptyCell();
+        }
+    }
     next.cells = rebuildSpans(next.cells, anchors, next.rows, next.cols);
     const anchor = next.cells[sel.r1][sel.c1];
     anchor.runs = texts.length ? [{ text: texts.join('\n'), bold: false, italic: false, underline: false, color: '' }] : [];
     return next;
 }
 
-/** 拆分合并单元格：恢复覆盖区域内每个格子的独立状态 */
+/** 拆分合并单元格：仅恢复目标合并区覆盖范围内的格子，其余合并区保持原样 */
 export function splitTableCell(spec: TableSpec, r: number, c: number): TableSpec {
     if (r < 0 || r >= spec.rows || c < 0 || c >= spec.cols) return cloneSpec(spec);
     const cell = spec.cells[r][c];
@@ -562,8 +937,16 @@ export function splitTableCell(spec: TableSpec, r: number, c: number): TableSpec
     const anchor = spec.cells[origin[0]]?.[origin[1]];
     if (!anchor || (anchor.rowSpan <= 1 && anchor.colSpan <= 1)) return cloneSpec(spec);
     const next = cloneSpec(spec);
-    const anchors: [number, number][][] = Array.from({ length: next.rows }, (_, r) =>
-        Array.from({ length: next.cols }, (_, c) => [r, c] as [number, number]));
+    const anchors = anchorsOf(next);
+    const r2 = Math.min(next.rows - 1, origin[0] + (anchor.rowSpan || 1) - 1);
+    const c2 = Math.min(next.cols - 1, origin[1] + (anchor.colSpan || 1) - 1);
+    for (let rr = origin[0]; rr <= r2; rr++) {
+        for (let cc = origin[1]; cc <= c2; cc++) {
+            anchors[rr][cc] = [rr, cc];
+            // 拆出的被覆盖格恢复为空白独立单元格，锚点保留内容与样式
+            if (rr !== origin[0] || cc !== origin[1]) next.cells[rr][cc] = makeEmptyCell();
+        }
+    }
     next.cells = rebuildSpans(next.cells, anchors, next.rows, next.cols);
     return next;
 }

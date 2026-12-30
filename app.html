@@ -170,7 +170,7 @@
     <div class="brand">
       <span class="brand-mark"><svg class="ic"><use href="#i-sparkle"/></svg></span>
       <span class="brand-name">Canvas <b>Studio</b></span>
-      <span class="brand-version">v2.8.5</span>
+      <span class="brand-version">v2.9.0</span>
     </div>
 
     <nav class="menubar" aria-label="主菜单">
@@ -651,23 +651,68 @@
                   <input type="number" id="tblHeaderRows" min="0" max="100" class="num-mini" aria-label="表头行数">
                   <input type="number" id="tblHeaderCols" min="0" max="30" class="num-mini" aria-label="表头列数">
                 </div>
-                <label class="switch-row"><input type="checkbox" id="tblZebra"><span>斑马纹</span></label>
                 <div class="control-row"><span class="control-label">表头底色</span><input type="color" id="tblHeaderBg" aria-label="表头底色"><span class="control-label">表头字色</span><input type="color" id="tblHeaderTextColor" aria-label="表头字色"></div>
                 <div class="control-row"><span class="control-label">偶数行底色</span><input type="color" id="tblEvenBg" aria-label="偶数行底色"><span class="control-label">奇数行底色</span><input type="color" id="tblOddBg" aria-label="奇数行底色"></div>
+                <label class="switch-row"><input type="checkbox" id="tblColStripe"><span>奇偶列交替底色</span></label>
+                <div class="control-row"><span class="control-label">偶数列底色</span><input type="color" id="tblEvenColBg" aria-label="偶数列底色"><span class="control-label">奇数列底色</span><input type="color" id="tblOddColBg" aria-label="奇数列底色"></div>
+                <label class="switch-row"><input type="checkbox" id="tblColStripeHeader"><span>列底色包含表头</span></label>
                 <div class="control-row"><span class="control-label">边框粗细</span><input type="number" id="tblBorderWidth" min="0" max="12" step="0.5" class="num-mini" aria-label="边框粗细">
                   <input type="color" id="tblBorderColor" aria-label="边框颜色">
                   <select id="tblBorderStyle" aria-label="边框样式"><option value="solid">实线</option><option value="dashed">虚线</option><option value="dotted">点线</option></select>
                 </div>
-                <div class="control-row"><span class="control-label">默认字体</span><input type="text" id="tblFontFamily" class="field-input" aria-label="默认字体"></div>
+                <div class="control-row"><span class="control-label">默认字体</span><select id="tblFontFamily" class="field-input" aria-label="表格默认字体"></select></div>
                 <div class="control-row"><span class="control-label">字号 / 内边距</span><input type="number" id="tblFontSize" min="6" max="120" class="num-mini" aria-label="默认字号"><input type="number" id="tblCellPadding" min="0" max="60" class="num-mini" aria-label="单元格内边距"></div>
+                <div class="control-row"><span class="control-label">行间距 / 字间距</span><input type="number" id="tblLineSpacing" min="0" max="100" step="1" class="num-mini" aria-label="表格行间距" title="行间距（px）：每行之间额外增加的间距，作用于普通单元格与斜线表头文字"><input type="number" id="tblLetterSpacing" min="-10" max="60" step="0.5" class="num-mini" aria-label="表格字间距" title="字间距（px）：字符之间额外增加的间距，负值收紧；作用于普通单元格与斜线表头文字"></div>
                 <div class="section-label">所选单元格样式</div>
-                <div class="control-row"><span class="control-label">底色</span><input type="color" id="tblCellBg" aria-label="所选单元格底色"><button type="button" class="action-btn" data-tbl-act="clearCellBg" title="恢复默认底色"><svg class="ic"><use href="#i-close"/></svg></button>
-                  <span class="control-label">字色</span><input type="color" id="tblCellTextColor" aria-label="所选单元格字色"><button type="button" class="action-btn" data-tbl-act="clearCellColor" title="恢复默认字色"><svg class="ic"><use href="#i-close"/></svg></button>
+                <div class="control-row table-cell-bg-row">
+                  <span class="control-label">底色</span>
+                  <input type="color" id="tblCellBg" aria-label="所选单元格底色" title="所选单元格底色">
+                  <button type="button" class="action-btn table-transparent-btn" data-tbl-act="transparentCellBg" id="tblCellBgTransparent" title="设为透明色（透出画布与下层物件）" aria-label="将所选单元格底色设为透明" aria-pressed="false"><svg class="ic"><use href="#i-transparency"/></svg><span>透明</span></button>
+                  <button type="button" class="action-btn table-reset-btn" data-tbl-act="clearCellBg" title="恢复默认底色（表头 / 行 / 列规则）" aria-label="恢复默认底色"><svg class="ic"><use href="#i-close"/></svg></button>
+                </div>
+                <div class="control-row">
+                  <span class="control-label">字色</span>
+                  <input type="color" id="tblCellTextColor" aria-label="所选单元格字色">
+                  <button type="button" class="action-btn table-reset-btn" data-tbl-act="clearCellColor" title="恢复默认字色" aria-label="恢复默认字色"><svg class="ic"><use href="#i-close"/></svg></button>
                 </div>
                 <div class="control-row"><span class="control-label">水平</span><select id="tblCellAlign" aria-label="所选单元格水平对齐"><option value="">默认</option><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option></select>
                   <span class="control-label">垂直</span><select id="tblCellVAlign" aria-label="所选单元格垂直对齐"><option value="">默认</option><option value="top">顶部</option><option value="middle">居中</option><option value="bottom">底部</option></select>
                 </div>
-                <label class="switch-row"><input type="checkbox" id="tblCellBold"><span>加粗所选单元格</span></label>
+                <div class="control-row"><span class="control-label">字体</span><select id="tblCellFontFamily" class="field-input" aria-label="所选单元格字体"><option value="">跟随表格默认字体</option></select></div>
+                <div class="control-row">
+                  <span class="control-label">字号</span>
+                  <input type="number" id="tblCellFontSize" class="num-mini" min="6" max="120" step="0.5" placeholder="默认" aria-label="所选单元格字号" title="所选单元格字号（留空跟随表格默认字号）">
+                  <div class="style-toggles table-cell-toggles" role="group" aria-label="所选单元格文字样式">
+                    <button type="button" class="toggle-btn" id="tblCellBold" title="加粗所选单元格（未选单元格时作用于全表）" aria-label="加粗所选单元格" aria-pressed="false"><svg class="ic"><use href="#i-bold"/></svg></button>
+                    <button type="button" class="toggle-btn" id="tblCellItalic" title="倾斜所选单元格（未选单元格时作用于全表）" aria-label="倾斜所选单元格" aria-pressed="false"><svg class="ic"><use href="#i-italic"/></svg></button>
+                    <button type="button" class="toggle-btn" id="tblCellUnderline" title="下划线所选单元格（未选单元格时作用于全表）" aria-label="下划线所选单元格" aria-pressed="false"><svg class="ic"><use href="#i-underline"/></svg></button>
+                  </div>
+                </div>
+                <div class="control-row">
+                  <span class="control-label">行距 / 字距</span>
+                  <input type="number" id="tblCellLineSpacing" class="num-mini" min="0" max="100" step="1" placeholder="默认" aria-label="所选单元格行间距" title="所选单元格行间距（px，留空跟随表格默认）">
+                  <input type="number" id="tblCellLetterSpacing" class="num-mini" min="-10" max="60" step="0.5" placeholder="默认" aria-label="所选单元格字间距" title="所选单元格字间距（px，留空跟随表格默认）">
+                </div>
+                <div class="section-label">斜线表头</div>
+                <div class="control-row">
+                  <span class="control-label">斜线数量</span>
+                  <select id="tblCellDiagonal" aria-label="所选单元格斜线数量">
+                    <option value="0">无斜线</option>
+                    <option value="1">1 条斜线（2 个区域）</option>
+                    <option value="2">2 条斜线（3 个区域）</option>
+                    <option value="3">3 条斜线（4 个区域）</option>
+                    <option value="4">4 条斜线（5 个区域）</option>
+                  </select>
+                </div>
+                <div class="control-row">
+                  <span class="control-label">文字排列</span>
+                  <select id="tblCellDiagLayout" aria-label="斜线表头文字排列方式">
+                    <option value="horizontal">水平排列</option>
+                    <option value="radial">辐射排列（沿斜线方向）</option>
+                  </select>
+                </div>
+                <textarea id="tblCellDiagText" class="field-input table-diag-text" rows="3" placeholder="先选择斜线数量，再输入斜线区域文字（每行对应一个区域，从上到下）" aria-label="斜线表头文字"></textarea>
+                <div class="shape-param-hint">同一单元格内各区域文字字号统一；水平排列保持横排，辐射排列沿斜线方向旋转；也可双击斜线单元格直接多行编辑</div>
                 <div class="section-label">数据与转换</div>
                 <div class="row-gap">
                   <button type="button" class="text-btn" data-tbl-act="import">导入/粘贴 CSV 或 Markdown</button>

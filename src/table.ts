@@ -157,8 +157,10 @@ export function paintTableBucketCell(el: CanvasElement, clientX: number, clientY
     const next = cloneSpec(el.table);
     const cell = next.cells[hit.r][hit.c];
     const [ar, ac] = cell.mergedBy || [hit.r, hit.c];
-    if (next.cells[ar][ac].bgColor === fillColor) return false;
-    next.cells[ar][ac].bgColor = fillColor;
+    // 颜料桶填色槽设为“无填充”时，单元格显式设为 transparent（区别于删除覆盖回到表头/斑马默认色）
+    const bg = fillColor === 'none' ? 'transparent' : fillColor;
+    if (next.cells[ar][ac].bgColor === bg) return false;
+    next.cells[ar][ac].bgColor = bg;
     el.table = next;
     syncElement(el.id);
     paintTableSel();
@@ -168,6 +170,9 @@ export function paintTableBucketCell(el: CanvasElement, clientX: number, clientY
 /* -------------------- 内联编辑 -------------------- */
 let editOriginal: string = '';
 let suppressBlur = false;
+let diagEditor: HTMLTextAreaElement | null = null;
+let diagEditorInput: (() => void) | null = null;
+let diagEditorKey: ((e: KeyboardEvent) => void) | null = null;
 
 export function startTableCellEdit(el: CanvasElement, r: number, c: number, caret?: { clientX: number; clientY: number }): void {
     if (el.type !== 'table' || !el.table || el.locked) return;
@@ -178,8 +183,13 @@ export function startTableCellEdit(el: CanvasElement, r: number, c: number, care
     setTableSel(el.id, ar, ac, ar, ac);
     const d = nodeMap.get(el.id);
     const td = d?.querySelector<HTMLElement>(`.table-cell[data-r="${ar}"][data-c="${ac}"]`);
-    const text = td?.querySelector<HTMLElement>('.table-cell-text');
-    if (!td || !text) return;
+    if (!td) return;
+    if ((el.table.cells[ar][ac].diagonal || 0) > 0) {
+        startTableDiagEdit(el, ar, ac, td);
+        return;
+    }
+    const text = td.querySelector<HTMLElement>('.table-cell-text');
+    if (!text) return;
     state.isTextEditing = true;
     state.editingId = null;
     state.tableEditingCell = { elId: el.id, r: ar, c: ac };
@@ -203,6 +213,51 @@ export function startTableCellEdit(el: CanvasElement, r: number, c: number, care
     text.addEventListener('input', onCellInput);
     text.addEventListener('keydown', onCellKeyDown);
     text.onblur = () => { if (!suppressBlur) finishTableCellEdit(); };
+}
+
+/** 斜线表头单元格的内联编辑：多行 textarea，每行对应一个斜线区域 */
+function startTableDiagEdit(el: CanvasElement, r: number, c: number, td: HTMLElement): void {
+    if (!el.table) return;
+    const ta = document.createElement('textarea');
+    ta.className = 'table-diag-editor';
+    ta.spellcheck = false;
+    ta.value = cellText(el.table.cells[r][c]);
+    ta.placeholder = '每行对应一个斜线区域（从上到下）';
+    ta.title = '每行对应一个斜线区域，Ctrl+Enter 完成，Tab 切格，Esc 退出';
+    td.appendChild(ta);
+    state.isTextEditing = true;
+    state.editingId = null;
+    state.tableEditingCell = { elId: el.id, r, c };
+    td.classList.add('editing');
+    editOriginal = ta.value;
+    diagEditor = ta;
+    const onInput = (): void => {
+        const cur = getEl(el.id);
+        const cellNow = cur?.table?.cells[r][c];
+        if (!cellNow) return;
+        cellNow.runs = ta.value ? [{ text: ta.value, bold: false, italic: false, underline: false, color: '' }] : [];
+        scheduleCommit(350);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); finishTableCellEdit(); return; }
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); finishTableCellEdit(); return; }
+        if (e.key === 'Tab') {
+            e.preventDefault();
+            const cur = getEl(el.id);
+            if (!cur?.table) return;
+            const next = nextTableCell(cur, r, c, e.shiftKey ? -1 : 1);
+            finishTableCellEdit(true);
+            if (next) startTableCellEdit(cur, next.r, next.c);
+        }
+    };
+    diagEditorInput = onInput;
+    diagEditorKey = onKey;
+    ta.addEventListener('input', onInput);
+    ta.addEventListener('keydown', onKey);
+    ta.onblur = () => { if (!suppressBlur) finishTableCellEdit(); };
+    ta.focus();
+    try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* ignore */ }
 }
 
 function placeCaretEnd(node: HTMLElement): void {
@@ -263,6 +318,37 @@ export function finishTableCellEdit(silent = false): void {
     const el = getEl(ed.elId);
     const d = nodeMap.get(ed.elId);
     const td = d?.querySelector<HTMLElement>(`.table-cell[data-r="${ed.r}"][data-c="${ed.c}"]`);
+    if (diagEditor) {
+        const ta = diagEditor;
+        const value = ta.value.replace(/\r\n?/g, '\n');
+        suppressBlur = true;
+        state.tableEditingCell = null;
+        state.isTextEditing = false;
+        state.editingId = null;
+        let changed = false;
+        if (diagEditorInput) ta.removeEventListener('input', diagEditorInput);
+        if (diagEditorKey) ta.removeEventListener('keydown', diagEditorKey);
+        ta.onblur = null;
+        ta.remove();
+        td?.classList.remove('editing');
+        if (el?.table) {
+            if (value !== editOriginal) {
+                el.table.cells[ed.r][ed.c].runs = value ? [{ text: value, bold: false, italic: false, underline: false, color: '' }] : [];
+                changed = true;
+            }
+            syncElement(el.id);
+            paintTableSel();
+        }
+        diagEditor = null;
+        diagEditorInput = null;
+        diagEditorKey = null;
+        editOriginal = '';
+        suppressBlur = false;
+        if (changed && !silent && snapshotJSON() !== headSnapshotJSON()) commit();
+        else if (changed) scheduleCommit(60);
+        updateUI();
+        return;
+    }
     const text = td?.querySelector<HTMLElement>('.table-cell-text');
     suppressBlur = true;
     state.tableEditingCell = null;
@@ -314,6 +400,7 @@ export function applyTableMutation(el: CanvasElement, nextSpec: ReturnType<typeo
         setTableSel(el.id, Math.min(sel.r1, r2), Math.min(sel.c1, c2), r2, c2);
     }
     syncElement(el.id);
+    paintTableSel();
     updateUI();
     if (commitNow) commit();
     else scheduleCommit(120);
